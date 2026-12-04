@@ -224,6 +224,15 @@ mod tests {
     }
 
     #[test]
+    fn touched_source_with_same_content_can_still_be_edited() {
+        let f = Fixture::new(); let mut s = f.service();
+        let later = fs::metadata(&f.path).unwrap().modified().unwrap() + std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(&f.path).unwrap().set_modified(later).unwrap();
+        let req = f.request(&s, Patch { add: vec![tags::Tag::new(tags::TagKind::Custom, "touched").unwrap()], ..Default::default() });
+        assert_eq!(s.update(req, 2026).unwrap().changed, 1);
+    }
+
+    #[test]
     fn source_replacement_missing_and_wrong_identity_refuse_entire_batch() {
         let f = Fixture::new(); let mut s = f.service();
         let mut req = f.request(&s, Patch { add: vec![tags::Tag::new(tags::TagKind::Custom, "candidate").unwrap()], ..Default::default() });
