@@ -97,7 +97,7 @@ impl Service {
         let mut auto = BTreeMap::new();
         for target in &request.targets {
             let entry = self.library.get(&target.path).and_then(Option::as_ref).ok_or_else(|| error("identity_unavailable"))?;
-            if target.expected_hash != entry.hash || !store::fingerprint_matches(Path::new(&target.path), entry) {
+            if target.expected_hash != entry.hash || !same_content(Path::new(&target.path), entry) {
                 return Err(error("identity_changed"));
             }
             hashes.push(entry.hash.clone());
@@ -117,6 +117,12 @@ impl Service {
         let result = self.manual.apply_patch_with_auto(&hashes, &revision, &patch, &auto).map_err(store_error)?;
         Ok(UpdateResult { snapshot: self.snapshot(year), changed: result.changed, no_op: result.no_op })
     }
+}
+/// The fingerprint only caches the content hash. A copy or sync can change it
+/// without changing the content, so a miss rehashes instead of refusing.
+fn same_content(path: &Path, entry: &store::HashIndexEntry) -> bool {
+    store::fingerprint_matches(path, entry)
+        || funkot_core::cache::content_hash(path).is_ok_and(|hash| hash == entry.hash)
 }
 fn auto_tags(entry: &store::HashIndexEntry) -> Vec<tags::Tag> {
     if entry.metadata_version != store::METADATA_VERSION || entry.metadata_error.is_some() { return vec![]; }

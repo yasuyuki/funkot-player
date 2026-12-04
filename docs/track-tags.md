@@ -135,7 +135,9 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
 Omitted year means no change; `auto` removes the manual override and `unset`
 suppresses the automatic year. Add/remove are patches, not replacements. Every
 target must still belong to the committed library and match its expected hash
-and current lightweight fingerprint before any write. Duplicate hashes share
+before any write. A file whose modification time or size no longer matches the
+library is rehashed, so a copy or sync that keeps the content can still be
+edited, while a replaced file is refused. Duplicate hashes share
 one manual record. The response is `{ snapshot, changed, no_op }`; both counts
 refer to unique content hashes, not displayed paths. An unchanged transaction
 does not rewrite the manual JSON or increment its generation.
