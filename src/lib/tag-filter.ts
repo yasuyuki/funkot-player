@@ -12,7 +12,7 @@ export type TagIndex = {
   candidates: Array<TagChoice & { count: number }>;
 };
 
-const kindOrder: Record<string, number> = { year: 0, genre: 1, custom: 2 };
+const kindOrder: Record<string, number> = { year: 0, tag: 1 };
 
 export function buildTagIndex(rows: readonly TrackRow[], snapshot: TrackTagsSnapshot | null): TagIndex {
   const tracks = new Map<string, { keys: ReadonlySet<string>; state: TrackTagState | null }>();

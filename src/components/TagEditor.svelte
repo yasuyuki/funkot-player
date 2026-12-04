@@ -4,7 +4,7 @@
   import { i18n } from "../lib/i18n.svelte";
   import { toast } from "../lib/toast.svelte";
   import { tagPatch, summarizeTags } from "../lib/tag-edit";
-  import type { Tag, TagKind, TagTarget, TagYear, TrackTagState } from "../lib/tauri";
+  import type { Tag, TagTarget, TagYear, TrackTagState } from "../lib/tauri";
 
   let { targets, revision, title, initialStates, opener, onclose }: {
     targets: TagTarget[];
@@ -19,7 +19,6 @@
   let displayed = $state<TrackTagState[]>([]);
   let mode = $state<"unchanged" | "auto" | "unset" | "set">("unchanged");
   let yearValue = $state<number | undefined>(undefined);
-  let kind = $state<TagKind>("genre");
   let value = $state("");
   let add = $state<Tag[]>([]);
   let remove = $state<Tag[]>([]);
@@ -47,23 +46,18 @@
     };
   });
 
-  function labelKind(tagKind: string): string {
-    return tagKind === "genre" ? t.tagGenre : tagKind === "custom" ? t.tagCustom : t.tagYear;
-  }
-  function same(a: Tag, b: Tag): boolean { return a.kind === b.kind && a.value === b.value; }
   function queueAdd(tag: Tag) {
-    remove = remove.filter(item => !same(item, tag));
-    if (!add.some(item => same(item, tag))) add = [...add, { ...tag }];
+    remove = remove.filter(item => item !== tag);
+    if (!add.includes(tag)) add = [...add, tag];
   }
   function addTag() {
     if (!value.trim()) return;
-    queueAdd({ kind, value });
+    queueAdd(value);
     value = "";
   }
   function toggleRemove(tag: Tag) {
-    add = add.filter(item => !same(item, tag));
-    remove = remove.some(item => same(item, tag))
-      ? remove.filter(item => !same(item, tag)) : [...remove, { ...tag }];
+    add = add.filter(item => item !== tag);
+    remove = remove.includes(tag) ? remove.filter(item => item !== tag) : [...remove, tag];
   }
   function candidateYear(raw: string): number | null {
     const match = /^(\d{4})(?:$|[-T])/.exec(raw.trim());
@@ -93,7 +87,7 @@
     }
     const year: TagYear | undefined = mode === "unchanged" ? undefined
       : mode === "set" ? { mode, value: yearValue! } : { mode };
-    const additions = value.trim() ? [...add, { kind, value }] : add;
+    const additions = value.trim() ? [...add, value] : add;
     saving = true;
     try {
       const result = await store.saveTrackTags({
@@ -170,12 +164,12 @@
       {#if !tags.length}<p>{t.tagEmpty}</p>{/if}
       <div class="chips">
         {#each tags as item (item.tag.key)}
-          {@const tag = { kind: item.tag.kind as TagKind, value: item.tag.value }}
-          {@const removing = remove.some(value => same(value, tag))}
+          {@const tag = item.tag.value}
+          {@const removing = remove.includes(tag)}
           <button type="button" class:removing disabled={busy || readOnly} aria-pressed={removing}
-            aria-label={removing ? `${t.tagUndo}: ${labelKind(tag.kind)}: ${tag.value}` : t.tagRemove(`${labelKind(tag.kind)}: ${tag.value}`)}
+            aria-label={removing ? `${t.tagUndo}: ${tag}` : t.tagRemove(tag)}
             onclick={() => toggleRemove(tag)}>
-            {labelKind(tag.kind)}: {tag.value}
+            {tag}
             {#if displayed.length > 1}<small>{t.tagPresent(item.count, displayed.length)}</small>{/if}
             <span aria-hidden="true">{removing ? "↶" : "×"}</span>
           </button>
@@ -185,14 +179,13 @@
     <fieldset disabled={busy || readOnly}>
       <legend>{t.tagAdd}</legend>
       <div class="add-fields">
-        <label>{t.tagKind}<select aria-label={t.tagKind} bind:value={kind}><option value="genre">{t.tagGenre}</option><option value="custom">{t.tagCustom}</option></select></label>
         <label>{t.tagValue}<input bind:value onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} /></label>
         <button type="button" onclick={addTag}>{t.tagAdd}</button>
       </div>
       <p class="hint">{t.tagLimits}</p>
       {#if add.length}
         <p class="hint">{t.tagPendingAdds}</p>
-        <div class="chips">{#each add as tag, index}<button type="button" onclick={() => add = add.filter((_, i) => i !== index)} aria-label={`${t.tagUndo}: ${labelKind(tag.kind)}: ${tag.value}`}>+ {labelKind(tag.kind)}: {tag.value} ×</button>{/each}</div>
+        <div class="chips">{#each add as tag, index}<button type="button" onclick={() => add = add.filter((_, i) => i !== index)} aria-label={`${t.tagUndo}: ${tag}`}>+ {tag} ×</button>{/each}</div>
       {/if}
     </fieldset>
     <details class="details">
@@ -202,7 +195,7 @@
       <p>{manualModes.size === 1 ? t.tagManualMode([...manualModes][0].split(":")[0]) : t.tagMixed}</p>
       <h4>{t.tagCurrentTags}</h4>
       {#each tags as item (item.tag.key)}
-        <p class="hint">{labelKind(item.tag.kind)}: {item.tag.value} · {t.tagOrigin(item.tag.origin)}</p>
+        <p class="hint">{item.tag.value} · {t.tagOrigin(item.tag.origin)}</p>
       {/each}
       {#each displayed as state, index}
         {#if displayed.length === 1 || state.metadata_status !== "ready" || !["resolved", "missing"].includes(state.year_status)}
@@ -223,7 +216,7 @@
           <h4>{t.tagSuppressed}</h4>
           <div class="chips">
             {#each displayed[0].manual.suppressed_auto_tags as tag}
-              <button type="button" disabled={busy || readOnly} onclick={() => queueAdd(tag)}>{t.tagRestore}: {labelKind(tag.kind)}: {tag.value}</button>
+              <button type="button" disabled={busy || readOnly} onclick={() => queueAdd(tag)}>{t.tagRestore}: {tag}</button>
             {/each}
           </div>
         {/if}
@@ -262,8 +255,7 @@
   .year-controls .year-input { grid-column: 2; grid-row: 1; }
   .year-input { max-width: 12rem; }
   .hint,small { font-size: var(--font-size-sm); color: var(--color-text-dim); }
-  .add-fields { display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--space-sm); }
-  .add-fields button { grid-column: 1 / -1; }
+  .add-fields { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: var(--space-sm); }
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
   .chips button { display: inline-flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; text-align: start; }
   .chips small { flex-basis: 100%; }

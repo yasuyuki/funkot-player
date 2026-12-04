@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use crate::track_tags::{Tag as TrackTag, TagKind};
+use crate::track_tags::Tag as TrackTag;
 use symphonia::{
     core::{
         formats::{probe::Hint, FormatOptions},
@@ -251,7 +251,7 @@ fn cleaned(value: &str) -> Option<String> {
 }
 
 fn push_genre(metadata: &mut Metadata, value: &str) {
-    match TrackTag::new(TagKind::Genre, value) {
+    match TrackTag::new(value) {
         Ok(tag) => metadata.genres.push(tag.value),
         Err(_) => diagnostic_once(metadata, "ignored invalid genre value".into()),
     }

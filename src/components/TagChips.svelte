@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { TrackTagState } from "../lib/tauri";
   let { state }: { state: TrackTagState | null } = $props();
-  let compact = $derived(["year", "genre", "custom"].flatMap(kind => {
+  let compact = $derived(["year", "tag"].flatMap(kind => {
     const tag = state?.effective.find(tag => tag.kind === kind);
     return tag ? [tag.value] : [];
   }));

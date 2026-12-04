@@ -10,7 +10,7 @@ ignore 対象は、消えたときのコストで分かれる。**保護する�
 | 高コストな派生 | `testdata/*-shots/`（UI 確認のスクショ、計 27MB）、`testdata/funkot-transfer*.log`、`testdata/push_manifest_p10.txt` | 消してよい。smoke を流し直せば取れる |
 | キャッシュ・ローカル状態 | `.desktop-data/{CacheStorage,WebKitCache,storage,logs,window.json,history.json,play-log.jsonl}`、`.win-run.stamp` | 消してよい |
 | 手動編集を含む解析キャッシュ | `.desktop-data/funkot-cache/` | 自動解析だけとは限らない。下記の手動情報を確認して保全する |
-| **再生成不可** | `HANDOFF.md`、`ISSUES.md`、data directory の `track-tags.json`、`playback-state.json`、移行元の `queue.json`・`session.json`・`playlists.json`・`settings.json` | **保全する。** `track-tags.json` は利用者が付けた制作年・タグ追加・自動タグの除外を content hash ごとに持つ。解析 cache の削除や再解析では再生成できない。破損・未知 schema のときは原本を上書きせず、タグ編集だけを停止して再生を続ける。 |
+| **再生成不可** | `HANDOFF.md`、`ISSUES.md`、data directory の `track-tags.json`、`playback-state.json`、移行元の `queue.json`・`session.json`・`playlists.json`・`settings.json` | **保全する。** `track-tags.json` は利用者が付けた制作年・タグ追加・自動タグの除外を content hash ごとに持つ。解析 cache の削除や再解析では再生成できない。破損・未知 schema のときは原本を上書きせず、タグ編集だけを停止して再生を続ける。schema 1 から schema 2 へ変換して初めて保存するとき、schema 1 の原本を `track-tags.v1.json` として残す。 |
 | 秘密 | `.secrets/upload-keystore.jks`、`src-tauri/gen/android/keystore.properties` | **リポジトリにもバックアップにも入れない。** 別途退避済み。`scripts/pack-signing-backup.sh` 参照 |
 
 `track-tags.json` の編集中は同じ directory の `track-tags.lock` で複数 process の read-modify-write を直列化する。lockfile が残っている場合は、タグ編集を busy として止め、既存の再生を続ける。クラッシュ後の復旧では、同じ data directory を使う player process がすべて終了していることを確認してから、その lockfile だけを除去する。破損または未知 schema の JSON はその前に別の安全な場所へコピーし、元ファイルを置換しない。

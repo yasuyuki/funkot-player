@@ -86,14 +86,14 @@ export interface TrackRow {
   added_order: number | null;
 }
 
-export type TagKind = "genre" | "custom";
-export interface Tag { kind: TagKind; value: string }
+/** A tag other than the year: only its value. Genre and user values are one kind (docs/adr/0002). */
+export type Tag = string;
 export type TagYear = { mode: "auto" } | { mode: "set"; value: number } | { mode: "unset" };
 export interface TagPatch { year_change?: TagYear; add?: Tag[]; remove?: Tag[] }
 export interface TagTarget { path: string; expected_hash: string }
 export interface EffectiveTag {
   key: string;
-  kind: TagKind | "year";
+  kind: "year" | "tag";
   value: string;
   origin: "embedded" | "manual" | "both";
 }

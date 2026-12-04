@@ -114,7 +114,9 @@ store generation. A track includes nullable `content_hash`, `effective` tags
 (`key`, `kind`, `value`, `origin`), `manual` year/additions/suppressions,
 `auto_year`, `year_status`, `metadata_status`, raw `candidates`, and
 `diagnostics`. Origin is `embedded`, `manual`, or `both`. Keys include their
-kind, for example `year:2024`, `genre:funkot`, and `custom:2024`.
+kind, for example `year:2024`, `tag:funkot`, and `tag:2024`. The only kinds are
+`year` and `tag`: an embedded genre and a value the user typed are the same tag
+([ADR 0002](adr/0002-tags-are-year-or-not.md)).
 
 The typed definitions in `src/lib/tauri.ts` and their corresponding Rust
 structures in `src-tauri/src/tag_service.rs` are the field-level contract.
@@ -126,8 +128,8 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
   "expected_revision": "opaque-revision-from-list",
   "patch": {
     "year_change": { "mode": "set", "value": 2024 },
-    "add": [{ "kind": "custom", "value": "Practice" }],
-    "remove": [{ "kind": "genre", "value": "Pop" }]
+    "add": ["Practice"],
+    "remove": ["Pop"]
   }
 }
 ```
@@ -163,7 +165,7 @@ add or remove a batch target. Tracks without a resolved identity cannot be
 edited; a path is never used as a replacement identifier.
 
 Year controls distinguish no change, automatic, a fixed year, and fixed
-unset. Genre and custom values are patch additions or removals, never a whole
+unset. Other tags are patch additions or removals, never a whole
 collection replacement. Removing an embedded tag excludes it from the
 player's classification without modifying audio files. A failed save keeps the
 draft open. Reload is explicit after a stale revision so the UI never silently
@@ -210,12 +212,13 @@ browser viewport does not prove Android soft-keyboard or playback acceptance.
 
 ## Filtering the library
 
-Open **Filter by tags**, choose a year, genre or custom tag, and add the
+Open **Filter by tags**, choose a year or a tag, and add the
 condition. Row chips add the same exact backend key. **Match all (AND)**
 requires every selected tag; **Match any (OR)** requires at least one.
 **Year unset** is always an additional AND condition. Selecting two different
-years with AND therefore returns no tracks. Year, genre and custom tags are
-different kinds even when their displayed values are identical.
+years with AND therefore returns no tracks. The year 2024 and a tag named 2024
+are different conditions; a tag is one condition whether it came from the file
+or from the user.
 
 Tag conditions also combine with the existing text and new-track filters.
 Remove an individual condition or clear all tag conditions to broaden the
@@ -225,8 +228,7 @@ these filters, and update from committed tag snapshots after edits or scans.
 Pending metadata is shown separately from a confirmed unset year; an explicit
 manual unset remains searchable while automatic metadata is pending.
 
-Each row shows a representative chip for each available kind and an overflow
-button that opens the editor. Filtering does not change selection, queues or
+Each row shows its year and first tag, with a count of the remaining tags. Filtering does not change selection, queues or
 playback. Bulk tag editing still includes only visible selected tracks; its
 count can differ from the queue count. Search uses a cached in-memory index of
 backend keys and sends no tag-search IPC or music-file requests.
@@ -244,5 +246,13 @@ copies and renames share them. External metadata rewriting can change that
 hash; this release does not automatically transfer manual tags to a new hash.
 The player itself never writes embedded metadata. `track-tags.json` is user
 data and must survive cache cleanup and reanalysis. See [local data](local-data.md)
-for backup, corrupt/unknown-schema and stale-lock recovery. Tags are not
+for backup, corrupt/unknown-schema and stale-lock recovery.
+
+`track-tags.json` schema 2 stores each tag as its value. A schema 1 store, whose
+tags carried a `genre` or `custom` kind, is converted when it is loaded: both
+kinds become the same tag, and when an addition and a suppression of one track
+meet on one value, the addition stays. Loading does not rewrite the file. The
+first save keeps the schema 1 bytes as `track-tags.v1.json` beside it and then
+writes schema 2; if a different `track-tags.v1.json` already exists, the save
+fails and neither file changes. Tags are not
 exported/imported or added to the feedback ZIP by this feature.

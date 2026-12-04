@@ -16,7 +16,7 @@
   let candidateKey = $state("");
   let expanded = $state(false);
   let activeCount = $derived(selected.length + Number(yearUnset));
-  function kindLabel(kind: string) { return kind === "year" ? t.tagYear : kind === "genre" ? t.tagGenre : t.tagCustom; }
+  function label(tag: TagChoice) { return tag.kind === "year" ? `${t.tagYear}: ${tag.value}` : tag.value; }
   function choose() {
     const candidate = candidates.find(tag => tag.key === candidateKey);
     if (candidate) onchoose(candidate);
@@ -33,8 +33,8 @@
   <div class="candidate">
     <label>{t.tagFilterCandidate}<select aria-label={t.tagFilterCandidate} bind:value={candidateKey}>
       <option value="">{t.tagFilterPick}</option>
-      {#each ["year", "genre", "custom"] as kind}
-        <optgroup label={kindLabel(kind)}>
+      {#each ["year", "tag"] as kind}
+        <optgroup label={kind === "year" ? t.tagYear : t.tagOther}>
           {#each candidates.filter(tag => tag.kind === kind) as tag (tag.key)}
             <option value={tag.key} disabled={selected.some(item => item.key === tag.key)}>{tag.value} · {t.tagCandidateCount(tag.count)}</option>
           {/each}
@@ -52,9 +52,9 @@
   {#if selected.length || yearUnset}
     <div class="selected" aria-label={t.tagSelectedFilters}>
       {#each selected as tag (tag.key)}
-        <button type="button" aria-label={t.tagFilterRemove(kindLabel(tag.kind),tag.value)} onclick={() => onremove(tag.key)}>{kindLabel(tag.kind)}: {tag.value} ×</button>
+        <button type="button" aria-label={t.tagFilterRemove(label(tag))} onclick={() => onremove(tag.key)}>{label(tag)} ×</button>
       {/each}
-      {#if yearUnset}<button type="button" aria-label={t.tagFilterRemove(t.tagYear,t.tagUnset)} onclick={() => onunset(false)}>{t.tagFilterUnset} ×</button>{/if}
+      {#if yearUnset}<button type="button" aria-label={t.tagFilterRemove(`${t.tagYear}: ${t.tagUnset}`)} onclick={() => onunset(false)}>{t.tagFilterUnset} ×</button>{/if}
       <button type="button" class="clear" onclick={onclear}>{t.tagFilterClear}</button>
     </div>
   {/if}

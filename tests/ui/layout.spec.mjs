@@ -125,7 +125,7 @@ test("ja/en/id browsing and tag controls stay reachable with a short viewport", 
   await value.click({ trial: true });
   const payload = await page.evaluate(() => window.__uiFixture.calls.find(call => call.command === "update_track_tags").args.request);
   expect(payload.targets).toEqual([{ path: "/fixture/music/track-1.mp3", expected_hash: "1".repeat(64) }]);
-  expect(payload.patch.add).toContainEqual({ kind: "genre", value: "Keep this draft after failure" });
+  expect(payload.patch.add).toContainEqual("Keep this draft after failure");
   await capture(page, testInfo, "tag-failed-short-viewport");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

@@ -14,7 +14,7 @@ actively supported but is not deliberately broken either.
 - Keeps playing with the screen off; transport controls appear in the
   notification shade and on the lock screen
 - Scans new tracks in the background and shows progress
-- Reads embedded year/genre metadata and lets you edit and filter player-only
+- Reads the embedded year and genres, and lets you edit and filter player-only
   tags without changing music files: [track tag guide](docs/track-tags.md)
 - Saves named playlists with reusable track order and a separate playback
   position; the normal queue remains available when you switch back

@@ -154,7 +154,7 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await capture("playlist-save-error");
   if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   await toggle.click();
-  await library.getByLabel("Tag candidate", { exact: true }).selectOption("genre:funkot");
+  await library.getByLabel("Tag candidate", { exact: true }).selectOption("tag:funkot");
   await library.getByRole("button", { name: "Add condition", exact: true }).click();
   await expect(library.locator("li.row")).toHaveCount(5);
   await capture("tag-filter");
@@ -171,7 +171,7 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await library.getByLabel("Match selected tags", { exact: true }).selectOption("any");
   await expect(library.locator("li.row")).toHaveCount(3);
   await library.getByRole("button", { name: "Remove condition Production year: 2024", exact: true }).click();
-  await library.getByRole("button", { name: "Remove condition Genre: Funkot", exact: true }).click();
+  await library.getByRole("button", { name: "Remove condition Funkot", exact: true }).click();
   await expect(library.locator("li.row")).toHaveCount(4);
   await library.getByRole("button", { name: "Clear tag conditions", exact: true }).click();
   await toggle.click();
@@ -182,13 +182,13 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeInViewport();
   await expect(dialog.getByRole("button", { name: "〔Cancel〕", exact: true })).toBeInViewport();
-  await dialog.getByRole("button", { name: "Remove Genre: Funkot", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: "Undo: Genre: Funkot", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByRole("button", { name: "Undo: Genre: Funkot", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove Funkot", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Undo: Funkot", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: "Undo: Funkot", exact: true }).click();
   await dialog.getByLabel("Tag", { exact: true }).fill("Warm up");
   await page.keyboard.press("Enter");
-  await expect(dialog.getByRole("button", { name: "Undo: Genre: Warm up", exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "Undo: Genre: Warm up", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Undo: Warm up", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Undo: Warm up", exact: true }).click();
   await dialog.getByLabel("Production year", { exact: true }).selectOption("set");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Check the tag value.");

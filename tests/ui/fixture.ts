@@ -31,16 +31,16 @@ const snapshot: TrackTagsSnapshot = {
   revision: "fixture-1", ready: true, store_status: "ready",
   tracks: Object.fromEntries(rows.map((row, i) => {
     const effective: TrackTagsSnapshot["tracks"][string]["effective"] = i === 0 ? [] : [
-      { key: "genre:funkot", kind: "genre", value: "Funkot", origin: "embedded" },
+      { key: "tag:funkot", kind: "tag", value: "Funkot", origin: "embedded" },
     ];
     if (i === 1 || i === 3) effective.push(
       { key: "year:2024", kind: "year", value: "2024", origin: "embedded" },
-      { key: "custom:late-night", kind: "custom", value: "Late night", origin: "manual" },
-      { key: "custom:festival", kind: "custom", value: "Festival closing set with a long tag", origin: "manual" },
+      { key: "tag:late night", kind: "tag", value: "Late night", origin: "manual" },
+      { key: "tag:festival closing set with a long tag", kind: "tag", value: "Festival closing set with a long tag", origin: "manual" },
     );
     return [row.path, {
       content_hash: row.content_hash, effective,
-      manual: { year: { mode: "auto" }, manual_additions: effective.flatMap(tag => tag.origin === "manual" && tag.kind !== "year" ? [{ kind: tag.kind, value: tag.value }] : []), suppressed_auto_tags: [] },
+      manual: { year: { mode: "auto" }, manual_additions: effective.flatMap(tag => tag.origin === "manual" && tag.kind !== "year" ? [tag.value] : []), suppressed_auto_tags: [] },
       auto_year: i === 1 || i === 3 ? 2024 : null,
       year_status: i === 1 || i === 3 ? "resolved" : "missing",
       metadata_status: "ready", candidates: [], diagnostics: [],

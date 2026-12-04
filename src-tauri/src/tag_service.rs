@@ -109,7 +109,7 @@ impl Service {
             }
         }
         let normalize = |values: Vec<tags::Tag>| -> Result<Vec<tags::Tag>, CommandError> {
-            values.into_iter().map(|t| tags::Tag::new(t.kind, t.value).map_err(|_| error("invalid_input"))).collect()
+            values.into_iter().map(|t| tags::Tag::new(t.value).map_err(|_| error("invalid_input"))).collect()
         };
         let patch = tags::TrackTagPatch { year_change: request.patch.year_change,
             add: normalize(request.patch.add)?, remove: normalize(request.patch.remove)? };
@@ -126,7 +126,7 @@ fn same_content(path: &Path, entry: &store::HashIndexEntry) -> bool {
 }
 fn auto_tags(entry: &store::HashIndexEntry) -> Vec<tags::Tag> {
     if entry.metadata_version != store::METADATA_VERSION || entry.metadata_error.is_some() { return vec![]; }
-    entry.embedded_metadata.as_ref().map(|m| m.genres.iter().filter_map(|v| tags::Tag::new(tags::TagKind::Genre, v).ok()).collect()).unwrap_or_default()
+    entry.embedded_metadata.as_ref().map(|m| m.genres.iter().filter_map(|v| tags::Tag::new(v).ok()).collect()).unwrap_or_default()
 }
 fn track_state(entry: Option<&store::HashIndexEntry>, manual: tags::TrackManualState, year: u16) -> TrackState {
     let metadata = entry.and_then(|e| e.embedded_metadata.as_ref());
@@ -149,9 +149,7 @@ fn track_state(entry: Option<&store::HashIndexEntry>, manual: tags::TrackManualS
     let resolved = tags::effective_tags(&auto, &manual);
     let resolved = if resolved.len() > 128 { diagnostics.push("too_many_effective_tags".into()); tags::effective_tags(&[], &manual) } else { resolved };
     let mut effective: Vec<_> = resolved.into_iter().map(|t| {
-        let key = t.tag.key();
-        let kind = match t.tag.kind { tags::TagKind::Genre => "genre", tags::TagKind::Custom => "custom" };
-        TagView { key: format!("{kind}:{}", key.value), kind, value: t.tag.value,
+        TagView { key: format!("tag:{}", t.tag.key()), kind: "tag", value: t.tag.value,
             origin: match t.origin { tags::TagOrigin::Embedded => "embedded", tags::TagOrigin::Manual => "manual", tags::TagOrigin::Both => "both" } }
     }).collect();
     let effective_year = match manual.year { tags::YearState::Auto => auto_year, tags::YearState::Set { value } => Some(value), tags::YearState::Unset => None };
@@ -217,7 +215,7 @@ mod tests {
         let bytes = fs::read(&f.path).unwrap(); let modified = fs::metadata(&f.path).unwrap().modified().unwrap();
         let mut s = f.service();
         let request = f.request(&s, Patch { year_change: Some(tags::YearState::Set { value: 2022 }),
-            remove: vec![tags::Tag::new(tags::TagKind::Genre, "funkot").unwrap()], ..Default::default() });
+            remove: vec![tags::Tag::new("funkot").unwrap()], ..Default::default() });
         let result = s.update(request, 2026).unwrap(); assert_eq!(result.changed, 1);
         s.publish(BTreeMap::from([(f.path.clone(), Some(f.entry.clone()))]));
         let restarted = f.service();
@@ -234,14 +232,14 @@ mod tests {
         let f = Fixture::new(); let mut s = f.service();
         let later = fs::metadata(&f.path).unwrap().modified().unwrap() + std::time::Duration::from_secs(60);
         fs::File::options().write(true).open(&f.path).unwrap().set_modified(later).unwrap();
-        let req = f.request(&s, Patch { add: vec![tags::Tag::new(tags::TagKind::Custom, "touched").unwrap()], ..Default::default() });
+        let req = f.request(&s, Patch { add: vec![tags::Tag::new("touched").unwrap()], ..Default::default() });
         assert_eq!(s.update(req, 2026).unwrap().changed, 1);
     }
 
     #[test]
     fn source_replacement_missing_and_wrong_identity_refuse_entire_batch() {
         let f = Fixture::new(); let mut s = f.service();
-        let mut req = f.request(&s, Patch { add: vec![tags::Tag::new(tags::TagKind::Custom, "candidate").unwrap()], ..Default::default() });
+        let mut req = f.request(&s, Patch { add: vec![tags::Tag::new("candidate").unwrap()], ..Default::default() });
         req.targets.push(Target { path: "missing".into(), expected_hash: "none".into() });
         assert_eq!(s.update(req, 2026).unwrap_err().code, "identity_unavailable");
         assert!(!f.dir.join("track-tags.json").exists());
@@ -271,10 +269,10 @@ mod tests {
         let mut index = store::HashIndex::new(); store::resolve_content_hash(&duplicate, &mut index).unwrap();
         let duplicate = duplicate.to_string_lossy().into_owned();
         let mut s = f.service(); let mut library = s.library.clone(); library.insert(duplicate.clone(), index.remove(&duplicate)); s.publish(library);
-        let mut req = f.request(&s, Patch { add: vec![tags::Tag { kind: tags::TagKind::Custom, value: "  Candidate  ".into() }], ..Default::default() });
+        let mut req = f.request(&s, Patch { add: vec![tags::Tag { value: "  Candidate  ".into() }], ..Default::default() });
         req.targets.push(Target { path: duplicate.clone(), expected_hash: f.entry.hash.clone() });
         let result = s.update(req, 2026).unwrap(); assert_eq!(result.changed, 1);
-        for path in [&f.path, &duplicate] { assert!(result.snapshot.tracks[path].effective.iter().any(|t| t.key == "custom:candidate")); }
+        for path in [&f.path, &duplicate] { assert!(result.snapshot.tracks[path].effective.iter().any(|t| t.key == "tag:candidate")); }
     }
 
     #[test]
@@ -320,7 +318,7 @@ mod tests {
         assert_eq!(restarted_after_auto.snapshot(2026).tracks[&f.path].effective[0].key, "year:2024");
         assert_eq!(restarted_after_auto.update(f.request(&restarted_after_auto, Patch {
             year_change: Some(tags::YearState::Unset),
-            remove: vec![tags::Tag::new(tags::TagKind::Genre, "Funkot").unwrap()],
+            remove: vec![tags::Tag::new("Funkot").unwrap()],
             ..Default::default()
         }), 2026).unwrap().changed, 1);
 
@@ -328,7 +326,7 @@ mod tests {
         let restarted = f.service();
         let state = &restarted.snapshot(2026).tracks[&f.path];
         assert!(matches!(state.manual.year, tags::YearState::Unset));
-        assert!(state.effective.iter().all(|tag| tag.kind != "year" && tag.key != "genre:funkot"));
+        assert!(state.effective.iter().all(|tag| tag.kind != "year" && tag.key != "tag:funkot"));
         assert_eq!(fs::read(&f.path).unwrap(), source);
         assert_eq!(fs::metadata(&f.path).unwrap().modified().unwrap(), modified);
     }
@@ -418,28 +416,28 @@ mod tests {
         assert_eq!(service.snapshot(2026).tracks[&a].effective[0].key, "year:2024");
         let batch_start = Instant::now();
         let batch = service.update(request(&service, vec![&a, &b], Patch {
-            add: vec![tags::Tag::new(tags::TagKind::Custom, "配信候補").unwrap()], ..Default::default()
+            add: vec![tags::Tag::new("配信候補").unwrap()], ..Default::default()
         }), 2026).unwrap();
         let batch_elapsed = batch_start.elapsed();
         assert_eq!(batch.changed, 2);
         assert_eq!(batch.snapshot.tracks[&a].effective[0].key, "year:2024");
         assert_eq!(batch.snapshot.tracks[&b].effective[0].key, "year:2023");
-        assert!(batch.snapshot.tracks[&renamed].effective.iter().any(|tag| tag.key == "custom:配信候補"));
+        assert!(batch.snapshot.tracks[&renamed].effective.iter().any(|tag| tag.key == "tag:配信候補"));
 
         assert_eq!(service.update(request(&service, vec![&a], Patch {
             year_change: Some(tags::YearState::Unset),
-            remove: vec![tags::Tag::new(tags::TagKind::Genre, "Funkot").unwrap()],
+            remove: vec![tags::Tag::new("Funkot").unwrap()],
             ..Default::default()
         }), 2026).unwrap().changed, 1);
         let suppressed = service.snapshot(2026);
-        assert!(suppressed.tracks[&a].effective.iter().all(|tag| tag.key != "genre:funkot"));
+        assert!(suppressed.tracks[&a].effective.iter().all(|tag| tag.key != "tag:funkot"));
         let mut after_suppress = Service::new(&dir);
         after_suppress.publish(index.iter().map(|(path, entry)| (path.clone(), Some(entry.clone()))).collect());
-        assert!(after_suppress.snapshot(2026).tracks[&a].effective.iter().all(|tag| tag.key != "genre:funkot"));
+        assert!(after_suppress.snapshot(2026).tracks[&a].effective.iter().all(|tag| tag.key != "tag:funkot"));
         assert_eq!(service.update(request(&service, vec![&a], Patch {
-            add: vec![tags::Tag::new(tags::TagKind::Genre, "Funkot").unwrap()], ..Default::default()
+            add: vec![tags::Tag::new("Funkot").unwrap()], ..Default::default()
         }), 2026).unwrap().changed, 1);
-        assert!(service.snapshot(2026).tracks[&a].effective.iter().any(|tag| tag.key == "genre:funkot"));
+        assert!(service.snapshot(2026).tracks[&a].effective.iter().any(|tag| tag.key == "tag:funkot"));
 
         let mut rebuilt = store::HashIndex::new();
         for path in &sources { store::resolve_library_file(path, &mut rebuilt).unwrap(); }
@@ -447,8 +445,8 @@ mod tests {
         restarted.publish(rebuilt.iter().map(|(path, entry)| (path.clone(), Some(entry.clone()))).collect());
         let restarted_snapshot = restarted.snapshot(2026);
         assert!(matches!(restarted_snapshot.tracks[&a].manual.year, tags::YearState::Unset));
-        assert!(restarted_snapshot.tracks[&a].effective.iter().any(|tag| tag.key == "custom:配信候補"));
-        assert!(restarted_snapshot.tracks[&renamed].effective.iter().any(|tag| tag.key == "custom:配信候補"));
+        assert!(restarted_snapshot.tracks[&a].effective.iter().any(|tag| tag.key == "tag:配信候補"));
+        assert!(restarted_snapshot.tracks[&renamed].effective.iter().any(|tag| tag.key == "tag:配信候補"));
 
         for (path, bytes, modified) in before {
             assert_eq!(fs::read(&path).unwrap(), bytes);
