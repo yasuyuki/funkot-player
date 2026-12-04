@@ -442,6 +442,11 @@ pub struct ManagedSource { service: Shared, epoch: u64 }
 impl TrackSource for ManagedSource {
     fn next(&mut self) -> Option<(usize, PathBuf)> {
         let mut unavailable_this_call = BTreeSet::new();
+        {
+            let owner = self.service.lock().unwrap_or_else(|e| e.into_inner());
+            if owner.epoch != self.epoch { return None; }
+            queue::unblock_all(&owner.queue);
+        }
         loop {
             let normal_source = {
                 let owner = self.service.lock().unwrap_or_else(|e| e.into_inner());

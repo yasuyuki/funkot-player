@@ -164,6 +164,12 @@ pub(crate) fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
     true
 }
 
+/// Blocking lasts one selection: an item that was unavailable is tried again,
+/// ahead of any automatic fill, the next time a track is selected.
+pub(crate) fn unblock_all(queue: &SharedQueue) {
+    queue.lock().unwrap().blocked.clear();
+}
+
 pub(crate) fn restore_all(queue: &SharedQueue, items: Vec<QueueItem>) {
     let mut q = queue.lock().unwrap();
     q.pending = items.into();
