@@ -269,9 +269,9 @@ intro / outro の手直し
 不適切なつなぎのフラグと意見 ZIP
 ```
 
-**このバージョンの新機能（0.11.0）:**
+**このバージョンの新機能（0.12.0）:**
 ```text
-「次の曲」を押しても、その曲が終わるまで効かなくなることがある不具合を直しました。再生ボタンを記号だけの表示にし、再生と次の曲のアイコンがボタンの状態や配色に合わせて表示されるようにしました。再生中のプレイリストを、先に切り替えずに削除できるようになり、再生は再生待ちに戻ります。
+タグのジャンルと任意の区別をなくし、同じ名前のタグは一つの絞り込み条件になりました。これまでのタグはそのまま引き継がれます。曲のメニューから intro / outro の手直しを直接開けるようになりました。ファイルの更新日時だけが変わった曲でタグを保存できない不具合、一時的に読めなかった手動の選曲がその後ずっと飛ばされる不具合、「次の曲」が効かなくなったり曲が飛んだりすることがある不具合を直しました。
 ```
 
 ### English
@@ -317,9 +317,9 @@ Adjust intro / outro
 Flag a bad transition and keep a feedback ZIP
 ```
 
-**What's new in this version (0.11.0):**
+**What's new in this version (0.12.0):**
 ```text
-Fixed an issue where Next could stop responding until the current track ended. The play button now shows only its symbol, and the playback icons follow the button state and color mode. You can delete the playlist that is playing without switching first; playback returns to the queue.
+Tags no longer have separate genre and custom kinds, so tags with the same name are one filter. Your existing tags carry over. You can open the intro / outro editor straight from a track's menu. Fixed tag saving failing for a track whose file date changed, manually picked tracks being skipped for good after one failed read, and Next sometimes not responding or skipping a track.
 ```
 
 ### Bahasa Indonesia
@@ -365,9 +365,9 @@ Sesuaikan intro / outro
 Tandai transisi yang tidak pas dan simpan ZIP masukan
 ```
 
-**Yang baru di versi ini (0.11.0):**
+**Yang baru di versi ini (0.12.0):**
 ```text
-Memperbaiki masalah tombol Lagu berikutnya yang bisa berhenti merespons hingga lagu saat ini selesai. Tombol putar kini hanya menampilkan simbol, dan ikon pemutaran mengikuti status tombol serta mode warna. Playlist yang sedang diputar kini dapat dihapus tanpa beralih terlebih dahulu; pemutaran kembali ke antrean.
+Tag tidak lagi dibedakan antara genre dan kustom, sehingga tag dengan nama yang sama menjadi satu filter. Tag yang sudah ada tetap terbawa. Penyunting intro / outro kini dapat dibuka langsung dari menu lagu. Memperbaiki penyimpanan tag yang gagal untuk lagu yang tanggal berkasnya berubah, lagu pilihan manual yang terus dilewati setelah sekali gagal dibaca, dan tombol Lagu berikutnya yang kadang tidak merespons atau melewati lagu.
 ```
 
 ---
