@@ -2569,6 +2569,38 @@ fn unavailable_playlist_admission_retries_after_cache_recovers() {
 }
 
 #[test]
+fn unavailable_manual_items_are_retried_before_automatic_fill() {
+    if isolated_source_fixture("playlist_service::tests::unavailable_manual_items_are_retried_before_automatic_fill") { return; }
+    let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = crate::ALLOW_NON_FUNKOT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let fixture = Fixture::new();
+    let first = fixture.file("manual-first.wav");
+    let second = fixture.file("manual-second.wav");
+    let automatic = fixture.file("folder-automatic.wav");
+    queue::replace_pending(&fixture.queue, vec![QueueItem::manual(first.clone()), QueueItem::manual(second.clone())]);
+    // Both manual files are briefly unreadable, as when a network share drops.
+    let hidden = |path: &Path| path.with_extension("hidden");
+    fs::rename(&first, hidden(&first)).unwrap();
+    fs::rename(&second, hidden(&second)).unwrap();
+
+    let normal = HostSource::new(
+        fixture.queue.clone(),
+        queue::DrainPolicy::ContinueFolder { tracks: vec![automatic.clone()], pos: 0 },
+    );
+    let mut source = configure(&fixture.service, normal);
+    assert_eq!(source.next().map(|(_, path)| path), Some(automatic.clone()),
+        "with every manual item unreadable, this selection falls back to an automatic fill");
+
+    fs::rename(hidden(&first), &first).unwrap();
+    fs::rename(hidden(&second), &second).unwrap();
+    assert_eq!(source.next().map(|(_, path)| path), Some(first),
+        "once readable again, a manual item plays before any further automatic fill");
+    crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[test]
 fn failed_startup_restore_then_select_preserves_the_durable_normal_tail() {
     if isolated_source_fixture("playlist_service::tests::failed_startup_restore_then_select_preserves_the_durable_normal_tail") { return; }
 
