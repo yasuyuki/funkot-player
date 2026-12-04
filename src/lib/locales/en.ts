@@ -148,6 +148,7 @@ export const en = {
   tagEditorScope: (count: number) =>
     count === 1 ? "This track" : `${count} displayed selected tracks`,
   tagEdit: "Edit tags",
+  editBars: "Edit intro/outro",
   tagEditSelected: "Edit tags",
   tagEditCount: (count: number) => `Edit visible selected (${count})`,
   tagEnqueueCount: (count: number) => `Add to queue (${count})`,

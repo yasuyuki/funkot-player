@@ -6,6 +6,7 @@
   import { clampMenuPosition, shownVerdict, type MenuPoint } from "../lib/track-menu";
   import { tagTargets } from "../lib/tag-edit";
   import { tagEditorSession } from "../lib/tag-editor.svelte";
+  import { ui } from "../lib/ui.svelte";
 
   let {
     path = null,
@@ -27,6 +28,7 @@
   let row = $derived(path ? store.trackForPath(path) : null);
   let tagReady = $derived(!!row?.content_hash && !!store.trackTags?.ready && store.trackTags.tracks[row.path]?.content_hash === row.content_hash);
   let current = $derived(shownVerdict(row));
+  let barsReady = $derived(!!row?.analyzed && (row.intro_bars !== null || row.outro_structure_bars !== null));
   let title = $derived(explicitTitle ?? (path ? store.titleForPath(path) : ""));
   let favorite = $derived(store.isFavorite(row?.content_hash ?? null));
   let favoriteReady = $derived(!!row?.content_hash && store.canFavoriteMutate && !store.isFavoriteBusy(row.path, row.content_hash));
@@ -43,6 +45,12 @@
     const opener = sourceElement;
     if (opener) opener.tabIndex = -1;
     tagEditorSession.open({ targets, revision: store.trackTags.revision, title, initialStates: [store.trackTags.tracks[target.path]!], opener });
+    onclose();
+  }
+
+  function editBars() {
+    if (!row || !barsReady) return;
+    ui.openBarsEditor(row.path);
     onclose();
   }
 
@@ -151,6 +159,7 @@
   {#if path}
     <button type="button" role="menuitem" disabled={busy || !tagReady} title={!tagReady ? t.tagIdentityUnavailable : undefined} onclick={editTags}>{t.tagEdit}</button>
     {#if !tagReady}<p class="for">{t.tagIdentityUnavailable}</p>{/if}
+    <button type="button" role="menuitem" disabled={busy || !barsReady} title={!barsReady ? t.unanalyzed : undefined} onclick={editBars}>{t.editBars}</button>
     <button
       type="button"
       role="menuitemcheckbox"

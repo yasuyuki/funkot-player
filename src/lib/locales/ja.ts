@@ -146,6 +146,7 @@ export const ja: Messages = {
   tagEditorScope: (count) =>
     count === 1 ? "この曲" : `表示中かつ選択中の${count}曲`,
   tagEdit: "タグを編集",
+  editBars: "イントロ・アウトロを変更",
   tagEditSelected: "タグを編集",
   tagEditCount: (count) => `表示中の選択${count}曲を編集`,
   tagEnqueueCount: (count) => `再生待ちに追加 (${count})`,

@@ -6,6 +6,7 @@
   import type { TrackRow } from "../../lib/tauri";
   import { i18n } from "../../lib/i18n.svelte";
   import { enqueueManyMessage } from "../../lib/messages";
+  import { ui } from "../../lib/ui.svelte";
 
   let t = $derived(i18n.t);
 
@@ -103,6 +104,32 @@
     if (openKind(path)) closeEditor();
     else openChipKey = `${path}\tintro`;
   }
+
+  /// Opens the editor a track's context menu asked for, then brings the
+  /// visible layout's editor into view and moves focus into it, so Escape
+  /// and Close return to that track's row.
+  $effect(() => {
+    const path = ui.barsEditPath;
+    if (!path) return;
+    ui.barsEditPath = null;
+    const row = chipRow(path);
+    if (!row || !row.analyzed) return;
+    openChipKey = `${path}	${row.intro_bars !== null ? "intro" : "outro"}`;
+    void tick().then(() => {
+      const target = Array.from(document.querySelectorAll<HTMLElement>(".wrap [data-track-path]"))
+        .find((el) => el.dataset.trackPath === path && el.getClientRects().length > 0);
+      if (!target) return;
+      editorOpener = target.querySelector<HTMLButtonElement>("button.bars, button[aria-pressed]");
+      const editor = target.nextElementSibling?.classList.contains("chip-row")
+        ? target.nextElementSibling
+        : target.querySelector(".card-editor");
+      editor?.scrollIntoView({ block: "nearest" });
+      target.scrollIntoView({ block: "nearest" });
+      const chip = editor?.querySelector<HTMLButtonElement>("button.chip.current")
+        ?? editor?.querySelector<HTMLButtonElement>("button.chip");
+      chip?.focus({ preventScroll: true });
+    });
+  });
 
   function chipRow(path: string): TrackRow | null {
     return store.libraryList.find((r) => r.path === path) ?? null;
@@ -255,6 +282,7 @@
         </tr>
         {#each group.tracks as row (row.path)}
           <tr
+            data-track-path={row.path}
             class:non-funkot={isNonFunkot(row)}
             class:current={row.path === labelingPath}
           >
@@ -343,7 +371,7 @@
           </div>
         </details>
         {#each group.tracks as row (row.path)}
-          <article class:non-funkot={isNonFunkot(row)} class:current={row.path === labelingPath} class="card">
+          <article data-track-path={row.path} class:non-funkot={isNonFunkot(row)} class:current={row.path === labelingPath} class="card">
             <div class="track-copy" title={row.path}>
               <strong>{row.title}</strong>
               <span class="metadata">

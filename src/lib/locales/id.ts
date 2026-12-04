@@ -146,6 +146,7 @@ export const id: Messages = {
   tagEditorScope: (count) =>
     count === 1 ? "Lagu ini" : `${count} lagu terpilih yang terlihat`,
   tagEdit: "Sunting tag",
+  editBars: "Ubah intro/outro",
   tagEditSelected: "Sunting tag",
   tagEditCount: (count) => `Sunting pilihan terlihat (${count})`,
   tagEnqueueCount: (count) => `Tambahkan ke antrean (${count})`,

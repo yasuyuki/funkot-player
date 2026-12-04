@@ -424,3 +424,37 @@ test("cancel without a local edit preserves a refreshed value", async ({ page })
   await expect(page.locator(".list")).toBeVisible();
   expect(await page.evaluate(() => window.__uiFixture.calls.filter(call => call.command === "set_bars"))).toEqual([]);
 });
+
+test("track menu opens that track's intro/outro editor in All tracks", async ({ page }, testInfo) => {
+  await page.goto("/tests/ui/");
+  await expect(page.locator(".library li.row")).toHaveCount(6, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const row = store.library.get("/fixture/music/track-5.mp3");
+    store.library = new Map(store.library).set(row.path, { ...row, analyzed: false, intro_bars: null, outro_structure_bars: null });
+  });
+  await page.locator("section.library li.row").filter({ hasText: "帰り道のリミックス" }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Edit intro/outro" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await page.locator("section.library li.row").filter({ hasText: "Last train" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit intro/outro" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "All tracks", exact: true })).toHaveAttribute("aria-selected", "true");
+  const target = allTracksTarget(page, testInfo.project.name, "Last train");
+  const editor = testInfo.project.name === "narrow"
+    ? target.locator(".card-editor")
+    : page.locator(".wrap tr.chip-row");
+  await expect(editor.locator(".chip-editor").first()).toBeInViewport();
+  await expect(editor.getByRole("button", { name: "32", exact: true }).first()).toBeFocused();
+  await editor.getByRole("button", { name: "48", exact: true }).first().click();
+  const write = await page.evaluate(() => window.__uiFixture.calls.filter(call => call.command === "set_bars").at(-1).args);
+  expect(write).toMatchObject({ path: "/fixture/music/track-6.mp3", introBars: 48 });
+  await page.screenshot({ path: testInfo.outputPath("track-menu-bars-editor-viewport.png"), fullPage: false });
+  if (testInfo.project.name === "narrow") {
+    await page.keyboard.press("Escape");
+    await expect(target.getByRole("button", { name: "Edit track" })).toBeFocused();
+    await expect(target.locator(".card-editor")).toHaveCount(0);
+  }
+});
