@@ -6836,7 +6836,7 @@ fn playlist_catalog(app: tauri::AppHandle, state: tauri::State<AppState>) -> Res
         let owner = service.lock().unwrap_or_else(|e|e.into_inner());
         (owner.catalog_view(), owner.list_hashes())
     };
-    let durations = playlist_mix_durations(&lists, Path::new(&dirs.cache_dir), Path::new(&dirs.data_dir));
+    let durations = playlist_mix_durations(&lists, Path::new(&dirs.cache_dir), Path::new(&dirs.data_dir), ALLOW_NON_FUNKOT.load(Ordering::Relaxed));
     for list in &mut view.lists {
         list.duration = durations.get(&list.id).copied();
     }
@@ -6861,9 +6861,9 @@ fn playlist_mix_durations(
     lists: &[(String, Vec<String>)],
     cache_dir: &Path,
     data_dir: &Path,
+    allow_non_funkot: bool,
 ) -> HashMap<String, mix_duration::MixDuration> {
     let options = EngineOptions::default();
-    let allow_non_funkot = ALLOW_NON_FUNKOT.load(Ordering::Relaxed);
     let overrides = store::load_overrides(data_dir);
     let mut parts: HashMap<&str, RunPart> = HashMap::new();
     lists
@@ -6890,6 +6890,43 @@ fn playlist_mix_durations(
             (id.clone(), mix_duration::mix_duration(run.collect::<Vec<_>>(), &options))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod playlist_mix_durations_tests {
+    use super::*;
+    use mix_duration::{test_analysis, MixDuration, TrackTiming};
+
+    #[test]
+    fn lists_are_timed_from_the_cache_without_refused_or_unanalyzed_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let (cache, data) = (root.path().join("cache"), root.path().join("data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let (a, b, missing) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let funkot = test_analysis(180.0, 1, 64, 16, 32, 16);
+        let mut other = test_analysis(170.0, 1, 40, 16, 16, 16);
+        other.is_funkot = false;
+        funkot_core::cache::store(&cache, &a, &funkot).unwrap();
+        funkot_core::cache::store(&cache, &b, &other).unwrap();
+                let lists = vec![("mix".to_string(), vec![a.clone(), b.clone(), missing, a.clone()]), ("empty".to_string(), vec![])];
+        let options = EngineOptions::default();
+        let timing = |a| Some(TrackTiming::from_analysis(a, &options).unwrap());
+        let expect = |run: Vec<Option<TrackTiming>>| mix_duration::mix_duration(run, &options);
+
+        let refused = playlist_mix_durations(&lists, &cache, &data, false);
+        assert_eq!(refused["mix"], expect(vec![timing(&funkot), None, timing(&funkot)]));
+        assert_eq!(refused["mix"].unanalyzed, 1);
+        assert_eq!(refused["empty"], MixDuration { secs: 0.0, unanalyzed: 0 });
+
+        let allowed = playlist_mix_durations(&lists, &cache, &data, true);
+        assert_eq!(allowed["mix"], expect(vec![timing(&funkot), timing(&other), None, timing(&funkot)]));
+        assert!(allowed["mix"].secs > refused["mix"].secs);
+
+        let mut overrides = store::Overrides::new();
+        overrides.insert(b.clone(), store::BarOverride { funkot: Some(true), ..Default::default() });
+        store::save_overrides(&data, &overrides).unwrap();
+        assert_eq!(playlist_mix_durations(&lists, &cache, &data, false)["mix"], allowed["mix"]);
+    }
 }
 
 #[tauri::command(async)]

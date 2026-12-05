@@ -123,41 +123,41 @@ fn intro_skip_bars(fade_bars: u32, intro_bars: u32, outro_bars: u32) -> u32 {
     intro_bars.saturating_sub(m)
 }
 
+/// A 48 kHz track at `bpm` whose markers sit on whole source bars.
+#[cfg(test)]
+pub(crate) fn test_analysis(bpm: f64, first_downbeat_bars: u32, body_bars: u32, tail_bars: u32, intro_bars: u32, outro_bars: u32) -> TrackAnalysis {
+    const SR: u32 = 48_000;
+    let bar = |bars: u32| (f64::from(bars) * 240.0 / bpm * f64::from(SR)).round() as u64;
+    TrackAnalysis {
+        version: funkot_core::cache::CACHE_VERSION,
+        file_name: "t.wav".into(),
+        sample_rate: SR,
+        total_frames: bar(first_downbeat_bars + body_bars + tail_bars),
+        intro_bpm: bpm,
+        outro_bpm: bpm,
+        first_downbeat: bar(first_downbeat_bars),
+        outro_start: bar(first_downbeat_bars + body_bars),
+        intro_bars,
+        track_bars: 0,
+        outro_bars,
+        outro_structure_bars: 0,
+        bars_estimated_low_confidence: false,
+        intro_bars_low_confidence: false,
+        outro_bars_low_confidence: false,
+        intro_bars_manual: false,
+        outro_bars_manual: false,
+        outro_structure_bars_manual: false,
+        needs_reanalysis: false,
+        is_funkot: true,
+        classify_scores: None,
+        rms_dbfs: -14.0,
+        gain_db: 0.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SR: u32 = 48_000;
-
-    /// A track at `bpm` whose markers sit on whole source bars.
-    fn analysis(bpm: f64, first_downbeat_bars: u32, body_bars: u32, tail_bars: u32, intro_bars: u32, outro_bars: u32) -> TrackAnalysis {
-        let bar = |bars: u32| (f64::from(bars) * 240.0 / bpm * f64::from(SR)).round() as u64;
-        TrackAnalysis {
-            version: 0,
-            file_name: "t.wav".into(),
-            sample_rate: SR,
-            total_frames: bar(first_downbeat_bars + body_bars + tail_bars),
-            intro_bpm: bpm,
-            outro_bpm: bpm,
-            first_downbeat: bar(first_downbeat_bars),
-            outro_start: bar(first_downbeat_bars + body_bars),
-            intro_bars,
-            track_bars: 0,
-            outro_bars,
-            outro_structure_bars: 0,
-            bars_estimated_low_confidence: false,
-            intro_bars_low_confidence: false,
-            outro_bars_low_confidence: false,
-            intro_bars_manual: false,
-            outro_bars_manual: false,
-            outro_structure_bars_manual: false,
-            needs_reanalysis: false,
-            is_funkot: true,
-            classify_scores: None,
-            rms_dbfs: -14.0,
-            gain_db: 0.0,
-        }
-    }
 
     fn timing(a: &TrackAnalysis) -> TrackTiming {
         TrackTiming::from_analysis(a, &EngineOptions::default()).unwrap()
@@ -172,14 +172,14 @@ mod tests {
 
     #[test]
     fn full_length_scales_by_target_over_intro_bpm() {
-        let mut a = analysis(180.0, 0, 0, 0, 0, 0);
-        a.total_frames = u64::from(SR) * 200;
+        let mut a = test_analysis(180.0, 0, 0, 0, 0, 0);
+        a.total_frames = 48_000 * 200;
         close(timing(&a).full, 200.0 / 1.1);
     }
 
     #[test]
     fn missing_or_invalid_tempo_stretches_from_the_nominal_bpm() {
-        let mut a = analysis(180.0, 2, 100, 4, 32, 16);
+        let mut a = test_analysis(180.0, 2, 100, 4, 32, 16);
         let nominal = timing(&a);
         for bpm in [f64::NAN, 0.0, -3.0] {
             a.intro_bpm = bpm;
@@ -189,14 +189,14 @@ mod tests {
 
     #[test]
     fn sample_rate_zero_has_no_timeline() {
-        let mut a = analysis(180.0, 0, 10, 0, 0, 0);
+        let mut a = test_analysis(180.0, 0, 10, 0, 0, 0);
         a.sample_rate = 0;
         assert_eq!(TrackTiming::from_analysis(&a, &EngineOptions::default()), None);
     }
 
     #[test]
     fn a_single_track_plays_from_its_first_downbeat_to_its_end() {
-        let a = analysis(170.0, 3, 120, 6, 32, 16);
+        let a = test_analysis(170.0, 3, 120, 6, 32, 16);
         let got = mix_duration([Some(timing(&a))], &EngineOptions::default());
         assert_eq!(got.unanalyzed, 0);
         close(got.secs, 126.0 * BAR);
@@ -208,8 +208,8 @@ mod tests {
         // trigger, 16 bars after it, a 32-bar intro and 16-bar outro trigger.
         // The default 4-bar fades give m = 16, so B enters 16 bars into its
         // intro. A is on air for its 100 body bars, B from bar 16 to its end.
-        let a = analysis(180.0, 1, 100, 16, 32, 16);
-        let b = analysis(175.0, 1, 100, 16, 32, 16);
+        let a = test_analysis(180.0, 1, 100, 16, 32, 16);
+        let b = test_analysis(175.0, 1, 100, 16, 32, 16);
         let got = mix_duration([Some(timing(&a)), Some(timing(&b))], &EngineOptions::default());
         close(got.secs, (100.0 + (116.0 - 16.0)) * BAR);
         // Summing the stretched lengths would also count both lead-ins (2),
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn unanalysed_tracks_are_counted_and_left_out() {
-        let a = analysis(180.0, 0, 64, 16, 32, 16);
+        let a = test_analysis(180.0, 0, 64, 16, 32, 16);
         let got = mix_duration([None, Some(timing(&a)), None], &EngineOptions::default());
         assert_eq!(got.unanalyzed, 2);
         close(got.secs, 80.0 * BAR);
@@ -239,18 +239,18 @@ mod tests {
     fn an_entry_past_the_trigger_hands_over_at_once() {
         // The trigger sits 4 bars after the first downbeat, before the 16-bar
         // skip, so the track adds nothing between entry and handover.
-        let a = analysis(180.0, 0, 64, 16, 32, 16);
-        let b = analysis(180.0, 0, 4, 100, 32, 16);
-        let c = analysis(180.0, 0, 64, 16, 32, 16);
+        let a = test_analysis(180.0, 0, 64, 16, 32, 16);
+        let b = test_analysis(180.0, 0, 4, 100, 32, 16);
+        let c = test_analysis(180.0, 0, 64, 16, 32, 16);
         let got = mix_duration([a, b, c].iter().map(|x| Some(timing(x))), &EngineOptions::default());
         close(got.secs, (64.0 + 0.0 + (80.0 - 16.0)) * BAR);
     }
 
     #[test]
     fn without_a_cached_outro_start_the_trigger_is_anchored_from_the_end() {
-        let mut a = analysis(180.0, 0, 64, 16, 32, 16);
+        let mut a = test_analysis(180.0, 0, 64, 16, 32, 16);
         a.outro_start = 0;
-        let b = analysis(180.0, 0, 64, 16, 32, 16);
+        let b = test_analysis(180.0, 0, 64, 16, 32, 16);
         let got = mix_duration([Some(timing(&a)), Some(timing(&b))], &EngineOptions::default());
         close(got.secs, (64.0 + 64.0) * BAR);
     }
