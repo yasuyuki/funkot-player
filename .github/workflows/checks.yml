@@ -337,15 +337,36 @@ jobs:
         working-directory: funkot-player
         run: |
           ./dev.sh sh -ec 'npm ci; npm test; npm run check; npm run build'
+      # The container builds into this host directory instead of a Docker volume, so the
+      # compiled dependencies survive between runs. Only main saves it, like the image cache.
+      - name: Restore the Cargo output
+        id: cargo-target
+        if: needs.core-pin.outputs.native == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cargo-target
+          key: linux-cargo-target-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
+          restore-keys: linux-cargo-target-${{ needs.core-pin.outputs.rust }}-
       - name: Test release native library in the normal Docker toolchain
         if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
+          FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target
         run: |
           skip=
           [ "$CYCLE_REFERENCE" = true ] || skip="-- --skip $CYCLE_REFERENCE_TEST"
+          mkdir -p "$FUNKOT_CARGO_TARGET"
           ./dev.sh sh -ec "cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --lib --examples $skip"
+      - name: Hand the Cargo output back from the container's root
+        if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
+      - name: Save the Cargo output
+        if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cargo-target
+          key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
       - name: Verify Cargo source attribution through dev.sh
         if: needs.core-pin.outputs.native == 'true'
