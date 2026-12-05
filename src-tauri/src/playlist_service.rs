@@ -38,7 +38,9 @@ impl From<FutureUpdateBusy> for CommandError {
     }
 }
 #[derive(Clone, serde::Serialize)]
-pub struct Summary { pub id: String, pub name: String, pub revision: u64, pub total: usize, pub remaining: usize }
+pub struct Summary { pub id: String, pub name: String, pub revision: u64, pub total: usize, pub remaining: usize,
+    /// On-air length of every saved entry; filled by the catalog command, which reads the analysis cache outside this lock.
+    #[serde(skip_serializing_if = "Option::is_none")] pub duration: Option<crate::mix_duration::MixDuration> }
 #[derive(serde::Serialize)]
 pub struct CatalogView { pub revision: u64, pub active_id: Option<String>, pub generation: u64, pub store_status: String, pub lists: Vec<Summary>, pub favorite_hashes: Vec<String> }
 #[derive(Clone, serde::Serialize)]
@@ -149,7 +151,11 @@ impl Service {
             favorite_hashes: self.catalog.definition(FAVORITES_ID).map(|list| list.entries.iter().map(|entry| entry.track.content_hash.clone()).collect()).unwrap_or_default(),
             store_status: self.store_status(), lists: self.catalog.definitions.iter().map(|d| Summary {
                 id: d.id.clone(), name: d.name.clone(), revision: d.revision, total: d.entries.len(),
-                remaining: self.catalog.remaining(&d.id).map_or(0, |r| r.len()) }).collect() }
+                remaining: self.catalog.remaining(&d.id).map_or(0, |r| r.len()), duration: None }).collect() }
+    }
+    /// Content hashes of each list's saved entries, in order.
+    pub fn list_hashes(&self) -> Vec<(String, Vec<String>)> {
+        self.catalog.definitions.iter().map(|d| (d.id.clone(), d.entries.iter().map(|e| e.track.content_hash.clone()).collect())).collect()
     }
     pub fn details(&self, id: &str, all: bool) -> Result<Details, CommandError> {
         let d = self.catalog.definition(id)?; let run = self.catalog.run(id)?;

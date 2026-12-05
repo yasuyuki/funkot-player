@@ -11,6 +11,7 @@ mod tag_service;
 mod playlists;
 mod playlist_progress;
 mod playlist_service;
+mod mix_duration;
 mod engine_observation;
 mod playback_diagnostics;
 mod navigation_capture;
@@ -3478,99 +3479,6 @@ fn audition_display_title(path: &Path) -> String {
     session_metadata_for(Some(path), &tags).0
 }
 
-/// How long `analysis`'s track plays for after the engine's tempo stretch,
-/// mirroring the speed derivation in `funkot_core::engine::finish_prepare`
-/// (`finish_prepare` is private to that crate, so this is a from-scratch
-/// reimplementation of its formula, not a call into it — keep the two in
-/// sync by hand if that formula ever changes).
-///
-/// `None` when `analysis.sample_rate` is `0` (an incomplete/stripped cache
-/// entry — see `analyzed_cache_entry`), the only input that can make the
-/// division undefined.
-fn played_duration_secs(analysis: &funkot_core::TrackAnalysis) -> Option<f64> {
-    if analysis.sample_rate == 0 {
-        return None;
-    }
-    let source_secs = analysis.total_frames as f64 / analysis.sample_rate as f64;
-    let intro_bpm = if analysis.intro_bpm.is_finite() && analysis.intro_bpm > 0.0 {
-        analysis.intro_bpm
-    } else {
-        funkot_core::NOMINAL_BPM
-    };
-    // `EngineOptions::default()` is correct here because `audio_thread` only
-    // ever overrides `output_sample_rate` and `cache_dir` from the default
-    // (see `audio_thread`), never `rate` — so `target_bpm()` always matches
-    // what the running engine actually stretches every track to. If a
-    // future change makes the engine's rate configurable, this must read
-    // that same value or `duration_secs` will silently drift from what is
-    // actually heard.
-    let speed = EngineOptions::default().target_bpm() / intro_bpm;
-    Some(source_secs / speed)
-}
-
-#[cfg(test)]
-mod played_duration_secs_tests {
-    use super::*;
-
-    fn analysis(sample_rate: u32, total_frames: u64, intro_bpm: f64) -> funkot_core::TrackAnalysis {
-        funkot_core::TrackAnalysis {
-            version: 0,
-            file_name: "t.wav".into(),
-            sample_rate,
-            total_frames,
-            intro_bpm,
-            outro_bpm: intro_bpm,
-            first_downbeat: 0,
-            outro_start: 0,
-            intro_bars: 0,
-            track_bars: 0,
-            outro_bars: 0,
-            outro_structure_bars: 0,
-            bars_estimated_low_confidence: false,
-            intro_bars_low_confidence: false,
-            outro_bars_low_confidence: false,
-            intro_bars_manual: false,
-            outro_bars_manual: false,
-            outro_structure_bars_manual: false,
-            needs_reanalysis: false,
-            is_funkot: true,
-            classify_scores: None,
-            rms_dbfs: -14.0,
-            gain_db: 0.0,
-        }
-    }
-
-    #[test]
-    fn sample_rate_zero_is_none() {
-        assert_eq!(played_duration_secs(&analysis(0, 48_000, 180.0)), None);
-    }
-
-    #[test]
-    fn scales_by_target_over_intro_bpm() {
-        let a = analysis(48_000, 48_000 * 200, 180.0);
-        let got = played_duration_secs(&a).unwrap();
-        assert!((got - 200.0 / 1.1).abs() < 1e-6, "got {got}");
-    }
-
-    #[test]
-    fn non_finite_intro_bpm_falls_back_to_nominal() {
-        let mut a = analysis(48_000, 48_000 * 200, f64::NAN);
-        let with_nan = played_duration_secs(&a).unwrap();
-        a.intro_bpm = funkot_core::NOMINAL_BPM;
-        let with_nominal = played_duration_secs(&a).unwrap();
-        assert_eq!(with_nan, with_nominal);
-    }
-
-    #[test]
-    fn non_positive_intro_bpm_falls_back_to_nominal() {
-        let mut a = analysis(48_000, 48_000 * 200, 0.0);
-        let with_zero = played_duration_secs(&a).unwrap();
-        a.intro_bpm = funkot_core::NOMINAL_BPM;
-        let with_nominal = played_duration_secs(&a).unwrap();
-        assert_eq!(with_zero, with_nominal);
-    }
-}
-
 static PLAYED_DURATION: Mutex<Option<(PathBuf, Option<f64>)>> = Mutex::new(None);
 
 fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
@@ -3587,7 +3495,8 @@ fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
     let secs = funkot_core::cache::content_hash(now)
         .ok()
         .and_then(|h| analyzed_cache_entry(&cache_dir, &h))
-        .and_then(|a| played_duration_secs(&a));
+        .and_then(|a| mix_duration::TrackTiming::from_analysis(&a, &EngineOptions::default()))
+        .map(|timing| timing.full);
     *PLAYED_DURATION.lock().unwrap() = Some((now.to_path_buf(), secs));
     secs
 }
@@ -6923,8 +6832,64 @@ fn resolve_playback_recovery(
 fn playlist_catalog(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<playlist_service::CatalogView, playlist_service::CommandError> {
     let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError { code: "store_read_only".into(), message })?;
     let service = playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue);
-    let owner = service.lock().unwrap_or_else(|e|e.into_inner());
-    Ok(owner.catalog_view())
+    let (mut view, lists) = {
+        let owner = service.lock().unwrap_or_else(|e|e.into_inner());
+        (owner.catalog_view(), owner.list_hashes())
+    };
+    let durations = playlist_mix_durations(&lists, Path::new(&dirs.cache_dir), Path::new(&dirs.data_dir));
+    for list in &mut view.lists {
+        list.duration = durations.get(&list.id).copied();
+    }
+    Ok(view)
+}
+
+/// How a saved entry takes part in a playlist run, from its cached analysis.
+enum RunPart {
+    Plays(mix_duration::TrackTiming),
+    /// Refused at playback because it is not a Funkot track; the run skips it.
+    Refused,
+    Unanalyzed,
+}
+
+/// The on-air length of each saved list, keyed by list id.
+///
+/// `EngineOptions::default()` matches the running engine: `audio_thread`
+/// overrides only `output_sample_rate` and `cache_dir`, and neither changes a
+/// length in seconds. If the engine's rate or fade bars become configurable,
+/// this must read the same values.
+fn playlist_mix_durations(
+    lists: &[(String, Vec<String>)],
+    cache_dir: &Path,
+    data_dir: &Path,
+) -> HashMap<String, mix_duration::MixDuration> {
+    let options = EngineOptions::default();
+    let allow_non_funkot = ALLOW_NON_FUNKOT.load(Ordering::Relaxed);
+    let overrides = store::load_overrides(data_dir);
+    let mut parts: HashMap<&str, RunPart> = HashMap::new();
+    lists
+        .iter()
+        .map(|(id, hashes)| {
+            let run = hashes.iter().filter_map(|hash| {
+                let part = parts.entry(hash.as_str()).or_insert_with(|| {
+                    let Some(analysis) = analyzed_cache_entry(cache_dir, hash) else {
+                        return RunPart::Unanalyzed;
+                    };
+                    let override_funkot = overrides.get(hash).and_then(|o| o.funkot);
+                    if !allow_non_funkot && !store::effective_is_funkot(analysis.is_funkot, override_funkot) {
+                        return RunPart::Refused;
+                    }
+                    mix_duration::TrackTiming::from_analysis(&analysis, &options)
+                        .map_or(RunPart::Unanalyzed, RunPart::Plays)
+                });
+                match part {
+                    RunPart::Plays(timing) => Some(Some(*timing)),
+                    RunPart::Refused => None,
+                    RunPart::Unanalyzed => Some(None),
+                }
+            });
+            (id.clone(), mix_duration::mix_duration(run.collect::<Vec<_>>(), &options))
+        })
+        .collect()
 }
 
 #[tauri::command(async)]

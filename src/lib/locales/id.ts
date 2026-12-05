@@ -106,6 +106,9 @@ export const id: Messages = {
   playlistNewName: "Nama daftar putar baru",
   playlistCreateUse: "Buat dan gunakan",
   playlistCount: (remaining, total) => `${remaining} tersisa / ${total} total`,
+  playlistDuration: (time, unanalyzed) => (unanalyzed ? `${time}+ (${unanalyzed} belum dianalisis)` : time),
+  playlistDurationLabel: (time, unanalyzed) =>
+    unanalyzed ? `Diputar setidaknya ${time}; ${unanalyzed} lagu belum dianalisis` : `Diputar ${time} dengan transisi`,
   playlistMenu: "Aksi daftar putar",
   playlistEditAll: "Tampilkan dan edit semua lagu",
   playlistShowRemaining: "Tampilkan lagu tersisa",
