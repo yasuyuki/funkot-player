@@ -2600,6 +2600,69 @@ fn unavailable_manual_items_are_retried_before_automatic_fill() {
     crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
 }
 
+fn manual_source(fixture: &Fixture, names: &[&str]) -> (ManagedSource, Vec<PathBuf>, PathBuf) {
+    let manual: Vec<_> = names.iter().map(|name| fixture.file(name)).collect();
+    let automatic = fixture.file("folder-automatic.wav");
+    queue::replace_pending(&fixture.queue, manual.iter().cloned().map(QueueItem::manual).collect());
+    let normal = HostSource::new(
+        fixture.queue.clone(),
+        queue::DrainPolicy::ContinueFolder { tracks: vec![automatic.clone()], pos: 0 },
+    );
+    (configure(&fixture.service, normal), manual, automatic)
+}
+
+#[test]
+fn a_manual_item_whose_preparation_failed_is_selected_again_after_the_next_start() {
+    if isolated_source_fixture("playlist_service::tests::a_manual_item_whose_preparation_failed_is_selected_again_after_the_next_start") { return; }
+    let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = crate::ALLOW_NON_FUNKOT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let fixture = Fixture::new();
+    let (mut source, manual, _) = manual_source(&fixture, &["manual-first.wav", "manual-second.wav"]);
+
+    let (first, path) = source.next().unwrap();
+    assert_eq!(path, manual[0]);
+    // The engine cannot prepare it (a decode error) and asks for another track.
+    fixture.service.lock().unwrap().failed(first, "decode failed");
+    let (second, path) = source.next().unwrap();
+    assert_eq!(path, manual[1], "the failed item is not retried within the same selection");
+    fixture.service.lock().unwrap().observe_started(second, None);
+
+    assert_eq!(source.next().map(|(_, path)| path), Some(manual[0].clone()),
+        "after another track starts, the failed manual item plays before any automatic fill");
+    crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[test]
+fn a_manual_item_the_engine_dropped_unannounced_is_selected_again_after_the_next_start() {
+    if isolated_source_fixture("playlist_service::tests::a_manual_item_the_engine_dropped_unannounced_is_selected_again_after_the_next_start") { return; }
+    let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = crate::ALLOW_NON_FUNKOT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let fixture = Fixture::new();
+    let (mut source, manual, _) = manual_source(&fixture, &["manual-first.wav", "manual-second.wav", "manual-third.wav"]);
+
+    let (first, _) = source.next().unwrap();
+    fixture.service.lock().unwrap().observe_started(first, None);
+    let (_, path) = source.next().unwrap();
+    assert_eq!(path, manual[1]);
+    // 〔前へ〕 puts the playing track back in the next slot. The engine drops
+    // the prepared second item without any event and asks for another track.
+    let (third, path) = source.next().unwrap();
+    assert_eq!(path, manual[2]);
+    fixture.service.lock().unwrap().observe_started(third, None);
+
+    assert_eq!(source.next().map(|(_, path)| path), Some(manual[1].clone()),
+        "the dropped manual item plays before any automatic fill");
+    let owner = fixture.service.lock().unwrap();
+    let (next, pending, _) = owner.normal_view();
+    assert_eq!(next.map(|item| item.path), Some(manual[1].clone()), "the dropped claim is no longer shown as next");
+    assert!(pending.is_empty());
+    crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[test]
 fn failed_startup_restore_then_select_preserves_the_durable_normal_tail() {
     if isolated_source_fixture("playlist_service::tests::failed_startup_restore_then_select_preserves_the_durable_normal_tail") { return; }
