@@ -106,6 +106,11 @@ export const en = {
   playlistNewName: "New playlist name",
   playlistCreateUse: "Create and use",
   playlistCount: (remaining: number, total: number) => `${remaining} remaining / ${total} total`,
+  playlistDuration: (time: string, unanalyzed: number) => (unanalyzed ? `${time}+ (${unanalyzed} not analyzed)` : time),
+  playlistDurationLabel: (time: string, unanalyzed: number) =>
+    unanalyzed
+      ? `Plays for at least ${time}; ${unanalyzed} ${unanalyzed === 1 ? "track is" : "tracks are"} not analyzed yet`
+      : `Plays for ${time} with transitions`,
   playlistMenu: "Playlist actions",
   playlistEditAll: "Show and edit all tracks",
   playlistShowRemaining: "Show remaining tracks",
