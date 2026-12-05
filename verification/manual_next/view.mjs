@@ -79,7 +79,6 @@ export const step = (action, from, to) => ({
   SaveBegins: 'a list or queue change starts saving',
   SaveAborts: 'the save fails',
   SaveCommits: 'the save commits and drops queued skips',
-  RevokeTakesNext: 'a manual track takes the next slot',
   ForgetClearsPrepared: 'the discard clears the next track',
   ForgetCountsDiscard: 'the discard is counted',
   ForgetClearsInFlight: 'the discard frees the button',

@@ -69,10 +69,9 @@ WRITERS = {
         "MANUAL_NEXT_IN_FLIGHT.store(": 2,
         "nav_tx.try_send(": 1,
     },
-    "revoke_reserved_on": {"forget_discarded_manual_next()": 1},
     "spawn_analysis_worker": {"LIBRARY_ANALYSIS_BUSY.store(": 3},
 }
-SOURCE_REFERENCE_COUNT = 40
+SOURCE_REFERENCE_COUNT = 39
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )

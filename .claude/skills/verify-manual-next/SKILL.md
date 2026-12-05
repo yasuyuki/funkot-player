@@ -5,7 +5,7 @@ description: >-
   notification or the verification control) with TLC after any change to
   request_skip_next, press_manual_next, dispatch_manual_next,
   publish_next_state, forget_discarded_manual_next, commit_future_update_on,
-  revoke_reserved_on, next_dispatch_ready, the LIBRARY_ANALYSIS_BUSY handshake
+  next_dispatch_ready, the LIBRARY_ANALYSIS_BUSY handshake
   in spawn_analysis_worker, the MANUAL_NEXT_* or NEXT_PREPARED atomics, or
   verification/manual_next. Also use it to draw a Next button violation.
 ---
@@ -24,9 +24,8 @@ carry it across threads:
   the send (#166).
 - The audio callback's `publish_next_state` stores `NEXT_PREPARED` and clears
   both flags once the current track changed or the engine finished.
-- `commit_future_update_on` (a saved list or queue change) and
-  `revoke_reserved_on` (a manual track takes the next slot) call
-  `forget_discarded_manual_next`.
+- `commit_future_update_on` (a saved list or queue change, including a
+  manual track taking the next slot) calls `forget_discarded_manual_next`.
 - `spawn_analysis_worker` hands the CPU back and forth with
   `next_dispatch_ready` and `dispatch_manual_next` through
   `LIBRARY_ANALYSIS_BUSY`.
@@ -66,8 +65,8 @@ analysis started decoding. The `no_busy_check` break removes that load.
 ## When to use
 
 Run when a diff touches any name in the description, adds or removes a write
-to one of the atomics, or changes what `begin_nav`, `drain_nav_commands`,
-`commit_future_update` or `revoke_next` in funkot-core do with a queued
+to one of the atomics, or changes what `begin_nav`, `drain_nav_commands`
+or `commit_future_update` in funkot-core do with a queued
 `TransitionToNext`. Line moves alone do not need a run: model references are
 scoped by function name, not line number.
 
@@ -153,8 +152,7 @@ run `/statechart` on its TLC log with `verification/manual_next/view.mjs`.
 ## Scope
 
 Bounds (`ManualNext.cfg`): two presses, two threads that can run a press or a
-wait loop at the same time, three tracks, one saved change (commit or failure),
-one manual-priority revoke, one file for the analysis, and every interleaving.
+wait loop at the same time, three tracks, one saved change (commit or failure), one file for the analysis, and every interleaving.
 The VIEW `Live` ignores thread locals that are always written before they are
 read.
 

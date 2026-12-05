@@ -963,8 +963,6 @@ static LAST_FOLDER_LABEL_UNDO: Mutex<Option<Vec<FolderLabelUndo>>> = Mutex::new(
 
 static SESSION: Mutex<store::Session> = Mutex::new(store::Session::new());
 
-static MANUAL_PRIORITY_REQUEST: AtomicU64 = AtomicU64::new(0);
-
 fn persist_session() {
     let Some(dir) = DATA_DIR.get() else {
         log::warn!("persist_session: DATA_DIR not resolved yet");
@@ -2700,18 +2698,8 @@ fn audio_thread(
     loop {
         std::thread::sleep(Duration::from_secs(1));
 
-        let request = MANUAL_PRIORITY_REQUEST.load(Ordering::Acquire);
-        if request != 0 && try_prioritize_manual(&queue_for_priority, request) {
-            let _saving = SAVE_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let pending: VecDeque<QueueItem> =
-                queue::snapshot(&queue_for_priority).into_iter().collect();
-            if let Err(e) = store::save_queue(&data_dir, &pending) {
-                log::warn!("save_queue({}): {e}", data_dir.display());
-            }
-            drop(_saving);
-            persist_session();
+        if let Some(service) = playlist_service::existing() {
+            playlist_service::retry_manual_priority(&service, PLAYBACK.get());
         }
 
         if let Some(snapshot) = diagnostics.read() {
@@ -3885,19 +3873,6 @@ fn undo_last_flag(app: tauri::AppHandle) -> Result<(), String> {
 
 const SWAP_DEADLINE_SECS: f64 = 30.0;
 
-fn manual_priority_swap_safe(
-    auditioning: bool,
-    prepared: bool,
-    frames_until_transition: u64,
-    sample_rate: u32,
-) -> bool {
-    !auditioning
-        && prepared
-        && sample_rate != 0
-        && frames_until_transition != u64::MAX
-        && frames_until_transition as f64 / sample_rate as f64 > SWAP_DEADLINE_SECS
-}
-
 #[cfg(test)]
 mod manual_next_discard_tests {
     use super::*;
@@ -3971,30 +3946,6 @@ mod manual_next_discard_tests {
     }
 
     #[test]
-    fn next_works_again_after_manual_priority_revokes_the_next_track() {
-        let _serial = reset();
-        let playback = playback(3);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
-        assert_eq!(current(&playback), Some(0));
-
-        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
-        assert!(revoke_reserved_on(&playback).is_some(), "manual priority takes the next slot");
-        // The engine drops the sent Next unless the loader installs the
-        // following track before this callback drains it.
-        callback(&playback);
-
-        match press_manual_next(&playback).unwrap() {
-            ManualNextPress::Ignored => panic!("the next press was swallowed by the discarded one"),
-            ManualNextPress::Sent => {}
-            ManualNextPress::Waiting => {
-                callbacks_until(&playback, || dispatch_manual_next(&playback).unwrap());
-            }
-        }
-        callbacks_until(&playback, || current(&playback) != Some(0));
-        assert!(!MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst));
-    }
-
-    #[test]
     fn next_works_again_after_a_saved_change_discards_the_sent_one() {
         let _serial = reset();
         let playback = playback(2);
@@ -4012,36 +3963,6 @@ mod manual_next_discard_tests {
         assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Waiting,
             "the next press is accepted, not swallowed by the discarded one");
         assert!(!MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst));
-    }
-}
-
-#[cfg(test)]
-mod manual_priority_tests {
-    use super::*;
-
-    #[test]
-    fn prepared_automatic_is_swappable_with_safe_runway() {
-        assert!(manual_priority_swap_safe(false, true, 31_000, 1_000));
-    }
-
-    #[test]
-    fn preparing_automatic_waits_for_a_later_retry() {
-        assert!(!manual_priority_swap_safe(false, false, 31_000, 1_000));
-    }
-
-    #[test]
-    fn automatic_at_the_deadline_is_kept_for_one_track() {
-        assert!(!manual_priority_swap_safe(false, true, 30_000, 1_000));
-    }
-
-    #[test]
-    fn stale_watchdog_cannot_clear_a_newer_manual_request() {
-        let request = AtomicU64::new(1);
-        request.store(2, Ordering::Release);
-        clear_request_if_current(&request, 1);
-        assert_eq!(request.load(Ordering::Acquire), 2);
-        clear_request_if_current(&request, 2);
-        assert_eq!(request.load(Ordering::Acquire), 0);
     }
 }
 
@@ -4171,76 +4092,6 @@ fn with_settings_rmw_then<R>(
     store::save_settings(data, &settings)
         .map_err(|e| format!("cannot save settings: {e}"))?;
     Ok(after_save(&settings))
-}
-
-fn revoke_reserved_for_manual_priority() -> Option<PathBuf> {
-    revoke_reserved_on(PLAYBACK.get()?)
-}
-
-fn revoke_reserved_on(playback: &Playback) -> Option<PathBuf> {
-    let mut state = playback
-        .render
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let auditioning = state.audition.is_some()
-        || AUDITIONING.load(Ordering::Relaxed)
-        || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let prepared = state.engine.next_track_path().is_some();
-    let frames = state.engine.frames_until_transition().unwrap_or(u64::MAX);
-    if !manual_priority_swap_safe(auditioning, prepared, frames, playback.sample_rate) {
-        return None;
-    }
-    let path = state.engine.revoke_next();
-    if path.is_some() {
-        forget_discarded_manual_next();
-    }
-    path
-}
-
-fn clear_request_if_current(cell: &AtomicU64, request: u64) {
-    let _ = cell.compare_exchange(
-        request,
-        0,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    );
-}
-
-fn clear_manual_priority_request(request: u64) {
-    clear_request_if_current(&MANUAL_PRIORITY_REQUEST, request);
-}
-
-fn try_prioritize_manual(queue: &SharedQueue, request: u64) -> bool {
-    if !queue::manual_priority_needed(queue) {
-        clear_manual_priority_request(request);
-        return false;
-    }
-    let auditioning =
-        AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let prepared = NEXT_PREPARED.load(Ordering::Relaxed);
-    if auditioning || !prepared {
-        return false;
-    }
-    let frames = FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
-    let safe = PLAYBACK.get().is_some_and(|playback| {
-        manual_priority_swap_safe(auditioning, prepared, frames, playback.sample_rate)
-    });
-    if !safe {
-        clear_manual_priority_request(request);
-        return false;
-    }
-
-    let Some(revoked) = queue::prioritize_manual(queue, revoke_reserved_for_manual_priority) else {
-        return false;
-    };
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        store::retire_revoked(&mut session.in_flight, &revoked);
-    }
-    clear_manual_priority_request(request);
-    true
 }
 
 #[tauri::command(async)]

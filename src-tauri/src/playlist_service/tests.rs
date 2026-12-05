@@ -3126,3 +3126,67 @@ fn restore_transfer_uses_latest_successful_edits_and_publishes_after_commit() {
     assert_eq!(crate::playback_state::PlaybackStore::open(fixture.data.path()).snapshot().unwrap(), before);
     *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = previous_session;
 }
+
+fn prepared_automatic_next(fixture: &Fixture) -> (ManagedSource, crate::Playback, PathBuf) {
+    let current = fixture.file("current.wav");
+    let automatic = fixture.file("automatic.wav");
+    queue::replace_pending(&fixture.queue, vec![QueueItem::manual(current)]);
+    let normal = HostSource::new(fixture.queue.clone(), queue::DrainPolicy::ContinueFolder {
+        tracks: vec![automatic.clone()], pos: 0,
+    });
+    let mut source = configure(&fixture.service, normal);
+    let current_claim = source.next().expect("current occurrence");
+    let automatic_claim = source.next().expect("automatic next");
+    assert_eq!(automatic_claim.1, automatic);
+    // Forty seconds before the transition: past the swap deadline.
+    let player = playback(&[current_claim, automatic_claim], 48_000 * 40);
+    fixture.service.lock().unwrap().reconcile_with(Some(&player));
+    crate::NEXT_PREPARED.store(true, std::sync::atomic::Ordering::Relaxed);
+    (source, player, automatic)
+}
+
+fn append_manual(fixture: &Fixture, player: &crate::Playback, path: &Path) {
+    let request = fixture.request("add-manual", Action::Append {
+        tracks: vec![TrackTarget { path: path.to_string_lossy().into(), expected_hash: None }],
+        mode: "single".into(),
+    });
+    assert_eq!(command_with(&fixture.service, request, Some(player)).unwrap().added, 1);
+}
+
+#[test]
+fn a_manual_addition_replaces_a_prepared_automatic_next() {
+    if isolated_source_fixture("playlist_service::tests::a_manual_addition_replaces_a_prepared_automatic_next") { return; }
+    let _globals = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock().unwrap_or_else(|error| error.into_inner());
+    let _restore_session = SessionRestore(crate::SESSION.lock().unwrap_or_else(|error| error.into_inner()).clone());
+    let fixture = Fixture::new();
+    let (_source, player, _) = prepared_automatic_next(&fixture);
+    let manual = fixture.file("manual.wav");
+    append_manual(&fixture, &player, &manual);
+    assert_eq!(wait_for_live_future_claim(&fixture.service).2.path, manual);
+}
+
+#[test]
+fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards() {
+    if isolated_source_fixture("playlist_service::tests::a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards") { return; }
+    let _globals = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock().unwrap_or_else(|error| error.into_inner());
+    let _restore_session = SessionRestore(crate::SESSION.lock().unwrap_or_else(|error| error.into_inner()).clone());
+    let fixture = Fixture::new();
+    let (_source, player, automatic) = prepared_automatic_next(&fixture);
+    let manual = fixture.file("manual.wav");
+    crate::AUDITIONING.store(true, std::sync::atomic::Ordering::Relaxed);
+    append_manual(&fixture, &player, &manual);
+    retry_manual_priority(&fixture.service, Some(&player));
+    assert_eq!(wait_for_live_future_claim(&fixture.service).2.path, automatic,
+        "an audition keeps the prepared automatic next");
+
+    crate::AUDITIONING.store(false, std::sync::atomic::Ordering::Relaxed);
+    retry_manual_priority(&fixture.service, Some(&player));
+    assert_eq!(wait_for_live_future_claim(&fixture.service).2.path, manual,
+        "once the swap is safe, the manual addition plays next");
+    let saved = crate::playback_state::PlaybackStore::open(fixture.data.path()).snapshot().unwrap();
+    let order: Vec<_> = saved.queue.iter().map(|item| item.path.clone())
+        .filter(|path| *path == manual || *path == automatic).collect();
+    assert_eq!(order, vec![manual, automatic], "the durable queue keeps the order that plays");
+}

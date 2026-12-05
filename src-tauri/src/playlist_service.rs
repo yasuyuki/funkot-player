@@ -57,6 +57,9 @@ pub enum Action {
     Append { tracks: Vec<TrackTarget>, mode: String },
     SetFavorite { track: TrackTarget, favorite: bool },
     QueueMove { from: usize, to: usize, expect: QueueItem }, QueueRemove { index: usize, expect: QueueItem },
+    /// Internal: put manual items ahead of an automatic pick that an append had to keep.
+    #[serde(skip_deserializing)]
+    PrioritizeManual,
 }
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Request { pub request_id: String, pub target: SourceTarget, pub action: Action }
@@ -867,6 +870,28 @@ pub fn add_notification_favorite(service: &Shared, track: TrackTarget) -> Result
     })
 }
 
+/// Gives manual additions the next slot once swapping it is safe.
+///
+/// An append keeps a prepared automatic pick when it cannot replace it then
+/// (an audition, a pending navigation, fewer than [`crate::SWAP_DEADLINE_SECS`]
+/// to the transition). The playback loop calls this every tick to retry.
+pub fn retry_manual_priority(service: &Shared, playback: Option<&crate::Playback>) {
+    let target = {
+        let owner = service.lock().unwrap_or_else(|e| e.into_inner());
+        if owner.active().is_some() || !queue::manual_priority_needed(&owner.queue) { return; }
+        owner.target()
+    };
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let request = Request {
+        request_id: format!("manual-priority-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed)),
+        target,
+        action: Action::PrioritizeManual,
+    };
+    if let Err(reason) = command_with(service, request, playback) {
+        log::debug!("manual priority deferred: {}", reason.code);
+    }
+}
+
 pub fn command(service: &Shared, request: Request) -> Result<CommandResult, CommandError> {
     command_with(service, request, crate::PLAYBACK.get())
 }
@@ -898,6 +923,7 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
     let append_action = matches!(&request.action, Action::Append { .. })
         || owner.active() == Some(FAVORITES_ID) && matches!(&request.action, Action::SetFavorite { favorite: true, .. });
     let normal_append = owner.active().is_none() && append_action;
+    let prioritize = matches!(&request.action, Action::PrioritizeManual);
     let mut result = CommandResult::default(); let mut removed = None; let mut undo_used = None;
     let mut removed_normal = None;
     let mut force_source = false;
@@ -968,6 +994,13 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
             if to >= normal.len() || normal[to].origin != expect.origin { return Err(error("invalid_input")); }
             let item = normal.remove(from); normal.insert(to, item); next.revision += 1;
         }
+        Action::PrioritizeManual => {
+            if owner.active().is_some() { return Err(error("stale")); }
+            let before = normal.clone();
+            normal.sort_by_key(|item| item.origin == QueueOrigin::Automatic);
+            if normal == before { return Err(error("stale")); }
+            next.revision += 1;
+        }
         Action::QueueRemove { index, expect } => {
             if owner.active().is_some() || normal.get(index) != Some(&expect) { return Err(error("stale")); }
             if !queue_transition(expect.entry_id.as_str(), true, QueueEvent::UserDelete(expect.entry_id.as_str())).present {
@@ -990,13 +1023,14 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
     }
     let future = owner.future_claims();
     let normal_claims = owner.normal_future_items();
-    if normal_append && !normal_claims.is_empty() {
+    if (normal_append || prioritize) && !normal_claims.is_empty() {
         if let Some(playback) = playback {
             let render = playback.render.lock().unwrap_or_else(|e|e.into_inner());
             let frames = render.engine.frames_until_transition().unwrap_or(u64::MAX);
             let safe = !crate::AUDITIONING.load(Ordering::Relaxed) && !crate::AUDITION_PREPARING.load(Ordering::Relaxed)
                 && render.audition.is_none() && playback.sample_rate != 0
                 && frames as f64 / playback.sample_rate as f64 > crate::SWAP_DEADLINE_SECS;
+            if !safe && prioritize { return Err(error("busy")); }
             if !safe { preserve_claims(&mut normal, &normal_claims); }
         }
     }

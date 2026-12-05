@@ -313,15 +313,6 @@ pub fn manual_priority_needed(queue: &SharedQueue) -> bool {
         && q.pending.iter().any(|item| item.origin == QueueOrigin::Manual && !q.reservations.contains(&item.entry_id) && !q.blocked.contains(&item.entry_id))
 }
 
-pub fn prioritize_manual(queue: &SharedQueue, revoke: impl FnOnce() -> Option<PathBuf>) -> Option<QueueItem> {
-    let mut q = queue.lock().unwrap();
-    let item = q.reserved.clone()?;
-    if item.origin != QueueOrigin::Automatic || !q.pending.iter().any(|entry| entry.origin == QueueOrigin::Manual && !q.reservations.contains(&entry.entry_id) && !q.blocked.contains(&entry.entry_id)) { return None; }
-    if revoke()? != item.path { return None; }
-    q.cancel(&item.entry_id);
-    Some(item)
-}
-
 pub enum DrainPolicy {
     ContinueFolder { tracks: Vec<PathBuf>, pos: usize },
 }
@@ -688,20 +679,6 @@ mod tests {
         assert_eq!(items.iter().map(|item| item.path.clone()).collect::<Vec<_>>(), vec![p("new"), p("auto")]);
         assert_eq!(items[1], auto);
         assert_eq!(prepend_pending_filtered(&q, &[p("new")], None, &[]), 0);
-    }
-
-    #[test]
-    fn manual_priority_releases_auto_reservation_without_duplicate_or_new_identity() {
-        let q = new_shared_queue();
-        let mut source = HostSource::new(q.clone(), folder_policy(&["auto"]));
-        source.next();
-        let auto = reserved_item(&q).unwrap();
-        enqueue(&q, p("manual"));
-        assert!(manual_priority_needed(&q));
-        assert_eq!(prioritize_manual(&q, || Some(p("auto"))), Some(auto.clone()));
-        assert_eq!(snapshot(&q)[1], auto);
-        assert_eq!(source.next(), Some((1, p("manual"))));
-        assert_eq!(snapshot(&q).len(), 2);
     }
 
     #[test]
