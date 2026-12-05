@@ -232,7 +232,9 @@ export interface QueueSnapshot {
 }
 
 export interface SourceTarget { playlist_id: string | null; generation: number; revision: number; }
-export interface PlaylistSummary { id: string; name: string; revision: number; total: number; remaining: number; }
+/** On-air length of every saved entry under automatic transitions; `unanalyzed` entries are left out of `secs`. */
+export interface PlaylistDuration { secs: number; unanalyzed: number; }
+export interface PlaylistSummary { id: string; name: string; revision: number; total: number; remaining: number; duration?: PlaylistDuration; }
 export const FAVORITES_PLAYLIST_ID = "favorites";
 
 export interface PlaylistCatalogSnapshot { revision: number; active_id: string | null; generation: number; store_status: string; lists: PlaylistSummary[]; favorite_hashes: string[]; }

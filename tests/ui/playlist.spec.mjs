@@ -668,3 +668,25 @@ test("history track menu adds that track to the current destination", async ({ p
   await addItem.click();
   await expect.poll(async () => (await appends()).length).toBe(2);
 });
+
+test("playlist names show their on-air length, marked as a floor while tracks are unanalyzed", async ({ page }, testInfo) => {
+  const host = page.locator(testInfo.project.name === "narrow" ? "section.library" : "section.queue");
+  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await expect(host.locator(".source .duration")).toHaveText("1:02:34");
+  await expect(host.locator(".source .duration")).toHaveAttribute("title", "Plays for 1:02:34 with transitions");
+  await host.locator(".source .choose").click();
+  const night = host.locator(".list-row").filter({ hasText: "Night set" });
+  await expect(night.locator("small")).toHaveText("2 remaining / 5 total · 1:02:34");
+  await expect(host.locator(".list-row").filter({ hasText: "Empty list" }).locator("small")).toHaveText("0 remaining / 0 total");
+  const capture = testInfo.outputPath(`${testInfo.project.name}-playlist-duration.jpg`);
+  await page.screenshot({ path: capture, quality: 70, fullPage: false, animations: "disabled" });
+  await testInfo.attach("playlist-duration", { path: capture, contentType: "image/jpeg" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    store.catalog = { ...store.catalog, lists: store.catalog.lists.map((list) => list.id === "night" ? { ...list, duration: { secs: 59.6, unanalyzed: 2 } } : list) };
+  });
+  await expect(night.locator("small")).toHaveText("2 remaining / 5 total · 1:00+ (2 not analyzed)");
+  await expect(host.locator(".source .duration")).toHaveAttribute("title", "Plays for at least 1:00; 2 tracks are not analyzed yet");
+});

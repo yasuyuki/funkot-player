@@ -191,6 +191,7 @@ class PlayerStore {
       await listen("analysis-done", () => {
         this.analysis = null;
         void this.#reloadLibraryQuiet();
+        void this.#refreshCatalog();
       });
     } catch (e) {
       this.lastError = String(e);
@@ -564,6 +565,7 @@ class PlayerStore {
     try {
       const updated = await setLabelCmd(path, verdict);
       this.#replaceLibraryRow(updated);
+      void this.#refreshCatalog();
       return updated;
     } catch (e) {
       const error = String(e);
@@ -902,6 +904,7 @@ class PlayerStore {
     if (this.playbackRecovery?.kind !== "ready") return false;
     try {
       this.allowNonFunkot = await setAllowNonFunkotCmd(allow);
+      void this.#refreshCatalog();
       return true;
     } catch (e) {
       this.lastError = String(e);
@@ -1070,6 +1073,7 @@ class PlayerStore {
       );
       this.#replaceLibraryRow(updated);
       this.#applyFlaggedBarUpdate(updated);
+      void this.#refreshCatalog();
       return updated;
     } catch (e) {
       const error = String(e);
