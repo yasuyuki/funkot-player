@@ -132,7 +132,9 @@ Notes:
 - `npm run check`, `npm test`, and `npm run build` cover the frontend. Run the invariant
   scripts listed in `.github/workflows/checks.yml` as well. Engine changes also require its
   own workspace tests and any real-audio acceptance required by its development instructions.
-- Checks skips its Rust steps when a change touches only frontend or documentation files.
+- Checks runs only the steps a change can reach. A frontend-only change skips the Rust steps
+  and the proofs, except a proof that names the changed file. A documentation-only change also
+  skips the frontend and UI steps. Skipped jobs still succeed under the same names.
   `scripts/ci-change-scope.sh` lists those files; a file it does not list runs every check.
 - Checks also builds the Windows app, launches it on the runner and keeps a picture of its window.
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,

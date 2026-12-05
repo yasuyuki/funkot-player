@@ -135,9 +135,11 @@ check_symbols_resolve() {
     deferred=0
     collect_md_files
     while IFS= read -r f; do
-        lineno=0
-        while IFS= read -r line || [ -n "$line" ]; do
-            lineno=$((lineno + 1))
+        # One grep per file selects the lines that cite; a process per line costs minutes on Windows.
+        grep -n '`[^`]*`（`[^`]*`）' "$f" > "$TMP/cite_lines" 2>/dev/null || true
+        while IFS= read -r numbered; do
+            lineno=${numbered%%:*}
+            line=${numbered#*:}
             printf '%s\n' "$line" | grep -o '`[^`]*`（`[^`]*`）' > "$TMP/cites" 2>/dev/null || true
             while IFS= read -r cite; do
                 [ -n "$cite" ] || continue
@@ -174,7 +176,7 @@ check_symbols_resolve() {
                     fi
                 done < "$TMP/syms"
             done < "$TMP/cites"
-        done < "$f"
+        done < "$TMP/cite_lines"
     done < "$TMP/md_files"
 
     echo "doc-claim symbols: deferred $deferred sibling-repo citation(s)"
