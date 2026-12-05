@@ -296,10 +296,29 @@ jobs:
           repository: yasuyuki/funkot-autodj
           ref: ${{ needs.core-pin.outputs.sha }}
           path: funkot-autodj-for-ui
+      # A frontend-only change runs the frontend with the Docker image's pinned node and npm
+      # (toolchain.versions), without loading the image the Rust steps need.
+      - uses: actions/setup-node@v7
+        if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
+        with:
+          node-version: ${{ needs.core-pin.outputs.node }}
+          cache: npm
+          cache-dependency-path: funkot-player/package-lock.json
+      - name: Test frontend with the pinned node
+        if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
+        working-directory: funkot-player
+        env:
+          DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+        run: |
+          npm install --global "npm@$DOCKER_NPM"
+          npm ci
+          npm test
+          npm run check
+          npm run build
       - uses: docker/setup-buildx-action@v4
-        if: env.BUILD == 'true'
+        if: needs.core-pin.outputs.native == 'true'
       - name: Build the normal development image
-        if: env.BUILD == 'true'
+        if: needs.core-pin.outputs.native == 'true'
         uses: docker/build-push-action@v7
         with:
           context: funkot-player
@@ -310,11 +329,11 @@ jobs:
           # repository's 10 GB limit then evicts the one every topic reads.
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=player-dev' || '' }}
       - name: Check the Windows jobs use the Docker toolchain
-        if: env.BUILD == 'true'
+        if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
         run: ./scripts/check-toolchain-versions.sh
       - name: Test frontend in the normal Docker toolchain
-        if: env.BUILD == 'true'
+        if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
         run: |
           ./dev.sh sh -ec 'npm ci; npm test; npm run check; npm run build'
@@ -448,7 +467,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --no-install playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run ui:capture
+          npm run ui:capture -- --workers=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-window:
