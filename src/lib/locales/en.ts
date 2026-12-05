@@ -99,6 +99,7 @@ export const en = {
   playlistTrackCount: (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`,
   playlistDestination: (name: string) => `Adding to: ${name}`,
   playlistAddLabel: (title: string, destination: string) => `Add ${title} to ${destination}`,
+  addToDestination: (destination: string) => `Add to ${destination}`,
   playlistAddResult: (summary: string, destination: string) => `To ${destination}: ${summary}`,
   playlistChoose: "Choose what plays next",
   playlistSearch: "Search playlists",

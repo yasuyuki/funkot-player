@@ -99,6 +99,7 @@ export const id: Messages = {
   playlistTrackCount: (count) => `${count} lagu`,
   playlistDestination: (name) => `Tambahkan ke: ${name}`,
   playlistAddLabel: (title, destination) => `Tambahkan ${title} ke ${destination}`,
+  addToDestination: (destination) => `Tambahkan ke ${destination}`,
   playlistAddResult: (summary, destination) => `Ke ${destination}: ${summary}`,
   playlistChoose: "Pilih yang diputar berikutnya",
   playlistSearch: "Cari daftar putar",

@@ -626,3 +626,45 @@ test("a played track is added to Favorites from the History context menu", async
   });
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
+
+test("history track menu adds that track to the current destination", async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const [pulse, other] = store.libraryList;
+    store.library = new Map(store.library).set(other.path, { ...other, analyzed: true, is_funkot: false });
+    store.allowNonFunkot = false;
+    store.playHistory = {
+      log: [{ at_ms: 1767225600000, track_hash: pulse.content_hash, path: pulse.path, title: pulse.title, artist: pulse.artist, missing: false }],
+      log_total: 1,
+      tracks: [pulse, other].map((row, i) => ({ ...row, track_hash: row.content_hash, count: i + 1, last_played_ms: 1767225600000, missing: false })),
+    };
+    window.__uiFixture.setReply("list_play_history", store.playHistory);
+    window.__uiFixture.setReply("playlist_command", { created_id: null, undo_id: null, added: 1, rejected: 0, skipped: 0 });
+  });
+  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "History", exact: true }).click();
+  const history = page.locator("section.history");
+  const appends = () => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_command").map((call) => call.args.request.action));
+
+  const { otherTitle, destination } = await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    return { otherTitle: store.libraryList[1].title, destination: store.destinationLabel };
+  });
+  const addItem = page.getByRole("menuitem", { name: `Add to ${destination}` });
+  await history.locator("li.row").filter({ hasText: otherTitle }).click({ button: "right" });
+  await expect(addItem).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await history.locator("li.row").filter({ hasText: "Pulse" }).click({ button: "right" });
+  await addItem.click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect.poll(appends).toEqual([
+    { kind: "append", tracks: [{ path: "/fixture/music/track-1.mp3", expected_hash: "1".repeat(64) }], mode: "single" },
+  ]);
+
+  await history.getByRole("tab", { name: "In order" }).click();
+  await history.locator("li.row").filter({ hasText: "Pulse" }).click({ button: "right" });
+  await expect(addItem).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-history-menu-add.png`), fullPage: false });
+  await addItem.click();
+  await expect.poll(async () => (await appends()).length).toBe(2);
+});

@@ -99,6 +99,7 @@ export const ja: Messages = {
   playlistTrackCount: (count) => `${count}曲`,
   playlistDestination: (name) => `追加先：${name}`,
   playlistAddLabel: (title, destination) => `${title} を ${destination} に追加`,
+  addToDestination: (destination) => `${destination}に追加`,
   playlistAddResult: (summary, destination) => `${destination}へ：${summary}`,
   playlistChoose: "再生元を選択",
   playlistSearch: "プレイリストを検索",

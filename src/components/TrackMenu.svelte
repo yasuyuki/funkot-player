@@ -7,6 +7,7 @@
   import { tagTargets } from "../lib/tag-edit";
   import { tagEditorSession } from "../lib/tag-editor.svelte";
   import { ui } from "../lib/ui.svelte";
+  import { enqueueManyMessage } from "../lib/messages";
 
   let {
     path = null,
@@ -32,6 +33,7 @@
   let title = $derived(explicitTitle ?? (path ? store.titleForPath(path) : ""));
   let favorite = $derived(store.isFavorite(row?.content_hash ?? null));
   let favoriteReady = $derived(!!row?.content_hash && store.canFavoriteMutate && !store.isFavoriteBusy(row.path, row.content_hash));
+  let addReady = $derived(!!row && store.canAddToSource && !(row.analyzed && !row.is_funkot && !store.allowNonFunkot));
   let busy = $state(false);
   let menuEl = $state<HTMLDivElement | null>(null);
   let pos = $state<{ left: number; top: number } | null>(null);
@@ -111,6 +113,19 @@
     }
   }
 
+  async function addToDestination() {
+    if (busy || !row || !addReady) return;
+    busy = true;
+    const destination = store.destinationLabel;
+    try {
+      const result = await store.doEnqueue(row.path);
+      toast.notify(result ? t.playlistAddResult(enqueueManyMessage(t, result), destination) : t.playlistError(store.lastError ?? "busy"));
+    } finally {
+      busy = false;
+      onclose();
+    }
+  }
+
   async function toggleFavorite() {
     if (busy || !row || !favoriteReady) return;
     busy = true;
@@ -157,6 +172,7 @@
 >
   <p class="for">{title}</p>
   {#if path}
+    <button type="button" role="menuitem" disabled={busy || !addReady} onclick={addToDestination}>{t.addToDestination(store.destinationLabel)}</button>
     <button type="button" role="menuitem" disabled={busy || !tagReady} title={!tagReady ? t.tagIdentityUnavailable : undefined} onclick={editTags}>{t.tagEdit}</button>
     {#if !tagReady}<p class="for">{t.tagIdentityUnavailable}</p>{/if}
     <button type="button" role="menuitem" disabled={busy || !barsReady} title={!barsReady ? t.unanalyzed : undefined} onclick={editBars}>{t.editBars}</button>
