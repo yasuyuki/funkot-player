@@ -214,7 +214,7 @@ jobs:
           load: true
           tags: funkot-player-kani:0.68.0
           cache-from: type=gha,scope=playlist-kani-0.68.0
-          cache-to: type=gha,mode=max,scope=playlist-kani-0.68.0
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=playlist-kani-0.68.0' || '' }}
       - name: Verify production occurrence progress
         if: needs.core-pin.outputs.proofs == 'true'
         run: ./scripts/check-playlist-progress.sh "$RUNNER_TEMP/playlist-proof"
@@ -243,7 +243,7 @@ jobs:
           load: true
           tags: funkot-player-kani:0.68.0
           cache-from: type=gha,scope=playlist-kani-0.68.0
-          cache-to: type=gha,mode=max,scope=playlist-kani-0.68.0
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=playlist-kani-0.68.0' || '' }}
       - name: Verify engine snapshot coherence
         if: needs.core-pin.outputs.proofs == 'true'
         run: ./scripts/check-engine-snapshot.sh "$RUNNER_TEMP/engine-snapshot-proof"
@@ -306,7 +306,9 @@ jobs:
           load: true
           tags: funkot-player-dev
           cache-from: type=gha,scope=player-dev
-          cache-to: type=gha,mode=max,scope=player-dev
+          # Only main writes. Another branch cannot read a topic's cache, and the
+          # repository's 10 GB limit then evicts the one every topic reads.
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=player-dev' || '' }}
       - name: Check the Windows jobs use the Docker toolchain
         if: env.BUILD == 'true'
         working-directory: funkot-player
@@ -346,7 +348,7 @@ jobs:
         with:
           path: funkot-player
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.native == 'true'
+        if: env.BUILD == 'true'
         with:
           repository: yasuyuki/funkot-autodj
           ref: ${{ needs.core-pin.outputs.sha }}
@@ -386,7 +388,7 @@ jobs:
           }
           "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Verify the official core selection
-        if: needs.core-pin.outputs.native == 'true'
+        if: env.BUILD == 'true'
         shell: bash
         run: ./scripts/check-funkot-core-commit.sh
       - name: Test frontend

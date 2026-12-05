@@ -42,7 +42,7 @@ jobs:
           load: true
           tags: funkot-player-dev
           cache-from: type=gha,scope=player-dev
-          cache-to: type=gha,mode=max,scope=player-dev
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=player-dev' || '' }}
       - name: Build Android arm64 with the existing Gradle project
         working-directory: funkot-player
         run: |
