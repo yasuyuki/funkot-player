@@ -276,7 +276,25 @@ impl Service {
         self.ended = false;
         self.save_progress();
     }
+    /// The engine starts the tracks it was handed in order and only ever replays
+    /// one that already started. So a normal-queue claim older than a started one
+    /// that never started was dropped: its preparation failed, or Previous pushed
+    /// it out of the next slot. Its item is free to be selected again. Start events
+    /// arrive in order, so an older item that did start has already left the queue.
+    fn release_overtaken(&mut self, index: usize) {
+        if !self.claims.get(&index).is_some_and(|claim| !claim.cancelled) { return; }
+        let overtaken: Vec<_> = self.claims.range(..index)
+            .filter(|(_, claim)| claim.source.is_none() && !claim.cancelled)
+            .map(|(i, claim)| (*i, claim.item.clone())).collect();
+        for (i, item) in overtaken {
+            if queue::discard_reserved(&self.queue, &item) {
+                self.claims.remove(&i);
+                crate::retire_started_in_flight(&item);
+            }
+        }
+    }
     fn observe_started(&mut self, index: usize, playback: Option<&crate::Playback>) {
+        self.release_overtaken(index);
         let snapshot = playback.and_then(|p| p.observation.read());
         if snapshot.is_some_and(|snapshot| snapshot.current == Some(index)) {
             self.started(index);
