@@ -6,9 +6,6 @@ on:
 permissions:
   contents: read
 
-env:
-  npm_config_cache: ${{ runner.temp }}\npm-cache
-
 defaults:
   run:
     working-directory: funkot-player
@@ -64,6 +61,7 @@ jobs:
       - name: Ensure pinned npm
         env:
           DOCKER_NPM: ${{ steps.core.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
@@ -115,6 +113,8 @@ jobs:
           "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install npm dependencies
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: npm ci
 
       - name: Save npm cache
@@ -125,6 +125,8 @@ jobs:
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Build and pack unsigned MSIX
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: .\packaging\msix\scripts\pack-msix.ps1
 
       - name: Verify packed MSIX package languages

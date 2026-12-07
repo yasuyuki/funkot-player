@@ -330,7 +330,6 @@ jobs:
       packages: write
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
-      npm_config_cache: ${{ runner.temp }}/npm-cache
     steps:
       - uses: actions/checkout@v7
         if: env.BUILD == 'true'
@@ -361,6 +360,7 @@ jobs:
         working-directory: funkot-player
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}/npm-cache
         run: |
           npm install --global --no-audit --no-fund "npm@$DOCKER_NPM"
           npm ci
@@ -450,7 +450,6 @@ jobs:
     needs: core-pin
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
-      npm_config_cache: ${{ runner.temp }}\npm-cache
     defaults:
       run:
         working-directory: funkot-player
@@ -489,6 +488,7 @@ jobs:
         shell: pwsh
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
@@ -548,6 +548,8 @@ jobs:
       - name: Test frontend
         if: env.BUILD == 'true'
         shell: pwsh
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -583,9 +585,6 @@ jobs:
     name: Windows browser UI regressions
     runs-on: windows-latest
     needs: core-pin
-    env:
-      npm_config_cache: ${{ runner.temp }}\npm-cache
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ms-playwright
     defaults:
       run:
         working-directory: funkot-player
@@ -618,6 +617,7 @@ jobs:
         shell: pwsh
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
@@ -643,6 +643,8 @@ jobs:
         shell: pwsh
         env:
           PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ms-playwright
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -672,7 +674,6 @@ jobs:
     timeout-minutes: 45
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
-      npm_config_cache: ${{ runner.temp }}\npm-cache
     defaults:
       run:
         working-directory: funkot-player
@@ -711,6 +712,7 @@ jobs:
         shell: pwsh
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
@@ -758,6 +760,8 @@ jobs:
       - name: Build the app that ships
         if: env.BUILD == 'true'
         shell: pwsh
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

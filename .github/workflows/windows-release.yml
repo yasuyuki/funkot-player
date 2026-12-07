@@ -9,9 +9,6 @@ on:
 permissions:
   contents: write
 
-env:
-  npm_config_cache: ${{ runner.temp }}\npm-cache
-
 defaults:
   run:
     working-directory: funkot-player
@@ -63,6 +60,7 @@ jobs:
       - name: Ensure pinned npm
         env:
           DOCKER_NPM: ${{ steps.core.outputs.npm }}
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
@@ -121,6 +119,8 @@ jobs:
           ./scripts/check-release-invariants.sh
 
       - name: Install npm dependencies and test frontend
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -137,6 +137,8 @@ jobs:
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Build Windows release binary and NSIS installer
+        env:
+          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
           npm run tauri -- build --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
