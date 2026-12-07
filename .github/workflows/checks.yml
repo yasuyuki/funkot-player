@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CYCLE_REFERENCE_TEST: fresh_first_live_reference_composes_each_recorded_arrival_and_rejects_changed_trace
+  CYCLE_REFERENCE_TEST: tests::fresh_first_live_reference_composes_each_recorded_arrival_and_rejects_changed_trace
 
 jobs:
   windows-native-owner:
@@ -406,8 +406,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/cargo-target
-          key: linux-cargo-test-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
-          restore-keys: linux-cargo-test-${{ needs.core-pin.outputs.rust }}-
+          key: linux-cargo-release-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
+          restore-keys: linux-cargo-release-${{ needs.core-pin.outputs.rust }}-
       - name: Sync core source timestamps for Rust cache
         if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
@@ -421,16 +421,17 @@ jobs:
           FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target
         run: |
           mkdir -p "$FUNKOT_CARGO_TARGET"
-          ./dev.sh sh -ec "CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,verified-capture --lib --examples -- --skip $CYCLE_REFERENCE_TEST"
           if [ "$CYCLE_REFERENCE" = true ]; then
-            ./dev.sh sh -ec "CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --example diagnostic_cycle_reference -- $CYCLE_REFERENCE_TEST --exact"
+            ./dev.sh sh -ec 'CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --lib --examples'
+          else
+            ./dev.sh sh -ec "CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --lib --examples -- --skip $CYCLE_REFERENCE_TEST"
           fi
       - name: Prepare Cargo output cache from container root
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
-          rm -rf "$RUNNER_TEMP/cargo-target/release" "$RUNNER_TEMP/cargo-target/debug/.fingerprint"/funkot-player-*
-          find "$RUNNER_TEMP/cargo-target/debug/deps" "$RUNNER_TEMP/cargo-target/debug/examples" -maxdepth 1 \
+          rm -rf "$RUNNER_TEMP/cargo-target/debug" "$RUNNER_TEMP/cargo-target/release/.fingerprint"/funkot-player-*
+          find "$RUNNER_TEMP/cargo-target/release/deps" "$RUNNER_TEMP/cargo-target/release/examples" -maxdepth 1 \
             \( -name 'funkot_player*' -o -name 'libfunkot_player*' -o -name 'diagnostic_cycle_reference*' \) \
             -delete 2>/dev/null || true
       - name: Save the Cargo output
@@ -511,11 +512,11 @@ jobs:
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
-          shared-key: windows-test
+          shared-key: windows-release
           add-job-id-key: false
           key: ${{ needs.core-pin.outputs.sha }}
           cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: false
       - name: Record Windows toolchain
         if: env.BUILD == 'true'
         shell: bash
@@ -572,13 +573,14 @@ jobs:
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
         run: |
-          cargo test --locked --features custom-protocol,verified-capture --lib --examples -- --skip $env:CYCLE_REFERENCE_TEST
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:CYCLE_REFERENCE -eq 'true') {
-            cargo test --locked --release --features custom-protocol,verified-capture --example diagnostic_cycle_reference -- $env:CYCLE_REFERENCE_TEST --exact
+            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo check --locked --features custom-protocol
+          cargo check --locked --release --features custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-ui:
@@ -652,7 +654,7 @@ jobs:
             npx --no-install playwright install --only-shell chromium
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          npm run ui:capture -- --workers=4
+          npx --no-install playwright test --workers=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save npm cache
         if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
@@ -765,7 +767,7 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run tauri -- build --no-bundle -- --locked
+          node node_modules/@tauri-apps/cli/tauri.js build --no-bundle '--' --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save npm cache
         if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'

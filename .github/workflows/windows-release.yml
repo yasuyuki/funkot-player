@@ -140,7 +140,7 @@ jobs:
         env:
           npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
-          npm run tauri -- build --bundles nsis -- --locked
+          node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis '--' --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Pack unsigned MSIX from the same executable

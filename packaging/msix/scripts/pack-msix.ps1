@@ -85,8 +85,8 @@ function Assert-PackedPackageLanguages {
 Push-Location $RepoRoot
 try {
     if (-not $SkipBuild) {
-        Write-Host "Building release exe (npm run tauri -- build --no-bundle -- --locked)..."
-        npm run tauri -- build --no-bundle -- --locked
+        Write-Host "Building release exe (tauri build --no-bundle -- --locked)..."
+        node node_modules/@tauri-apps/cli/tauri.js build --no-bundle '--' --locked
         if ($LASTEXITCODE -ne 0) {
             throw "tauri build failed with exit code $LASTEXITCODE"
         }
