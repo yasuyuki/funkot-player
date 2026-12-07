@@ -133,9 +133,10 @@ Notes:
   scripts listed in `.github/workflows/checks.yml` as well. Engine changes also require its
   own workspace tests and any real-audio acceptance required by its development instructions.
 - Checks runs only the steps a change can reach. A frontend-only change skips the Rust steps
-  and the proofs, except a proof that names the changed file. A documentation-only change also
-  skips the frontend and UI steps. Skipped jobs still succeed under the same names.
+  and each unrelated proof, except proofs whose inputs include the changed file (`src/components/PlaybackBar.svelte`, `src/lib/transportMode.ts`). Each formal proof (`proof_kani`, `proof_loom`, `proof_output_guard`, and each TLC check in `Source switch model`) is scoped to its own inputs. A documentation- or packaging-only change also
+  skips the frontend, native, and UI steps. Skipped jobs still succeed under the same names.
   `scripts/ci-change-scope.sh` lists those files; a file it does not list runs every check.
+  Linux `Frontend and native library` pulls the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
 - Checks also builds the Windows app, launches it on the runner and keeps a picture of its window.
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,
   `history.png` and `result.json`, so a change can be looked at on Windows without a Windows

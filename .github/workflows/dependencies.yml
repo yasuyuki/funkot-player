@@ -5,6 +5,7 @@ on:
     - cron: '23 6 * * 1'
   workflow_dispatch:
   push:
+    branches: ['**']
     paths:
       - 'package*.json'
       - 'src-tauri/Cargo.*'

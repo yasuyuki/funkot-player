@@ -239,7 +239,7 @@ Release (signed; needs `src-tauri/gen/android/keystore.properties` +
 
 ```sh
 ./scripts/check-release-invariants.sh                 # see Invariant checks
-./dev.sh npx tauri android build --target aarch64
+./dev.sh npx tauri android build --apk --target aarch64
 # → src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
 
@@ -294,7 +294,7 @@ Release for the tag before publishing:
 
 1. Check out the `funkot-autodj-for-ui` commit in `funkot-core.commit` and run
    `./scripts/check-funkot-core-commit.sh`.
-2. `./dev.sh npx tauri android build --target aarch64`
+2. `./dev.sh npx tauri android build --apk --target aarch64`
 3. Upload `app-universal-release.apk` to the draft release for the tag.
    **Release notes (the GitHub Release body) are English**, even if the chat is
    Japanese. Partner Center listing copy stays Japanese.
@@ -303,14 +303,17 @@ Release for the tag before publishing:
 [docs/store-submission.md](docs/store-submission.md). First-time Partner Center
 setup (account, name reservation, Identity):
 [docs/store-first-submission.md](docs/store-first-submission.md). Packing details:
-[packaging/msix/README.md](packaging/msix/README.md). CI:
-[Windows MSIX](.github/workflows/windows-msix.yml) (`workflow_dispatch`) uploads
-an **unsigned** `.msix` artifact for Partner Center.
+[packaging/msix/README.md](packaging/msix/README.md). Pushing a `v*` tag runs
+[Windows Release](.github/workflows/windows-release.yml), which produces both
+the draft Release NSIS installer and the **unsigned** `funkot-player-windows-msix`
+artifact from a single build; [Windows MSIX](.github/workflows/windows-msix.yml)
+(`workflow_dispatch`) remains available for ad-hoc branch MSIX builds.
 
-**Windows NSIS (optional / not recommended for end users).** Tag push still
-runs [Windows Release](.github/workflows/windows-release.yml) and can attach an
+**Windows NSIS (optional / not recommended for end users).** Tag push runs
+[Windows Release](.github/workflows/windows-release.yml) and attaches the
 NSIS installer to a draft Release. It checks out the immutable SHA in
-`funkot-core.commit`. Unsigned NSIS is often blocked by Smart App Control.
+`funkot-core.commit` and enforces `toolchain.versions`. Unsigned NSIS is often
+blocked by Smart App Control.
 
 Review assets on the draft, then **Publish release** (Android). Submit MSIX via
 Partner Center separately.

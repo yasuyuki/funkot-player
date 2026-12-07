@@ -62,6 +62,7 @@ STORE_MOUNT=/cargo-target
 FUNKOT_CARGO_TARGET_EXPLICIT=0
 [ -n "${FUNKOT_CARGO_TARGET+x}" ] && FUNKOT_CARGO_TARGET_EXPLICIT=1
 FUNKOT_CARGO_TARGET=${FUNKOT_CARGO_TARGET:-funkot-player-cargo-target}
+FUNKOT_GRADLE_CACHE=${FUNKOT_GRADLE_CACHE:-funkot-player-gradle}
 export FUNKOT_CARGO_TARGET_EXPLICIT
 
 core_host=$(CDPATH= cd "$CORE_DIR" && pwd -P)
@@ -149,7 +150,7 @@ exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
     -w "$PLAYER_MOUNT" \
     -v "$CORE_GIT_COMMON":"$CORE_GIT_COMMON":ro \
     -v funkot-player-cargo-registry:/usr/local/cargo/registry \
-    -v funkot-player-gradle:/root/.gradle \
+    -v "$FUNKOT_GRADLE_CACHE":/root/.gradle \
     -v funkot-player-android-home:/root/.android \
     -v "$FUNKOT_CARGO_TARGET":"$STORE_MOUNT" \
     -e CARGO_TARGET_DIR="$STORE_MOUNT" \

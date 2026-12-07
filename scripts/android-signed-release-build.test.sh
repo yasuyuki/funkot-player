@@ -256,7 +256,7 @@ must_have "^PLAYER_SHA=$player_sha$" "$handoff/p.meta" 'prepare did not export t
 "$real_git" -C "$player" bundle verify "$handoff/p.bundle" > /dev/null 2>&1
 
 run_release build
-must_have '^npx tauri android build --target aarch64$' "$calls" 'build did not run the signed build command'
+must_have '^npx tauri android build --apk --target aarch64$' "$calls" 'build did not run the signed build command'
 must_not_have '^adb ' "$calls" 'build probed or installed a connected device'
 must_have "^PLAYER_SHA=$player_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve player identity'
 must_have "^ENGINE_SHA=$engine_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve engine identity'

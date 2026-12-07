@@ -7,7 +7,7 @@ description = "Auto-DJ music player for Funkot, built on funkot-core"
 
 [lib]
 name = "funkot_player_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -63,3 +63,18 @@ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", 
 # so the header-only DSP is what the -O0 penalty mostly lands on.
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.release]
+opt-level = 2
+codegen-units = 64
+
+[profile.release.package.funkot-core]
+opt-level = 3
+[profile.release.package.signalsmith-stretch]
+opt-level = 3
+[profile.release.package.symphonia]
+opt-level = 3
+[profile.release.package.rubato]
+opt-level = 3
+[profile.release.package.rustfft]
+opt-level = 3

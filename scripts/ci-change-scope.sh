@@ -1,60 +1,208 @@
 #!/bin/sh
 # Decide which checks a Checks run needs from the files its change touches.
 #
-#   frontend         true when the change can reach the frontend build, its tests
-#                    or the browser UI.
-#   native           false when every changed file is frontend or documentation,
-#                    which the Rust build and tests do not read.
-#   proofs           true when the change can reach a model check or proof: any
-#                    native change, a frontend file that verification/ or a
-#                    scripts/check-*.sh names, or a .claude/skills/verify-* skill.
-#   cycle_reference  true when the change can reach the diagnostic cycle reference
-#                    example: the example, transport_fade.rs, the core pin or the
-#                    build setup.
+#   frontend                 true when the change can reach the frontend build, its tests
+#                            or the browser UI.
+#   native                   false when every changed file is frontend or documentation,
+#                            which the Rust build and tests do not read.
+#   cycle_reference          true when the change can reach the diagnostic cycle reference
+#                            example: the example, transport_fade.rs, build.rs, or the core pin.
+#   dev_attribution          true when the change touches dev.sh, dev_source_guard.py,
+#                            toolchain/image files, or core commit verification.
+#   proof_kani               true when Kani proof inputs change.
+#   proof_loom               true when Loom engine snapshot proof inputs change.
+#   proof_output_guard       true when any Rust file under src-tauri or output_guard changes.
+#   proof_tlc_source_switch  true when SourceSwitch model inputs change.
+#   proof_tlc_manual_next    true when ManualNext model inputs change.
+#   proof_tlc_audition       true when Audition model inputs change.
+#   proof_tlc_transport_phase true when TransportPhase model inputs change.
+#   proof_tlc_cache_lifecycle true when CacheLifecycle model inputs change.
+#   proofs                   true when any proof_* flag is true.
 #
 # A range that cannot be determined, and any file not listed here, selects everything.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
-# A frontend file a proof reads is named by its repository path in the proof's sources.
 proof_input() {
-    grep -rqF -- "$1" "$root/verification" "$root"/scripts/check-*.sh
+    grep -rqF -- "$1" "$root/verification" \
+        "$root/scripts/check-playlist-progress.sh" \
+        "$root/scripts/check-engine-snapshot.sh" \
+        "$root/scripts/check-output-guard.sh" 2>/dev/null
+}
+
+enable_all_proofs() {
+    proof_kani=true
+    proof_loom=true
+    proof_output_guard=true
+    proof_tlc_source_switch=true
+    proof_tlc_manual_next=true
+    proof_tlc_audition=true
+    proof_tlc_transport_phase=true
+    proof_tlc_cache_lifecycle=true
+}
+
+enable_all_tlc() {
+    proof_tlc_source_switch=true
+    proof_tlc_manual_next=true
+    proof_tlc_audition=true
+    proof_tlc_transport_phase=true
+    proof_tlc_cache_lifecycle=true
+}
+
+enable_everything() {
+    frontend=true
+    native=true
+    cycle_reference=true
+    dev_attribution=true
+    enable_all_proofs
 }
 
 classify() {
     frontend=false
     native=false
-    proofs=false
     cycle_reference=false
+    dev_attribution=false
+    proof_kani=false
+    proof_loom=false
+    proof_output_guard=false
+    proof_tlc_source_switch=false
+    proof_tlc_manual_next=false
+    proof_tlc_audition=false
+    proof_tlc_transport_phase=false
+    proof_tlc_cache_lifecycle=false
+
     while IFS= read -r path; do
         case $path in
-            # Before *.md: a proof's own SKILL.md is part of that proof.
-            verification/*)
-                frontend=true
-                native=true
-                cycle_reference=true ;;
+            # Before *.md: verification skills and files belong to their proofs.
+            .claude/skills/verify-playback-recovery/*|.claude/skills/verify-playback-recovery)
+                proof_kani=true ;;
+            .claude/skills/verify-engine-snapshot/*|.claude/skills/verify-engine-snapshot)
+                proof_loom=true ;;
+            .claude/skills/verify-manual-next/*|.claude/skills/verify-manual-next)
+                proof_tlc_manual_next=true ;;
+            .claude/skills/verify-audition/*|.claude/skills/verify-audition)
+                proof_tlc_audition=true ;;
+            .claude/skills/verify-transport-phase/*|.claude/skills/verify-transport-phase)
+                proof_tlc_transport_phase=true ;;
             .claude/skills/verify-*)
-                proofs=true ;;
-            docs/*|.claude/*|*.md|LICENSE) ;;
-            src/*|tests/*|public/*|index.html)
-                frontend=true
-                if proof_input "$path"; then proofs=true; fi ;;
-            vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
+                enable_all_proofs ;;
+
+            verification/Dockerfile)
+                proof_kani=true
+                proof_loom=true ;;
+            verification/check.py|verification/playlist_progress.rs|verification/queue_progress.rs|verification/playback_recovery.rs)
+                proof_kani=true ;;
+            verification/engine_snapshot/*)
+                proof_loom=true ;;
+            verification/output_guard/*)
+                proof_output_guard=true ;;
+            verification/check_source_switch.py|verification/test_source_switch_result.py)
+                enable_all_tlc ;;
+            verification/source_switch/*)
+                proof_tlc_source_switch=true ;;
+            verification/check_manual_next.py|verification/test_manual_next.py|verification/manual_next/*)
+                proof_tlc_manual_next=true ;;
+            verification/check_audition.py|verification/test_audition_source.py|verification/audition/*)
+                proof_tlc_audition=true ;;
+            verification/check_transport_phase.py|verification/test_transport_phase.py|verification/transport_phase/*)
+                proof_tlc_transport_phase=true
+                proof_tlc_manual_next=true ;;
+            verification/check_cache_lifecycle.py|verification/cache_lifecycle/*)
+                proof_tlc_cache_lifecycle=true ;;
+            verification/*)
+                enable_everything ;;
+
+            docs/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
+
+            package.json|package-lock.json|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
                 frontend=true ;;
-            src-tauri/examples/*|src-tauri/src/transport_fade.rs)
-                native=true
-                cycle_reference=true ;;
-            src-tauri/src/*|src-tauri/tests/*|src-tauri/capabilities/*|src-tauri/tauri.conf.json)
+
+            src/*|tests/*|public/*|index.html|scripts/*.mjs|scripts/*.cjs)
+                frontend=true
+                if grep -rqF -- "$path" "$root/verification/audition" "$root/verification/check_audition.py" 2>/dev/null; then
+                    proof_tlc_audition=true
+                elif proof_input "$path"; then
+                    enable_all_proofs
+                fi ;;
+
+            scripts/check-playlist-progress.sh)
+                proof_kani=true ;;
+            scripts/check-engine-snapshot.sh)
+                proof_loom=true ;;
+            scripts/check-output-guard.sh)
+                proof_output_guard=true ;;
+            scripts/sync-core-mtimes.ps1)
                 native=true ;;
-            *)
+            dev.sh|scripts/dev_source_guard.py|scripts/test-dev-source-attribution.py|scripts/check-funkot-core-commit.sh)
+                native=true
+                dev_attribution=true ;;
+            Dockerfile|toolchain.versions)
                 frontend=true
                 native=true
-                cycle_reference=true ;;
+                dev_attribution=true ;;
+            funkot-core.commit)
+                frontend=true
+                native=true
+                cycle_reference=true
+                proof_tlc_source_switch=true
+                proof_tlc_cache_lifecycle=true ;;
+
+            src-tauri/Cargo.toml|src-tauri/Cargo.lock|src-tauri/deny.toml|src-tauri/.cargo/*)
+                native=true ;;
+            src-tauri/tauri.conf.json|src-tauri/capabilities/*|src-tauri/icons/*|src-tauri/resources/*|src-tauri/tests/*)
+                native=true ;;
+            src-tauri/examples/*|src-tauri/src/transport_fade.rs|src-tauri/build.rs)
+                native=true
+                cycle_reference=true
+                case $path in
+                    *.rs) proof_output_guard=true ;;
+                esac ;;
+            src-tauri/src/*)
+                native=true
+                proof_output_guard=true
+                case $path in
+                    src-tauri/src/playlist_progress.rs|src-tauri/src/queue_progress.rs|src-tauri/src/playback_recovery.rs|src-tauri/src/playback_state.rs)
+                        proof_kani=true
+                        proof_tlc_source_switch=true ;;
+                    src-tauri/src/engine_observation.rs)
+                        proof_loom=true ;;
+                    src-tauri/src/playlist_service.rs)
+                        proof_loom=true
+                        proof_tlc_source_switch=true ;;
+                    src-tauri/src/playlist_service/tests.rs)
+                        proof_loom=true
+                        proof_tlc_source_switch=true
+                        proof_tlc_cache_lifecycle=true ;;
+                    src-tauri/src/playlists.rs|src-tauri/src/queue.rs|src-tauri/src/store.rs)
+                        proof_tlc_source_switch=true ;;
+                    src-tauri/src/lib.rs)
+                        proof_loom=true
+                        proof_tlc_source_switch=true
+                        proof_tlc_manual_next=true
+                        proof_tlc_audition=true
+                        proof_tlc_transport_phase=true ;;
+                esac ;;
+            *)
+                enable_everything ;;
         esac
     done
-    if [ "$native" = true ]; then proofs=true; fi
-    printf 'frontend=%s\nnative=%s\nproofs=%s\ncycle_reference=%s\n' "$frontend" "$native" "$proofs" "$cycle_reference"
+
+    proofs=false
+    if [ "$proof_kani" = true ] || [ "$proof_loom" = true ] || [ "$proof_output_guard" = true ] || \
+       [ "$proof_tlc_source_switch" = true ] || [ "$proof_tlc_manual_next" = true ] || \
+       [ "$proof_tlc_audition" = true ] || [ "$proof_tlc_transport_phase" = true ] || \
+       [ "$proof_tlc_cache_lifecycle" = true ]; then
+        proofs=true
+    fi
+
+    printf 'frontend=%s\nnative=%s\ncycle_reference=%s\ndev_attribution=%s\n' \
+        "$frontend" "$native" "$cycle_reference" "$dev_attribution"
+    printf 'proof_kani=%s\nproof_loom=%s\nproof_output_guard=%s\n' \
+        "$proof_kani" "$proof_loom" "$proof_output_guard"
+    printf 'proof_tlc_source_switch=%s\nproof_tlc_manual_next=%s\nproof_tlc_audition=%s\nproof_tlc_transport_phase=%s\nproof_tlc_cache_lifecycle=%s\n' \
+        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_cache_lifecycle"
+    printf 'proofs=%s\n' "$proofs"
 }
 
 base() {
@@ -87,7 +235,10 @@ if from=$(base 2>/dev/null) && files=$(git diff --name-only "$from" HEAD 2>/dev/
     result=$(printf '%s\n' "$files" | sed '/^$/d' | classify)
 else
     echo "change range unknown; selecting every check" >&2
-    result=$(printf 'frontend=true\nnative=true\nproofs=true\ncycle_reference=true\n')
+    result=$(classify << 'ALL'
+__unknown__
+ALL
+)
 fi
 printf '%s\n' "$result"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then

@@ -1,5 +1,6 @@
 """Check the bounded source-switch model against archived player and core revisions."""
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -11,8 +12,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
+
+_PRINT_LOCK = threading.Lock()
 
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
@@ -205,7 +209,8 @@ def run_tlc(tree, out, java, jar, label, cfg, started, violation=None,
             raise RuntimeError(label + ": TLC did not finish the complete safety check")
     elif status != 12 or violation not in log or "State 1:" not in log:
         raise RuntimeError(label + ": missing the required checked counterexample")
-    print(label + (" PASS" if violation is None else " EXPECTED_FAIL"), flush=True)
+    with _PRINT_LOCK:
+        print(label + (" PASS" if violation is None else " EXPECTED_FAIL"), flush=True)
     return {
         "status": "PASS" if violation is None else "EXPECTED_FAIL",
         "exit_code": status,
@@ -286,13 +291,33 @@ def main():
                 player_tree, out, args.java, jar, "baseline", cfg, started
             )
             summary["sensitivity"] = {}
+            prepared_mutations = []
             for label, original, broken, violation in MUTATIONS:
                 if cfg.count(original) != 1:
                     raise RuntimeError(label + ": sensitivity edit no longer matches")
-                mutated = cfg.replace(original, broken)
-                summary["sensitivity"][label] = run_tlc(
-                    player_tree, out, args.java, jar, label, mutated, started, violation
-                )
+                prepared_mutations.append((label, cfg.replace(original, broken), violation))
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(prepared_mutations), os.cpu_count() or 3)
+            ) as executor:
+                futures = [
+                    (
+                        label,
+                        executor.submit(
+                            run_tlc,
+                            player_tree,
+                            out,
+                            args.java,
+                            jar,
+                            label,
+                            mutated,
+                            started,
+                            violation,
+                        ),
+                    )
+                    for label, mutated, violation in prepared_mutations
+                ]
+                for label, future in futures:
+                    summary["sensitivity"][label] = future.result()
             summary["status"] = "PASS"
     except (
         OSError,

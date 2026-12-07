@@ -82,6 +82,50 @@ class ManualNextSourceTests(unittest.TestCase):
             'SPECIFICATION Spec\nCONSTANTS\n  Break = "no_waiter"\nINVARIANTS\n  TypeOK\n  OneTrackPerPress\n',
         )
 
+    def test_config_selects_multiple_passing_rules(self):
+        cfg = 'SPECIFICATION Spec\nCONSTANTS\n  Break = "none"\nINVARIANTS\n  TypeOK\n  PressNotLost\n'
+        self.assertEqual(
+            CHECK.config_for(cfg, CHECK.RULES),
+            'SPECIFICATION Spec\nCONSTANTS\n  Break = "none"\nINVARIANTS\n  TypeOK\n'
+            + "".join(f"  {rule}\n" for rule in CHECK.RULES),
+        )
+
+    def test_check_rules_combines_passing_rules_and_falls_back_on_failure(self):
+        cfg = 'SPECIFICATION Spec\nCONSTANTS\n  Break = "none"\nINVARIANTS\n  TypeOK\n  PressNotLost\n'
+        calls = []
+        original_run = CHECK.shared.run_tlc
+
+        def fake_pass(tree, out, java, jar, label, run_cfg, started, violation=None, spec=CHECK.SPEC):
+            calls.append((label, run_cfg, violation))
+            (out / f"{label}.log").write_text("ok\n")
+            return {"status": "PASS", "exit_code": 0, "generated": 10, "distinct": 5, "pending": 0}
+
+        CHECK.shared.run_tlc = fake_pass
+        try:
+            out_pass = self.tree / "out-pass"
+            out_pass.mkdir()
+            res = CHECK.check_rules(self.tree, out_pass, "java", self.tree / "jar", cfg, 0.0, ("R1", "R2"), ())
+            self.assertEqual([c[0] for c in calls], ["rules"])
+            self.assertEqual(set(res), {"R1", "R2"})
+            self.assertTrue((out_pass / "R1.log").exists())
+            self.assertTrue((out_pass / "R2.log").exists())
+
+            calls.clear()
+
+            def fake_fail_combined(tree, out, java, jar, label, run_cfg, started, violation=None, spec=CHECK.SPEC):
+                calls.append(label)
+                if label == "rules":
+                    raise RuntimeError("rules: TLC did not finish the complete safety check")
+                return {"status": "PASS", "exit_code": 0, "generated": 1, "distinct": 1, "pending": 0}
+
+            CHECK.shared.run_tlc = fake_fail_combined
+            out_fb = self.tree / "out-fb"
+            out_fb.mkdir()
+            CHECK.check_rules(self.tree, out_fb, "java", self.tree / "jar", cfg, 0.0, ("R1", "R2"), ())
+            self.assertEqual(calls, ["rules", "R1", "R2"])
+        finally:
+            CHECK.shared.run_tlc = original_run
+
 
 if __name__ == "__main__":
     unittest.main()

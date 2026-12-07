@@ -221,7 +221,7 @@ cmd_build() {
 
     require_official_core "$player"
     ./scripts/check-release-invariants.sh
-    ./dev.sh npx tauri android build --target aarch64
+    ./dev.sh npx tauri android build --apk --target aarch64
     [ -f "$APK_REL" ] || die "signed APK not produced (unsigned-only cannot be installed)"
 
     drop=$(drop_apk)

@@ -9,9 +9,13 @@ on:
 permissions:
   contents: write
 
+env:
+  npm_config_cache: ${{ runner.temp }}\npm-cache
+
 defaults:
   run:
     working-directory: funkot-player
+    shell: pwsh
 
 jobs:
   build:
@@ -23,9 +27,11 @@ jobs:
           path: funkot-player
 
       - id: core
-        name: Read adopted core commit
-        shell: pwsh
-        run: '"sha=$((Get-Content funkot-core.commit -Raw).Trim())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append'
+        name: Read adopted core and toolchain pins
+        shell: bash
+        run: |
+          echo "sha=$(tr -d '\r\n' < funkot-core.commit)" >> "$GITHUB_OUTPUT"
+          grep -E '^(rust|node|npm)=[0-9.]+$' toolchain.versions >> "$GITHUB_OUTPUT"
 
       - name: Checkout funkot-autodj (sibling)
         uses: actions/checkout@v7
@@ -34,60 +40,137 @@ jobs:
           ref: ${{ steps.core.outputs.sha }}
           path: funkot-autodj-for-ui
 
-      - name: Verify the official core selection
-        shell: bash
-        run: ./scripts/check-funkot-core-commit.sh
-
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: funkot-player/package-lock.json
+          node-version: ${{ steps.core.outputs.node }}
 
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
+          restore-keys: npm-cache-Windows-
+
+      - name: Restore pinned npm
+        id: npm-bin
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: win-npm-${{ steps.core.outputs.npm }}
+
+      - name: Ensure pinned npm
+        env:
+          DOCKER_NPM: ${{ steps.core.outputs.npm }}
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
+            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Save pinned npm
+        if: github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.core.outputs.rust }}
+
+      - name: Assert pinned toolchain versions
+        run: ./scripts/assert-toolchain-versions.ps1
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: funkot-player/src-tauri
-          cache-on-failure: true
+          prefix-key: v1-rust
+          shared-key: windows-release
+          add-job-id-key: false
+          key: ${{ steps.core.outputs.sha }}
+          cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
-      - name: Install npm dependencies
-        run: npm ci
+      - name: Sync core source timestamps for Rust cache
+        run: ./scripts/sync-core-mtimes.ps1 -CoreDir ../funkot-autodj-for-ui
 
-      - name: Test frontend and native library
+      - name: Ensure LLVM for bindgen
         run: |
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+              throw "libclang.dll not found at $env:LIBCLANG_PATH"
+            }
+          }
+          "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Check core adoption, version consistency, and invariants
+        shell: bash
+        run: |
+          ./scripts/check-funkot-core-commit.sh
+          ./scripts/set-version.sh --check
+          ./scripts/check-release-invariants.sh
+
+      - name: Install npm dependencies and test frontend
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path src-tauri/Cargo.toml --release --features custom-protocol --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build NSIS and upload draft release
-        if: github.event_name == 'push'
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Save npm cache
+        if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          projectPath: funkot-player
-          tagName: ${{ github.ref_name }}
-          releaseName: ${{ github.ref_name }}
-          releaseDraft: true
-          prerelease: false
-          includeUpdaterJson: false
-          args: --bundles nsis
+          path: ${{ runner.temp }}\npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
-      - name: Build NSIS (artifact only)
-        if: github.event_name == 'workflow_dispatch'
-        run: npm run tauri -- build --bundles nsis
+      - name: Build Windows release binary and NSIS installer
+        run: |
+          npm run tauri -- build --bundles nsis -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pack unsigned MSIX from the same executable
+        run: .\packaging\msix\scripts\pack-msix.ps1 -SkipBuild
+
+      - name: Verify packed MSIX package languages
+        shell: bash
+        run: ./scripts/check-msix-languages.sh packaging/msix/out/*.msix
 
       - name: Smoke test native current-track endpoint
         run: node --test scripts/current-track-process.test.mjs
+
+      - name: Upload MSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: funkot-player-windows-msix
+          path: funkot-player/packaging/msix/out/*.msix
+          if-no-files-found: error
+
+      - name: Upload NSIS installer to draft GitHub Release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          nsis=$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)
+          test -f "$nsis"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$nsis" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$nsis" --draft --title "$GITHUB_REF_NAME" --notes ''
+          fi
 
       - name: Upload NSIS artifact
         if: github.event_name == 'workflow_dispatch'

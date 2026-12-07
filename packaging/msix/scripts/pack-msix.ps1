@@ -1,4 +1,4 @@
-# Output (unsigned):
+﻿# Output (unsigned):
 #   packaging\msix\out\Funkot_0.13.0.0_x64.msix
 
 [CmdletBinding()]
@@ -85,8 +85,8 @@ function Assert-PackedPackageLanguages {
 Push-Location $RepoRoot
 try {
     if (-not $SkipBuild) {
-        Write-Host "Building release exe (npm run tauri -- build --no-bundle)..."
-        npm run tauri -- build --no-bundle
+        Write-Host "Building release exe (npm run tauri -- build --no-bundle -- --locked)..."
+        npm run tauri -- build --no-bundle -- --locked
         if ($LASTEXITCODE -ne 0) {
             throw "tauri build failed with exit code $LASTEXITCODE"
         }

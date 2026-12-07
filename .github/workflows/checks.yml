@@ -2,6 +2,7 @@ name: Checks
 
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -39,11 +40,23 @@ jobs:
       sha: ${{ steps.core.outputs.sha }}
       frontend: ${{ steps.scope.outputs.frontend }}
       native: ${{ steps.scope.outputs.native }}
-      proofs: ${{ steps.scope.outputs.proofs }}
       cycle_reference: ${{ steps.scope.outputs.cycle_reference }}
+      dev_attribution: ${{ steps.scope.outputs.dev_attribution }}
+      proof_kani: ${{ steps.scope.outputs.proof_kani }}
+      proof_loom: ${{ steps.scope.outputs.proof_loom }}
+      proof_output_guard: ${{ steps.scope.outputs.proof_output_guard }}
+      proof_tlc_source_switch: ${{ steps.scope.outputs.proof_tlc_source_switch }}
+      proof_tlc_manual_next: ${{ steps.scope.outputs.proof_tlc_manual_next }}
+      proof_tlc_audition: ${{ steps.scope.outputs.proof_tlc_audition }}
+      proof_tlc_transport_phase: ${{ steps.scope.outputs.proof_tlc_transport_phase }}
+      proof_tlc_cache_lifecycle: ${{ steps.scope.outputs.proof_tlc_cache_lifecycle }}
+      proofs: ${{ steps.scope.outputs.proofs }}
       rust: ${{ steps.toolchain.outputs.rust }}
       node: ${{ steps.toolchain.outputs.node }}
       npm: ${{ steps.toolchain.outputs.npm }}
+      dev_image_tag: ${{ steps.images.outputs.dev_image_tag }}
+      kani_image_tag: ${{ steps.images.outputs.kani_image_tag }}
+      playwright: ${{ steps.images.outputs.playwright }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,111 +72,124 @@ jobs:
       # build-and-test fails when the Docker image reports other versions.
       - id: toolchain
         run: grep -E '^(rust|node|npm)=[0-9.]+$' toolchain.versions >> "$GITHUB_OUTPUT"
+      - id: images
+        run: |
+          dev_tag=$(sha256sum Dockerfile | cut -c1-12)
+          kani_tag=$(sha256sum verification/Dockerfile | cut -c1-12)
+          pw_ver=$(sed -n 's/.*"@playwright\/test": *"[^0-9]*\([0-9.]*\)".*/\1/p' package.json | head -n 1)
+          test -n "$dev_tag"
+          test -n "$kani_tag"
+          test -n "$pw_ver"
+          echo "dev_image_tag=$dev_tag" >> "$GITHUB_OUTPUT"
+          echo "kani_image_tag=$kani_tag" >> "$GITHUB_OUTPUT"
+          echo "playwright=$pw_ver" >> "$GITHUB_OUTPUT"
 
   source-switch-model:
     name: Source switch model
     runs-on: ubuntu-latest
     needs: core-pin
     timeout-minutes: 20
+    env:
+      ANY_TLC: ${{ needs.core-pin.outputs.proof_tlc_source_switch == 'true' || needs.core-pin.outputs.proof_tlc_manual_next == 'true' || needs.core-pin.outputs.proof_tlc_audition == 'true' || needs.core-pin.outputs.proof_tlc_transport_phase == 'true' || needs.core-pin.outputs.proof_tlc_cache_lifecycle == 'true' }}
     steps:
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         with:
           path: funkot-player
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         with:
           repository: yasuyuki/funkot-autodj
           ref: ${{ needs.core-pin.outputs.sha }}
           path: funkot-autodj-for-ui
       - name: Verify the official core selection
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         working-directory: funkot-player
         run: ./scripts/check-funkot-core-commit.sh
       - uses: actions/setup-python@v6
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         with:
           python-version: '3.12'
       - uses: actions/setup-java@v4
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         with:
           distribution: temurin
           java-version: '25'
       - uses: actions/cache@v4
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         with:
           path: ~/.cache/funkot-verification
           key: tlc-1.7.4-936a2620
       - name: Test result and source validation
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         working-directory: funkot-player
         run: python3 -B -m unittest discover -s verification -p 'test_source_switch_result.py'
       - name: Prepare pinned TLC
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: env.ANY_TLC == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_source_switch.py --setup
       - name: Check native test cache lifecycle
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_cache_lifecycle == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_cache_lifecycle.py --output "$RUNNER_TEMP/cache-lifecycle-proof"
       - name: Preserve native test cache lifecycle results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_tlc_cache_lifecycle == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: cache-lifecycle-proof
           path: ${{ runner.temp }}/cache-lifecycle-proof
           if-no-files-found: error
       - name: Check source switch model and counterexamples
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_source_switch == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_source_switch.py --output "$RUNNER_TEMP/source-switch-proof"
       - name: Preserve source switch proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_tlc_source_switch == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: source-switch-proof
           path: ${{ runner.temp }}/source-switch-proof
           if-no-files-found: error
       - name: Test transition audition source references
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_audition == 'true'
         working-directory: funkot-player
         run: python3 -B -m unittest discover -s verification -p 'test_audition_source.py'
       - name: Check transition audition model and counterexamples
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_audition == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_audition.py --output "$RUNNER_TEMP/audition-proof"
       - name: Preserve transition audition proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_tlc_audition == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: audition-proof
           path: ${{ runner.temp }}/audition-proof
           if-no-files-found: error
       - name: Test transport phase source references
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_transport_phase == 'true'
         working-directory: funkot-player
         run: python3 -B -m unittest discover -s verification -p 'test_transport_phase.py'
       - name: Check transport phase model and fix variants
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_transport_phase == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_transport_phase.py --output "$RUNNER_TEMP/transport-phase-proof"
       - name: Preserve transport phase proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_tlc_transport_phase == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: transport-phase-proof
           path: ${{ runner.temp }}/transport-phase-proof
           if-no-files-found: error
       - name: Test manual Next source references
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_manual_next == 'true'
         working-directory: funkot-player
         run: python3 -B -m unittest discover -s verification -p 'test_manual_next.py'
       - name: Check manual Next model and break variants
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_tlc_manual_next == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_manual_next.py --output "$RUNNER_TEMP/manual-next-proof"
       - name: Preserve manual Next proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_tlc_manual_next == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: manual-next-proof
@@ -201,25 +227,33 @@ jobs:
     name: Playlist occurrence proof
     runs-on: ubuntu-latest
     needs: core-pin
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.proofs == 'true'
-      - uses: docker/setup-buildx-action@v4
-        if: needs.core-pin.outputs.proofs == 'true'
-      - name: Prepare fixed verifier (cached independently of the app)
-        if: needs.core-pin.outputs.proofs == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: verification
-          load: true
-          tags: funkot-player-kani:0.68.0
-          cache-from: type=gha,scope=playlist-kani-0.68.0
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=playlist-kani-0.68.0' || '' }}
+        if: needs.core-pin.outputs.proof_kani == 'true'
+      - name: Prepare fixed verifier (GHCR cache)
+        if: needs.core-pin.outputs.proof_kani == 'true'
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/kani:${{ needs.core-pin.outputs.kani_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-kani:0.68.0
+          else
+            docker build -t funkot-player-kani:0.68.0 -f verification/Dockerfile verification
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-kani:0.68.0 "$img"
+              docker push "$img" || docker pull "$img"
+            fi
+          fi
       - name: Verify production occurrence progress
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_kani == 'true'
         run: ./scripts/check-playlist-progress.sh "$RUNNER_TEMP/playlist-proof"
       - name: Preserve proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_kani == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: playlist-proof
@@ -230,25 +264,33 @@ jobs:
     name: Engine snapshot coherence
     runs-on: ubuntu-latest
     needs: core-pin
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.proofs == 'true'
-      - uses: docker/setup-buildx-action@v4
-        if: needs.core-pin.outputs.proofs == 'true'
-      - name: Prepare fixed verifier (cached independently of the app)
-        if: needs.core-pin.outputs.proofs == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: verification
-          load: true
-          tags: funkot-player-kani:0.68.0
-          cache-from: type=gha,scope=playlist-kani-0.68.0
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=playlist-kani-0.68.0' || '' }}
+        if: needs.core-pin.outputs.proof_loom == 'true'
+      - name: Prepare fixed verifier (GHCR cache)
+        if: needs.core-pin.outputs.proof_loom == 'true'
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/kani:${{ needs.core-pin.outputs.kani_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-kani:0.68.0
+          else
+            docker build -t funkot-player-kani:0.68.0 -f verification/Dockerfile verification
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-kani:0.68.0 "$img"
+              docker push "$img" || docker pull "$img"
+            fi
+          fi
       - name: Verify engine snapshot coherence
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_loom == 'true'
         run: ./scripts/check-engine-snapshot.sh "$RUNNER_TEMP/engine-snapshot-proof"
       - name: Preserve proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_loom == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: engine-snapshot-proof
@@ -262,15 +304,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_output_guard == 'true'
       - name: Install the pinned Rust
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_output_guard == 'true'
         run: rustup toolchain install 1.93.0 --profile minimal
       - name: Check every f32 against the output guard
-        if: needs.core-pin.outputs.proofs == 'true'
+        if: needs.core-pin.outputs.proof_output_guard == 'true'
         run: ./scripts/check-output-guard.sh "$RUNNER_TEMP/output-guard-proof"
       - name: Preserve proof results
-        if: always() && needs.core-pin.outputs.proofs == 'true'
+        if: always() && needs.core-pin.outputs.proof_output_guard == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: output-guard-proof
@@ -283,8 +325,12 @@ jobs:
     name: Frontend and native library
     runs-on: ubuntu-latest
     needs: core-pin
+    permissions:
+      contents: read
+      packages: write
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
+      npm_config_cache: ${{ runner.temp }}/npm-cache
     steps:
       - uses: actions/checkout@v7
         if: env.BUILD == 'true'
@@ -302,32 +348,47 @@ jobs:
         if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
         with:
           node-version: ${{ needs.core-pin.outputs.node }}
-          cache: npm
-          cache-dependency-path: funkot-player/package-lock.json
+      - name: Restore npm cache
+        id: npm-cache
+        if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/npm-cache
+          key: npm-cache-Linux-${{ hashFiles('funkot-player/package-lock.json') }}
+          restore-keys: npm-cache-Linux-
       - name: Test frontend with the pinned node
         if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
         working-directory: funkot-player
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
         run: |
-          npm install --global "npm@$DOCKER_NPM"
+          npm install --global --no-audit --no-fund "npm@$DOCKER_NPM"
           npm ci
           npm test
           npm run check
           npm run build
-      - uses: docker/setup-buildx-action@v4
-        if: needs.core-pin.outputs.native == 'true'
-      - name: Build the normal development image
-        if: needs.core-pin.outputs.native == 'true'
-        uses: docker/build-push-action@v7
+      - name: Save npm cache
+        if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          context: funkot-player
-          load: true
-          tags: funkot-player-dev
-          cache-from: type=gha,scope=player-dev
-          # Only main writes. Another branch cannot read a topic's cache, and the
-          # repository's 10 GB limit then evicts the one every topic reads.
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=player-dev' || '' }}
+          path: ${{ runner.temp }}/npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+      - name: Prepare desktop Docker image (GHCR cache)
+        if: needs.core-pin.outputs.native == 'true'
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/dev-desktop:${{ needs.core-pin.outputs.dev_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-dev
+          else
+            docker build --target desktop -t funkot-player-dev funkot-player
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-dev "$img"
+              docker push "$img"
+            fi
+          fi
       - name: Check the Windows jobs use the Docker toolchain
         if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
@@ -338,38 +399,48 @@ jobs:
         run: |
           ./dev.sh sh -ec 'npm ci; npm test; npm run check; npm run build'
       # The container builds into this host directory instead of a Docker volume, so the
-      # compiled dependencies survive between runs. Only main saves it, like the image cache.
+      # compiled dependencies survive between runs. Only main saves it.
       - name: Restore the Cargo output
         id: cargo-target
         if: needs.core-pin.outputs.native == 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/cargo-target
-          key: linux-cargo-target-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
-          restore-keys: linux-cargo-target-${{ needs.core-pin.outputs.rust }}-
-      - name: Test release native library in the normal Docker toolchain
+          key: linux-cargo-test-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
+          restore-keys: linux-cargo-test-${{ needs.core-pin.outputs.rust }}-
+      - name: Sync core source timestamps for Rust cache
+        if: needs.core-pin.outputs.native == 'true'
+        working-directory: funkot-player
+        run: |
+          python3 -c 'import os, subprocess, sys; d = sys.argv[1]; ts = int(subprocess.check_output(["git", "-C", d, "show", "-s", "--format=%ct", "HEAD"])); [os.utime(os.path.join(d, p), (ts, ts)) for p in subprocess.check_output(["git", "-C", d, "-c", "core.quotePath=false", "ls-files", "-z"]).decode().split("\0") if p and os.path.isfile(os.path.join(d, p))]' ../funkot-autodj-for-ui
+      - name: Test native library in the normal Docker toolchain
         if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
           FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target
         run: |
-          skip=
-          [ "$CYCLE_REFERENCE" = true ] || skip="-- --skip $CYCLE_REFERENCE_TEST"
           mkdir -p "$FUNKOT_CARGO_TARGET"
-          ./dev.sh sh -ec "cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --lib --examples $skip"
-      - name: Hand the Cargo output back from the container's root
+          ./dev.sh sh -ec "CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,verified-capture --lib --examples -- --skip $CYCLE_REFERENCE_TEST"
+          if [ "$CYCLE_REFERENCE" = true ]; then
+            ./dev.sh sh -ec "CARGO_INCREMENTAL=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --example diagnostic_cycle_reference -- $CYCLE_REFERENCE_TEST --exact"
+          fi
+      - name: Prepare Cargo output cache from container root
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
+          rm -rf "$RUNNER_TEMP/cargo-target/release" "$RUNNER_TEMP/cargo-target/debug/.fingerprint"/funkot-player-*
+          find "$RUNNER_TEMP/cargo-target/debug/deps" "$RUNNER_TEMP/cargo-target/debug/examples" -maxdepth 1 \
+            \( -name 'funkot_player*' -o -name 'libfunkot_player*' -o -name 'diagnostic_cycle_reference*' \) \
+            -delete 2>/dev/null || true
       - name: Save the Cargo output
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/cargo-target
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
-
       - name: Verify Cargo source attribution through dev.sh
-        if: needs.core-pin.outputs.native == 'true'
+        if: needs.core-pin.outputs.dev_attribution == 'true'
         working-directory: funkot-player
         run: python3 scripts/test-dev-source-attribution.py
 
@@ -379,6 +450,7 @@ jobs:
     needs: core-pin
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
+      npm_config_cache: ${{ runner.temp }}\npm-cache
     defaults:
       run:
         working-directory: funkot-player
@@ -397,8 +469,39 @@ jobs:
         if: env.BUILD == 'true'
         with:
           node-version: ${{ needs.core-pin.outputs.node }}
-          cache: npm
-          cache-dependency-path: funkot-player/package-lock.json
+      - name: Restore npm cache
+        id: npm-cache
+        if: env.BUILD == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
+          restore-keys: npm-cache-Windows-
+      - name: Restore pinned npm
+        id: npm-bin
+        if: env.BUILD == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: win-npm-${{ needs.core-pin.outputs.npm }}
+      - name: Ensure pinned npm
+        if: env.BUILD == 'true'
+        shell: pwsh
+        env:
+          DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
+            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Save pinned npm
+        if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
       - uses: dtolnay/rust-toolchain@master
         if: needs.core-pin.outputs.native == 'true'
         with:
@@ -407,24 +510,35 @@ jobs:
         if: needs.core-pin.outputs.native == 'true'
         with:
           workspaces: funkot-player/src-tauri
+          prefix-key: v1-rust
+          shared-key: windows-test
+          add-job-id-key: false
+          key: ${{ needs.core-pin.outputs.sha }}
+          cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Match Docker npm and record Windows toolchain
+      - name: Record Windows toolchain
         if: env.BUILD == 'true'
         shell: bash
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
         run: |
-          npm install --global "npm@$DOCKER_NPM"
-          { rustc --version; node --version; npm --version; } | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Install LLVM for bindgen
+          test "$(npm --version)" = "$DOCKER_NPM"
+          { rustc --version 2>/dev/null || true; node --version; npm --version; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Sync core source timestamps for Rust cache
+        if: needs.core-pin.outputs.native == 'true'
+        shell: pwsh
+        run: ./scripts/sync-core-mtimes.ps1 -CoreDir ../funkot-autodj-for-ui
+      - name: Ensure LLVM for bindgen
         if: needs.core-pin.outputs.native == 'true'
         shell: pwsh
         run: |
-          choco install llvm -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-            throw "libclang.dll not found at $env:LIBCLANG_PATH"
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+              throw "libclang.dll not found at $env:LIBCLANG_PATH"
+            }
           }
           "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Verify the official core selection
@@ -443,23 +557,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save npm cache
+        if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Test native library and check the shipped feature set
         if: needs.core-pin.outputs.native == 'true'
+        working-directory: funkot-player/src-tauri
         shell: pwsh
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
         run: |
-          $skip = @()
-          if ($env:CYCLE_REFERENCE -ne 'true') { $skip = '--', '--skip', $env:CYCLE_REFERENCE_TEST }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol,verified-capture --lib --examples @skip
+          cargo test --locked --features custom-protocol,verified-capture --lib --examples -- --skip $env:CYCLE_REFERENCE_TEST
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo check --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol
+          if ($env:CYCLE_REFERENCE -eq 'true') {
+            cargo test --locked --release --features custom-protocol,verified-capture --example diagnostic_cycle_reference -- $env:CYCLE_REFERENCE_TEST --exact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          cargo check --locked --features custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-ui:
     name: Windows browser UI regressions
     runs-on: windows-latest
     needs: core-pin
+    env:
+      npm_config_cache: ${{ runner.temp }}\npm-cache
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ms-playwright
     defaults:
       run:
         working-directory: funkot-player
@@ -472,24 +598,72 @@ jobs:
         if: needs.core-pin.outputs.frontend == 'true'
         with:
           node-version: ${{ needs.core-pin.outputs.node }}
-          cache: npm
-          cache-dependency-path: funkot-player/package-lock.json
-      - name: Match Docker npm
+      - name: Restore npm cache
+        id: npm-cache
         if: needs.core-pin.outputs.frontend == 'true'
-        shell: bash
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
+          restore-keys: npm-cache-Windows-
+      - name: Restore pinned npm
+        id: npm-bin
+        if: needs.core-pin.outputs.frontend == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: win-npm-${{ needs.core-pin.outputs.npm }}
+      - name: Ensure pinned npm
+        if: needs.core-pin.outputs.frontend == 'true'
+        shell: pwsh
         env:
           DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
-        run: npm install --global "npm@$DOCKER_NPM"
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
+            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Save pinned npm
+        if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
+      - name: Restore Playwright browser
+        id: pw-cache
+        if: needs.core-pin.outputs.frontend == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\ms-playwright
+          key: playwright-win-shell-${{ needs.core-pin.outputs.playwright }}
       - name: Check browser UI regressions
         if: needs.core-pin.outputs.frontend == 'true'
         shell: pwsh
+        env:
+          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npx --no-install playwright install chromium
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:PW_CACHE_HIT -ne 'true') {
+            npx --no-install playwright install --only-shell chromium
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           npm run ui:capture -- --workers=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save npm cache
+        if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+      - name: Save Playwright browser
+        if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.pw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\ms-playwright
+          key: ${{ steps.pw-cache.outputs.cache-primary-key }}
 
   windows-window:
     name: Windows app window
@@ -498,6 +672,7 @@ jobs:
     timeout-minutes: 45
     env:
       BUILD: ${{ needs.core-pin.outputs.frontend == 'true' || needs.core-pin.outputs.native == 'true' }}
+      npm_config_cache: ${{ runner.temp }}\npm-cache
     defaults:
       run:
         working-directory: funkot-player
@@ -516,8 +691,39 @@ jobs:
         if: env.BUILD == 'true'
         with:
           node-version: ${{ needs.core-pin.outputs.node }}
-          cache: npm
-          cache-dependency-path: funkot-player/package-lock.json
+      - name: Restore npm cache
+        id: npm-cache
+        if: env.BUILD == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
+          restore-keys: npm-cache-Windows-
+      - name: Restore pinned npm
+        id: npm-bin
+        if: env.BUILD == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: win-npm-${{ needs.core-pin.outputs.npm }}
+      - name: Ensure pinned npm
+        if: env.BUILD == 'true'
+        shell: pwsh
+        env:
+          DOCKER_NPM: ${{ needs.core-pin.outputs.npm }}
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
+            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Save pinned npm
+        if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-pinned
+          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
       - uses: dtolnay/rust-toolchain@master
         if: env.BUILD == 'true'
         with:
@@ -526,16 +732,27 @@ jobs:
         if: env.BUILD == 'true'
         with:
           workspaces: funkot-player/src-tauri
+          prefix-key: v1-rust
+          shared-key: windows-release
+          add-job-id-key: false
+          key: ${{ needs.core-pin.outputs.sha }}
+          cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install LLVM for bindgen
+      - name: Sync core source timestamps for Rust cache
+        if: env.BUILD == 'true'
+        shell: pwsh
+        run: ./scripts/sync-core-mtimes.ps1 -CoreDir ../funkot-autodj-for-ui
+      - name: Ensure LLVM for bindgen
         if: env.BUILD == 'true'
         shell: pwsh
         run: |
-          choco install llvm -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
           if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-            throw "libclang.dll not found at $env:LIBCLANG_PATH"
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+              throw "libclang.dll not found at $env:LIBCLANG_PATH"
+            }
           }
           "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Build the app that ships
@@ -546,6 +763,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run tauri -- build --no-bundle -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save npm cache
+        if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\npm-cache
+          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Launch it and keep a picture of its window
         if: env.BUILD == 'true'
         shell: pwsh

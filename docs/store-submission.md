@@ -20,8 +20,7 @@ Windows の本配布は **MSIX + Partner Center**。署名は提出後に Micros
 3. Partner Center で **今 Store に出ている版数** を確認する。HANDOFF の「認証待ち」は古くなりうる。
    認証中の提出があるなら、終わるか取り消すまで次を出さない。
 4. `main` に push する。CI `Checks` が版数の一致と新機能文の対象 OS を見る。
-5. `windows-msix` を回す（`workflow_dispatch`、入力なし。sibling は `funkot-core.commit` の
-   SHA で checkout される）。その run の未署名 MSIX を取る。
+5. `v<X.Y.Z>` の tag を push すると `Windows Release`（`.github/workflows/windows-release.yml`）が回り、同じビルドから未署名 MSIX（artifact `funkot-player-windows-msix`）も生成される（`main` 等から単独で作りたい場合は手動で `Windows MSIX` を回せる）。その run の未署名 MSIX を取る。
 6. Windows で下書きを作る（下の「下書きの自動化」。初回だけ `setup` が要る）:
 
    ```powershell
@@ -54,9 +53,8 @@ Privacy policy URL: https://yasuyuki.github.io/funkot-player/privacy.html
 
 ### CI（正）
 
-1. GitHub → Actions → **Windows MSIX**（`.github/workflows/windows-msix.yml`）。
-2. **Run workflow**: 提出する版の branch か tag を選ぶ。入力は無く、sibling は
-   `funkot-core.commit` の SHA で checkout される。
+1. **`v<X.Y.Z>` の tag push** で **Windows Release**（`.github/workflows/windows-release.yml`）が自動で回り、NSIS と同じビルドから未署名 `.msix` も作る（tag を切らずに branch から単独で焼く場合は GitHub → Actions → **Windows MSIX**（`.github/workflows/windows-msix.yml`）を `Run workflow` する）。
+2. sibling は `funkot-core.commit` の SHA で checkout され、toolchain は `toolchain.versions` に固定される。
 3. artifact **`funkot-player-windows-msix`** を **この提出の版数の run** から取る。古い run を使わない。
 4. 中身（例）`Funkot_0.5.0.0_x64.msix` を **そのまま** アップロードする（自分で署名しない）。
 

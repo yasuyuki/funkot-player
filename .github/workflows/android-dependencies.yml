@@ -14,11 +14,13 @@ on:
       - 'dev.sh'
       - '.github/workflows/android-dependencies.yml'
   push:
+    branches: ['**']
     paths:
       - '.github/workflows/android-dependencies.yml'
 
 permissions:
   contents: read
+  packages: write
 
 jobs:
   android:
@@ -29,25 +31,72 @@ jobs:
           path: funkot-player
       - id: core
         working-directory: funkot-player
-        run: echo "sha=$(tr -d '\r\n' < funkot-core.commit)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sha=$(tr -d '\r\n' < funkot-core.commit)" >> "$GITHUB_OUTPUT"
+          echo "rust=$(sed -n 's/^rust=\([0-9.]*\)$/\1/p' toolchain.versions)" >> "$GITHUB_OUTPUT"
+          echo "dev_image_tag=$(sha256sum Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.core.outputs.sha }}
           path: funkot-autodj-for-ui
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - name: Prepare Android Docker image (GHCR cache)
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/dev:${{ steps.core.outputs.dev_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-dev
+          else
+            docker build -t funkot-player-dev funkot-player
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-dev "$img"
+              docker push "$img"
+            fi
+          fi
+      - name: Restore Android Cargo output
+        id: android-cargo
+        uses: actions/cache/restore@v4
         with:
-          context: funkot-player
-          load: true
-          tags: funkot-player-dev
-          cache-from: type=gha,scope=player-dev
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=player-dev' || '' }}
-      - name: Build Android arm64 with the existing Gradle project
+          path: ${{ runner.temp }}/cargo-target-android
+          key: android-cargo-${{ steps.core.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ steps.core.outputs.sha }}
+          restore-keys: android-cargo-${{ steps.core.outputs.rust }}-
+      - name: Restore Android Gradle cache
+        id: android-gradle
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gradle-cache
+          key: android-gradle-${{ hashFiles('funkot-player/src-tauri/gen/android/**') }}
+          restore-keys: android-gradle-
+      - name: Sync core source timestamps for Rust cache
         working-directory: funkot-player
         run: |
+          python3 -c 'import os, subprocess, sys; d = sys.argv[1]; ts = int(subprocess.check_output(["git", "-C", d, "show", "-s", "--format=%ct", "HEAD"])); [os.utime(os.path.join(d, p), (ts, ts)) for p in subprocess.check_output(["git", "-C", d, "-c", "core.quotePath=false", "ls-files", "-z"]).decode().split("\0") if p and os.path.isfile(os.path.join(d, p))]' ../funkot-autodj-for-ui
+      - name: Build Android arm64 with the existing Gradle project
+        working-directory: funkot-player
+        env:
+          FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target-android
+          FUNKOT_GRADLE_CACHE: ${{ runner.temp }}/gradle-cache
+        run: |
+          mkdir -p "$FUNKOT_CARGO_TARGET" "$FUNKOT_GRADLE_CACHE"
           ./dev.sh sh -ec 'npm ci; npx tauri android build --ci --debug --apk --target aarch64 -- --locked'
           git diff --exit-code -- src-tauri/Cargo.lock package-lock.json src-tauri/gen/android
+      - name: Prepare Android caches from container root
+        if: github.ref == 'refs/heads/main' && (steps.android-cargo.outputs.cache-hit != 'true' || steps.android-gradle.outputs.cache-hit != 'true')
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target-android" "$RUNNER_TEMP/gradle-cache"
+      - name: Save Android Cargo output
+        if: github.ref == 'refs/heads/main' && steps.android-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cargo-target-android
+          key: ${{ steps.android-cargo.outputs.cache-primary-key }}
+      - name: Save Android Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.android-gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/gradle-cache
+          key: ${{ steps.android-gradle.outputs.cache-primary-key }}
       - name: Retain the test APK (generated debug key, no installation)
         uses: actions/upload-artifact@v7
         with:

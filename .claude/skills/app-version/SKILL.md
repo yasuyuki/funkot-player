@@ -59,9 +59,10 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 
 1. **`main` に push する。** CI `Checks` が `set-version.sh --check` を回すので、
    取り残しがあればここで落ちる
-2. **`windows-msix` ワークフローを回す。`engine_ref` を必ず明示する。**
-   未指定だと `player/v0.1.1` にフォールバックする（`vars.FUNKOT_ENGINE_REF` は未設定）。
-   **タグ push 経路は入力欄が出ないので、黙って古いエンジンで焼かれる**
+2. **`v<X.Y.Z>` の tag を push する（または手動で `windows-msix` を回す）。**
+   tag push で `Windows Release`（`.github/workflows/windows-release.yml`）が回り、
+   `funkot-core.commit` の SHA と `toolchain.versions` の固定版で NSIS と同じビルドから
+   未署名 MSIX も生成する。branch 等から単独で焼く場合は `Windows MSIX`（`workflow_dispatch`）を使う。
 3. artifact `funkot-player-windows-msix` を **その版数の run から** 取る。古い run を使わない
 4. Partner Center で提出ドラフトを作り、未署名 MSIX を上げる。
    画面クリック順の正本は [docs/store-submission.md](../../../docs/store-submission.md)
@@ -86,7 +87,7 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 1. 版数を上げただけでは端末上のアプリは変わらない。**android ビルドを回して初めて反映される**
 
    ```sh
-   ./dev.sh npx tauri android build --debug --target aarch64
+   ./dev.sh npx tauri android build --debug --apk --target aarch64
    ```
 
    `set-version.sh` が `tauri.properties still says ...` と言う間は、
