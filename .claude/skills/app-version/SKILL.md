@@ -33,17 +33,7 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 ```
 
 書き込み後に自動で `--check` が走る。`consistent across 8 files` が出れば通っている。
-
-対象（Windows と Android は上流を共有する）:
-
-| ファイル | 形 | 効く先 |
-|---|---|---|
-| `package.json` / `package-lock.json` | `0.1.4` | npm |
-| `src-tauri/Cargo.toml` / `Cargo.lock` | `0.1.4` | `FUNKOT_VERSION_NAME` / `FUNKOT_VERSION_CODE`（`build.rs`） |
-| `src-tauri/tauri.conf.json` | `0.1.4` | **Windows バンドルと Android の両方の上流** |
-| `packaging/msix/Package.appxmanifest` | `0.1.4.0` | Store の Identity Version |
-| `packaging/msix/scripts/pack-msix.ps1` | `0.1.4.0` | MSIX のファイル名と中身のラベル |
-| `packaging/msix/README.md` | `0.1.4.0` | サイドロード手順のコピペコマンド |
+対象ファイル一覧（`SEMVER_SPOTS` / `MSIX_SPOTS`）は `scripts/set-version.sh` が正本である。
 
 **触らないもの**（スクリプトも避けている。手でも直さない）:
 
@@ -71,7 +61,7 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
    だけ**書く。Android 固有は GitHub Release 本文（英語）へ。GitHub 本文を
    Store へコピーしない。書き方の正本は
    [docs/store-submission.md](../../../docs/store-submission.md)「新機能文の対象」。
-   提出前に Store の公開済み版数を確認する。HANDOFF の「認証待ち」は古くなりうる
+   提出前に Store の公開済み版数を確認する。
 
 ローカルで焼くなら Windows 側で `.\packaging\msix\scripts\pack-msix.ps1`。
 版数はスクリプトが持っているので、手順 1 を済ませてあれば引数は要らない。

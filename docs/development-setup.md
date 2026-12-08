@@ -132,11 +132,10 @@ Notes:
 - `npm run check`, `npm test`, and `npm run build` cover the frontend. Run the invariant
   scripts listed in `.github/workflows/checks.yml` as well. Engine changes also require its
   own workspace tests and any real-audio acceptance required by its development instructions.
-- Checks runs only the steps a change can reach. A frontend-only change skips the Rust steps
-  and each unrelated proof, except proofs whose inputs include the changed file (`src/components/PlaybackBar.svelte`, `src/lib/transportMode.ts`). Each formal proof (`proof_kani`, `proof_loom`, `proof_output_guard`, and each TLC check in `Source switch model`) is scoped to its own inputs. A documentation- or packaging-only change also
-  skips the frontend, native, and UI steps. Skipped jobs still succeed under the same names.
-  `scripts/ci-change-scope.sh` lists those files; a file it does not list runs every check.
-  Linux `Frontend and native library` pulls the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
+- Checks runs only the steps reachable from the changed files via
+  `scripts/ci-change-scope.sh` (unlisted paths select every check); skipped jobs
+  still succeed under the same names. Linux `Frontend and native library` pulls
+  the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
 - Checks also builds the Windows app, launches it on the runner and keeps a picture of its window.
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,
   `history.png` and `result.json`, so a change can be looked at on Windows without a Windows
@@ -370,11 +369,8 @@ Rust/Android linkage settings are outside these updater entries.
 
 ## Core adoption acceptance and device handoff
 
-The September 2026 review starts at player `1ffcc032abdda49165227207b7ddf377125729b1`
-and core `d2c1717c2385fccb2b6a5c06ac44bbda0f8fdff1`. The adopted core is recorded
-in `funkot-core.commit`; record the tested player HEAD with it in the handoff.
-The core review and synthetic render evidence live in its
-[`docs/review-2026-09.md`](https://github.com/yasuyuki/funkot-autodj/blob/master/docs/review-2026-09.md).
+The adopted core is recorded in `funkot-core.commit`; record the tested player
+HEAD with it in the handoff.
 
 Ordinary Checks validates the exact pair on Linux and Windows, including an
 unsigned Windows executable. Native regressions cover manual edit/undo after
@@ -397,17 +393,11 @@ The receiving executor must verify both full SHAs and run
 | Windows device executor; player root with a protected test profile and test tracks | Existing Windows Release build and profile-guard procedures in README | Verify the candidate's source/core, version and artifact hash. Observe light/dark/system, native high-contrast on/off, restart and viewport changes in Release/WebView2. Check rendered background, text, menus, dialogs, inputs, selection and status. Browser forced-colors emulation is supplementary. |
 | Android device executor; existing release device or a dedicated synthetic old-profile test device | Existing signed `install` and device procedures in README | Verify the certificate, version, ABI, R8 and artifact identity before an authorized data-preserving update. Upgrade the preceding data generation with synthetic tracks and queue/settings state still present. Check the library, recovery choice, playback/Next, pause/resume and cold restart. Preserve originals; a fresh profile alone does not establish upgrade acceptance. |
 
-Keep Android dev-profile optimization, API 26 minimum, 16 KB alignment and shared
-C++ runtime. At 44.1/48 kHz record device/format, finite output, peaks/over-range
-samples and unexpected silence separately from listening results. Synthetic
-tests, failure injection and atomic replacement do not prove power-cut durability.
+At 44.1/48 kHz record device/format, finite output, peaks/over-range samples
+and unexpected silence separately from listening results. Synthetic tests,
+failure injection and atomic replacement do not prove power-cut durability.
 An unavailable device, audio source or authorized signing environment remains
 an uncompleted acceptance item, not a pass.
-
-Classify/CLI/transition decomposition, full-file hash migration, peak processing,
-Stage 3 analysis adoption and streaming redesign remain independent later tasks.
-The dependency-policy exceptions are limited to six unmaintained Tauri
-transitives, with paths and reevaluation conditions in `src-tauri/deny.toml`.
 
 ## Android Recents exit acceptance
 

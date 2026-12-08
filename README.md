@@ -371,30 +371,6 @@ binary lives at `/cargo-target/release/funkot-player` inside the container, not
 under `src-tauri/target`. Windows native builds still use
 `src-tauri\target\release`.
 
-When launched by workspace-lifecycle 0.4 or later, `dev.sh` registers generated
-build output before starting Docker. The task owns separate node_modules and
-generated-JNI Docker volumes plus an external generation root for dist, Gradle
-project output (including the project and buildSrc build/cache directories),
-generated Tauri Android source/config/schema paths, and Android app/build
-(including test APKs). JNI uses a volume because Tauri
-generates links to the task Cargo target and NDK; the immutable volume proof
-records those links without following them. The tracked Android project and
-buildSrc sources stay in the checkout. The external intent records the exact
-output paths, source revisions, command, file hashes, and Docker identity.
-All managed users must use the same owner lease; arbitrary external writers are
-not covered by this cleanup contract.
-
-The default Cargo volume remains a shared cache. An explicitly selected,
-previously absent `FUNKOT_CARGO_TARGET` is instead owned by that task generation;
-reuse the same selection for its later commands. Preexisting custom volumes are
-refused. Lifecycle acceptance plus final-user release persists a pending request
-and invokes the registered owner immediately. It removes only the sealed,
-unchanged generation and exact unused volumes; a failure stays pending for the
-next ordinary lifecycle entry. Unaccepted outputs, explicit holds, shared caches,
-source, and published copies remain outside reclamation. Build a managed test
-APK with the existing debug command above; the receipt identifies its external
-output location. Do not move a live release or manual data into an owned root.
-
 - **Audio goes out through ALSA's pulse plugin**, not a sound card. cpal's Linux
   host is ALSA, the container has no device, and `/etc/asound.conf` in the image
   points `default` at PulseAudio. Two `snd_pcm_avail_delay` I/O errors at stream
@@ -530,22 +506,14 @@ the next `adb install -r` into `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
 ### Android notes
 
-These were all found the hard way on a real device. Each one is commented at the
-place it matters, but they are easy to undo by accident:
+These were all found the hard way on a real device. Build/JNI/Proguard/import
+invariants (`minSdk >= 26`, `JNI_OnLoad`, 16 KB alignment in `build.rs`,
+dev-profile `opt-level`, `-keep` rules, `LoaderContext` vs `find_class`,
+`MainActivity.onCreate` `savedInstanceState == null` guard, and
+`Import.hasInFlight()` ordering) are enforced by
+`./scripts/check-release-invariants.sh`; the remaining OS behavior notes below
+cannot be checked mechanically:
 
-- **minSdk is 26**, set in `src-tauri/tauri.conf.json`. `libaaudio.so`, which
-  cpal's Android backend links, first appears in the NDK sysroot at API 26.
-  Editing `gen/android/app/build.gradle.kts` instead does *not* work — the Tauri
-  CLI picks the linker from its own config value.
-- **`JNI_OnLoad` in `src/lib.rs` is load-bearing.** Tauri ships its own Kotlin
-  Activity rather than using `android-activity`, so nothing initialises
-  `ndk-context`; cpal calls `ndk_context::android_context()` while building a
-  stream and that *panics* rather than returning an error. Deleting `JNI_OnLoad`
-  makes playback die with "android context was not initialized".
-- **The 16 KB alignment flag comes from `build.rs`**, not from
-  `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS`, because the Tauri CLI fills
-  that variable and cargo lets an env var replace config rustflags instead of
-  merging. Without it Android 15+ shows a compatibility dialog at launch.
 - **The UI must respect safe-area insets.** Tauri draws edge-to-edge; a control
   at the top of the page ends up under the status bar and the system swallows
   the touch, so the app looks unresponsive rather than misdrawn.
@@ -576,23 +544,6 @@ place it matters, but they are easy to undo by accident:
   looked simply absent. Backing the notification with a `MediaSession` and
   `Notification.MediaStyle` is what moves it to the media area and the lock
   screen. Both use framework APIs, so neither costs a dependency.
-- **Never resolve an app class with `find_class` off the UI thread.** Commands
-  marked `#[tauri::command(async)]` run on Tauri's blocking thread pool, and a
-  thread JNI attaches on the fly gets the *system* classloader, which cannot see
-  `jp.hatsuboshi.funkotplayer.*`. `service_call` goes through
-  `Context.getClassLoader()` for this reason — and it has to be that instance
-  method, not the loader of the context object's class, which is
-  `android.app.Application`'s and therefore the boot loader. Getting this wrong
-  costs the notification, the foreground service and the MediaSession, while
-  leaving playback itself working, so it is easy to miss.
-- **A class Rust reaches over JNI needs a `-keep` rule in
-  `gen/android/app/proguard-rules.pro`,** with `{ *; }` rather than a narrower
-  member list. `load_class` and `call_static_method` take strings, so R8 sees no
-  reference and shrinks or renames the class away in release, where
-  `isMinifyEnabled` is true — while debug, where it is false, goes on working.
-  A missing rule for `Import` is what left share-sheet import dead in every
-  release build. `./scripts/check-release-invariants.sh` diffs the two lists;
-  see [Invariant checks](#invariant-checks).
 - The Tauri CLI must be a **project-local** npm install. A global one makes the
   generated Gradle task run `node tauri` and fail to resolve it.
 - **Share-sheet import keeps no in-process queue.** `Import.kt` stages a file
@@ -602,14 +553,6 @@ place it matters, but they are easy to undo by accident:
   file that finishes copying between a status check and the read, and it
   strands one permanently if the process dies before the read — the list does
   not survive a restart, but the file on disk does.
-- **`Import.hasInFlight()` must be read *before* that walk, never after.**
-  Read after, a copy that lands between the walk and the read reports
-  `in_flight: false`, so the frontend never looks again — and post-cold-start
-  the `visibilitychange` path does not fire either, so the share is lost.
-- **`MainActivity.onCreate` guards on `savedInstanceState == null`.** A
-  configuration change this Activity does not declare in `android:configChanges`
-  (a system font-size change is enough) re-runs `onCreate` with the same
-  `ACTION_SEND` intent, and without the guard the file is imported twice.
 - **A hand-fired `ACTION_SEND` needs the URI in `-d` as well as in the extra.**
   `ActivityManager` only grants read access to URIs it finds in the intent's
   data and `ClipData`; one that exists solely in `EXTRA_STREAM` gets no grant,

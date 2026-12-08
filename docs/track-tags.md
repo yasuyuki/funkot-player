@@ -201,11 +201,10 @@ typed requests, failure/reload behavior, selection scope, keyboard focus and
 ja/en/id narrow layouts. It records screenshots and `results.json` under
 `.desktop-data/tag-ui-evidence` (or the explicit `UI_EVIDENCE_DIR`).
 
-The optional browser tool is Playwright 1.63.0; prepare it in the test checkout
-with `npm install --no-save --package-lock=false playwright@1.63.0`, using an
-already approved Chromium runtime and its OS dependencies. Run
-`node scripts/test-track-tags-ui.mjs` from the player root. Playwright is not an
-application dependency. This harness makes no native player, music, signing,
+Playwright (`@playwright/test`, `devDependencies` in `package.json`) drives an
+approved Chromium runtime. Prepare browsers once with `npm ci` and
+`npx playwright install chromium`, then run `node scripts/test-track-tags-ui.mjs`
+from the player root. This harness makes no native player, music, signing,
 installation, or device calls. It proves UI behavior against the typed IPC
 fixture; native tests prove persistence and source-file protection. A reduced
 browser viewport does not prove Android soft-keyboard or playback acceptance.
