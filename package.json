@@ -13,13 +13,13 @@
   },
   "dependencies": {
     "@radix-ui/colors": "3.0.0",
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "~2.13.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@sveltejs/vite-plugin-svelte": "^5",
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "~2.13.0",
     "svelte": "^5",
     "svelte-check": "^4",
     "typescript": "^5",
