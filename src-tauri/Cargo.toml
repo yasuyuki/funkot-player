@@ -25,7 +25,7 @@ verified-capture = []
 tauri = { version = "2", features = ["devtools"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 unicode-normalization = "0.1"
 tempfile = "3"
 cpal = "0.18"
@@ -38,7 +38,7 @@ zip = { version = "9", default-features = false }
 funkot-core = { path = "../../funkot-autodj-for-ui/funkot-core" }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android_logger = "0.14"
+android_logger = "0.15"
 libc = "0.2"
 # Only used to hand the Android Context to cpal's AAudio host; see JNI_OnLoad in
 # src/lib.rs. Versions must match what cpal 0.18 links against.
@@ -48,7 +48,7 @@ ndk-context = "0.1"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 env_logger = "0.11"
 # wayland は親ウィンドウ識別子のため。無いと Wayland の set_parent はポータルに渡らない。
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 
 # Debug APKs (`tauri android build --debug`) run the dev profile. Unoptimized,
 # funkot-core's decode/analysis/stretch is ~26x slower: a full-track Preserve

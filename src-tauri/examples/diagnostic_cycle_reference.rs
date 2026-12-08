@@ -16,9 +16,20 @@ const CALLBACK_HEADER: &str = "sequence,callback_qpc_100ns,playback_qpc_100ns,ou
 struct Callback { sequence: u64, output_frames: u64, engine_start: Option<u64>, engine_end: Option<u64>, paused: bool }
 
 fn hash(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
     let mut value = Sha256::new();
-    std::io::copy(&mut File::open(path).map_err(|e| e.to_string())?, &mut value).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", value.finalize()))
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(hex(&value.finalize()));
+        }
+        value.update(&buf[..n]);
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn parse_callbacks(path: &Path) -> Result<Vec<Callback>, String> {
@@ -160,9 +171,9 @@ fn run_args(args: &[PathBuf]) -> Result<(), String> {
     };
     if files.iter().zip(&hashes).any(|(file, expected)| hash(file).as_deref() != Ok(expected.as_str())) || hash(&callback_path)? != callback_sha256 || hash(&navigation_path)? != navigation_sha256 { return Err("cycle source or trace changed while rendering".into()); }
     let result = json!({ "schema": 1, "runtime": { "core_revision": env!("FUNKOT_CORE_GIT"), "marker": std::hint::black_box(CORE_MARKER) },
-        "driver_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))),
-        "transport_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
-        "core_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("../../../funkot-autodj-for-ui/funkot-core/src/engine.rs"))),
+        "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))),
+        "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
+        "core_source_sha256": hex(&Sha256::digest(include_bytes!("../../../funkot-autodj-for-ui/funkot-core/src/engine.rs"))),
         "executable_sha256": hash(&std::env::current_exe().map_err(|e| e.to_string())?)?,
         "startup_model": "first_live_engine_v1", "historical_candidate": false, "input_manifest": { "path": args[0], "sha256": hash(&args[0])? },
         "capture_header": { "path": args[1], "sha256": hash(&args[1])? }, "input_hashes": hashes, "occurrences": [0, 1, 0], "engine_options": options,
@@ -239,7 +250,7 @@ fn compose(args: &[PathBuf]) -> Result<(), String> {
     let wave = args[4].with_extension("wav"); write_wave_new(&wave, &output)?;
     if files.iter().zip(&hashes).any(|(file, expected)| hash(file).as_deref() != Ok(expected.as_str())) { return Err("cycle source changed while rendering".into()); }
     let result = json!({ "schema": 1, "startup_model": "first_live_engine_v1", "historical_candidate": false, "runtime": { "core_revision": env!("FUNKOT_CORE_GIT") }, "engine_start_frame": 0, "engine_end_frame": engine.render_frame(),
-        "driver_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))), "transport_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
+        "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))), "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
         "reference_sha256": hash(&args[0])?, "callbacks_sha256": hash(&args[2])?, "trace_sha256": hash(&args[3])?, "output": { "file": wave, "sha256": hash(&wave)?, "frames": output.len() / 2 }, "spans": spans, "sources": sources,
         "first_live": { "preparation": preparation, "upgrade": upgrade, "schedule": schedule }, "actual_first_live": actual,
         "preview_wait_frames": engine.render_diagnostics().preview_wait_frames, "outcome": null });
@@ -288,7 +299,7 @@ fn historical(args: &[PathBuf]) -> Result<(), String> {
         "engine_options": options, "adopted_engine_frame_hypothesis": adopted, "ready_engine_frame_hypothesis": 0,
         "callbacks_sha256": callbacks_sha256, "trace_sha256": trace_sha256, "sources": sources,
         "replay_producer": { "evidence": observation.evidence, "recipe": &*observation.recipe },
-        "driver_source_sha256": format!("{:x}", Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))),
+        "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))),
         "executable_sha256": hash(&std::env::current_exe().map_err(|e| e.to_string())?)?,
         "output": { "file": wave, "sha256": hash(&wave)?, "frames": output.len() / 2 }, "outcome": { "classification": "historical_hypothesis" } });
     write_json_new(&args[5].with_extension("json"), &result)

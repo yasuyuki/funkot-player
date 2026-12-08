@@ -34,9 +34,7 @@ fn hex(value: &str, length: usize) -> bool {
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
-    let mut hash = Sha256::new();
-    std::io::copy(&mut File::open(path).map_err(|e| e.to_string())?, &mut hash).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", hash.finalize()))
+    crate::navigation_capture::sha256_hex_reader(File::open(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 pub(super) fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
@@ -79,7 +77,7 @@ pub(super) fn prepare(plan_path: &Path, capture: &Path, input: &Path, data: &Pat
     store.persist(&catalog).map_err(|e| format!("cycle playlist persistence failed: {e:?}"))?;
     if store.reload().map_err(|e| format!("{e:?}"))? != catalog { return Err("cycle playlist read-back failed".into()); }
     let entry_ids = catalog.definition(&playlist_id).map_err(|e| format!("{e:?}"))?.entries.iter().map(|e| e.entry_id.clone()).collect();
-    Ok(Cycle { plan, plan_sha256: format!("{:x}", Sha256::digest(bytes)), playlist_id, entry_ids, seen: Vec::new() })
+    Ok(Cycle { plan, plan_sha256: crate::navigation_capture::hex_digest(&Sha256::digest(bytes)), playlist_id, entry_ids, seen: Vec::new() })
 }
 
 fn validate(plan: &Plan, input: &Path) -> Result<(), String> {

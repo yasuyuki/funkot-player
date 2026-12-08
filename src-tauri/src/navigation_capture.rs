@@ -222,10 +222,7 @@ fn start_in(engine: &mut Engine, options: &EngineOptions, inputs: &[PathBuf], di
     let create = |name| OpenOptions::new().write(true).create_new(true).open(directory.join(name));
     let mut content_hashes = Vec::new();
     for path in inputs {
-        let mut source = std::fs::File::open(path)?;
-        let mut hash = Sha256::new();
-        io::copy(&mut source, &mut hash)?;
-        content_hashes.push(format!("{:x}", hash.finalize()));
+        content_hashes.push(sha256_hex_reader(std::fs::File::open(path)?)?);
     }
     let run_id: Arc<str> = current_run_id().into();
     let mut header = BufWriter::new(create("navigation-header.json")?);
@@ -459,6 +456,23 @@ fn write_first_live_preparation(writer: &mut impl Write, observed: &FirstLiveRep
     writer.flush()
 }
 
+/// SHA-256 of everything `reader` yields, as lowercase hex.
+pub(crate) fn sha256_hex_reader(mut reader: impl io::Read) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hex_digest(&hash.finalize()));
+        }
+        hash.update(&buf[..n]);
+    }
+}
+
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,7 +655,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let header: serde_json::Value = serde_json::from_slice(&std::fs::read(directory.path().join("navigation-header.json")).unwrap()).unwrap();
-        assert_eq!(header["input"]["content_hashes"][0], format!("{:x}", Sha256::digest(b"diagnostic input bytes")));
+        assert_eq!(header["input"]["content_hashes"][0], hex_digest(&Sha256::digest(b"diagnostic input bytes")));
         assert_eq!(header["silent_render"], false);
         let navigation = std::fs::read_to_string(directory.path().join("navigation.jsonl")).unwrap();
         let rows: Vec<serde_json::Value> = navigation.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
