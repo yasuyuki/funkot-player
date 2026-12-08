@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 
 LIB=src-tauri/src/lib.rs
 PRO=src-tauri/gen/android/app/proguard-rules.pro
+CONF=src-tauri/tauri.conf.json
+BUILD_RS=src-tauri/build.rs
+CARGO_TOML=src-tauri/Cargo.toml
+MAIN_ACTIVITY=src-tauri/gen/android/app/src/main/java/jp/hatsuboshi/funkotplayer/MainActivity.kt
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
@@ -47,9 +51,156 @@ check_android_signed_release_build() {
     sh ./scripts/android-signed-release-build.test.sh
 }
 
-check_jni_keep_rules      || status=1
-check_load_class_literals || status=1
-check_android_signed_release_build || status=1
+strip_slash_comments() {
+    tr -d '\r' < "$1" | sed 's,//.*$,,'
+}
+
+check_android_min_sdk() {
+    min_sdk=$(tr -d '\r' < "$CONF" | sed -n 's/^[[:space:]]*"minSdkVersion":[[:space:]]*\([0-9][0-9]*\)[[:space:]]*,\{0,1\}[[:space:]]*$/\1/p' | head -n 1)
+    if [ -n "$min_sdk" ] && [ "$min_sdk" -ge 26 ]; then
+        return 0
+    fi
+    echo "FAIL: $CONF minSdkVersion is '${min_sdk:-missing}'; must be >= 26 (libaaudio.so appears in NDK sysroot at API 26)." >&2
+    return 1
+}
+
+check_android_16kb_alignment() {
+    if strip_slash_comments "$BUILD_RS" | grep -Fq 'cargo:rustc-link-arg=-Wl,-z,max-page-size=16384'; then
+        return 0
+    fi
+    echo "FAIL: $BUILD_RS must emit cargo:rustc-link-arg=-Wl,-z,max-page-size=16384 for Android 15+ 16 KB page alignment (additive link-arg, not CARGO_TARGET_*_RUSTFLAGS)." >&2
+    return 1
+}
+
+check_android_jni_on_load() {
+    if strip_slash_comments "$LIB" | grep -Eq 'pub[[:space:]]+extern[[:space:]]+"C"[[:space:]]+fn[[:space:]]+JNI_OnLoad[[:space:]]*\('; then
+        return 0
+    fi
+    echo "FAIL: $LIB must define pub extern \"C\" fn JNI_OnLoad to initialize ndk-context for cpal." >&2
+    return 1
+}
+
+check_no_app_class_find_class() {
+    if hit=$(strip_slash_comments "$LIB" | awk '
+        /find_class[[:space:]]*\(/ {
+            in_call = 1
+            buf = ""
+            lines = 0
+        }
+        in_call {
+            buf = buf " " $0
+            lines++
+            if (buf ~ /find_class[[:space:]]*\(.*jp[.\/]hatsuboshi[.\/]funkotplayer/) {
+                print NR ":" buf
+                exit 1
+            }
+            if ($0 ~ /;/ || lines >= 6) {
+                in_call = 0
+            }
+        }
+    '); then
+        return 0
+    fi
+    echo "FAIL: $LIB calls find_class on an app class ($hit); use LoaderContext::Loader(&loader).load_class(...) instead." >&2
+    return 1
+}
+
+check_android_dev_profile_opt_level() {
+    dev_opt=$(tr -d '\r' < "$CARGO_TOML" | awk '
+        { sub(/#.*$/, "") }
+        /^\[profile\.dev\.package\."\*"\][[:space:]]*$/ { in_sec = 1; next }
+        /^\[/ { in_sec = 0 }
+        in_sec && /^[[:space:]]*opt-level[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, "")
+            gsub(/[[:space:]"]+/, "")
+            print
+            exit
+        }
+    ')
+    case "$dev_opt" in
+        2|3|s|z) return 0 ;;
+    esac
+    echo "FAIL: $CARGO_TOML [profile.dev.package.\"*\"] opt-level is '${dev_opt:-missing}'; must be 2, 3, \"s\", or \"z\" so debug APKs do not run ~26x slower." >&2
+    return 1
+}
+
+check_main_activity_import_guard() {
+    if strip_slash_comments "$MAIN_ACTIVITY" | awk '
+        /override[[:space:]]+fun[[:space:]]+onCreate[[:space:]]*\(/ {
+            in_oncreate = 1
+            text = ""
+            depth = 0
+        }
+        in_oncreate {
+            text = text " " $0
+            opens = gsub(/\{/, "{", $0)
+            closes = gsub(/\}/, "}", $0)
+            depth += opens - closes
+            if (depth <= 0 && text ~ /\{/) {
+                in_oncreate = 0
+            }
+        }
+        END {
+            gsub(/[[:space:]]+/, " ", text)
+            if (text ~ /if[[:space:]]*\([[:space:]]*savedInstanceState[[:space:]]*==[[:space:]]*null[[:space:]]*\)[[:space:]]*\{[[:space:]]*Import\.onIntent\([[:space:]]*this[[:space:]]*,[[:space:]]*intent[[:space:]]*\)/) {
+                exit 0
+            }
+            exit 1
+        }
+    '; then
+        return 0
+    fi
+    echo "FAIL: $MAIN_ACTIVITY onCreate must guard Import.onIntent(this, intent) with if (savedInstanceState == null) to prevent duplicate share-sheet imports." >&2
+    return 1
+}
+
+check_import_has_in_flight_before_read_dir() {
+    if strip_slash_comments "$LIB" | awk '
+        /^fn[[:space:]]+take_pending_import[[:space:]]*\(/ {
+            in_fn = 1
+            depth = 0
+            saw_open = 0
+            in_flight_line = 0
+            read_dir_line = 0
+        }
+        in_fn {
+            if (in_flight_line == 0 && $0 ~ /android_import_has_in_flight[[:space:]]*\(/) {
+                in_flight_line = NR
+            }
+            if (read_dir_line == 0 && $0 ~ /read_dir[[:space:]]*\([[:space:]]*&staging_dir[[:space:]]*\)/) {
+                read_dir_line = NR
+            }
+            opens = gsub(/\{/, "{", $0)
+            closes = gsub(/\}/, "}", $0)
+            if (opens > 0) { saw_open = 1 }
+            depth += opens - closes
+            if (saw_open && depth <= 0) {
+                in_fn = 0
+            }
+        }
+        END {
+            if (in_flight_line > 0 && read_dir_line > 0 && in_flight_line < read_dir_line) {
+                exit 0
+            }
+            exit 1
+        }
+    '; then
+        return 0
+    fi
+    echo "FAIL: $LIB take_pending_import must call android_import_has_in_flight() before read_dir(&staging_dir) so concurrent copies are not missed." >&2
+    return 1
+}
+
+check_jni_keep_rules                 || status=1
+check_load_class_literals            || status=1
+check_android_signed_release_build   || status=1
+check_android_min_sdk                || status=1
+check_android_16kb_alignment         || status=1
+check_android_jni_on_load            || status=1
+check_no_app_class_find_class        || status=1
+check_android_dev_profile_opt_level  || status=1
+check_main_activity_import_guard     || status=1
+check_import_has_in_flight_before_read_dir || status=1
 
 if [ "$status" = 0 ]; then
     echo "release-only invariants: OK"
