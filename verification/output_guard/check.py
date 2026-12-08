@@ -24,13 +24,21 @@ RESULT_RE = re.compile(
 )
 
 
-def compiler():
+def expected_rust_version():
+    toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$', toolchain)
+    if not match:
+        raise RuntimeError("rust-toolchain.toml must pin an exact X.Y.Z channel")
+    return match.group(1)
+
+
+def compiler(expected):
     version = subprocess.run(["rustc", "--version"], check=False, capture_output=True, text=True).stdout.strip()
-    if version.startswith("rustc 1.93."):
+    if version.startswith(f"rustc {expected} "):
         return ["cargo"], version
-    pinned = subprocess.run(["rustc", "+1.93.0", "--version"], check=False, capture_output=True, text=True)
+    pinned = subprocess.run(["rustc", f"+{expected}", "--version"], check=False, capture_output=True, text=True)
     if pinned.returncode == 0:
-        return ["cargo", "+1.93.0"], pinned.stdout.strip()
+        return ["cargo", f"+{expected}"], pinned.stdout.strip()
     return None, version
 
 
@@ -63,9 +71,10 @@ def main():
     for path, count in summary["streams"].items():
         if count["opened"] != count["guarded"]:
             errors.append(f"{path}: {count['opened']} device stream(s), {count['guarded']} wrapped in output_guard::guarded")
-    cargo, summary["rustc"] = compiler()
+    expected = expected_rust_version()
+    cargo, summary["rustc"] = compiler(expected)
     if cargo is None:
-        errors.append(f"Rust 1.93 is required, found {summary['rustc'] or 'none'}")
+        errors.append(f"Rust {expected} is required, found {summary['rustc'] or 'none'}")
     elif not errors:
         started = time.monotonic()
         run = subprocess.run(

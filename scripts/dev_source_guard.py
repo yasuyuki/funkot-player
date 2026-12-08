@@ -12,7 +12,7 @@ import sys
 import time
 
 RECORD = '.funkot-dev-sources.json'
-VERSION = 3
+VERSION = 4
 
 
 def inside(path, root):
@@ -66,14 +66,34 @@ def package_files(base):
     return {str((base / name).resolve()) for name in run.stdout.splitlines() if (base / name).is_file()}
 
 
+def record_unit(result, key, sources, fp, package):
+    entry = result.get(key)
+    if entry is None:
+        result[key] = {'inputs': set(sources), 'stamp': marker_stamp(fp), 'package': package}
+    else:
+        entry['inputs'] |= sources
+
+
+def _dep_sources(dep, roots, target):
+    raw = dep_inputs(dep)
+    sources = set().union(*(paths(value, roots, target) for value in raw)) if raw else set()
+    if not any(any(inside(Path(value), root) for root in roots) for value in sources):
+        return None
+    return sources
+
+
+def _add_build_base(build_bases, profile, package, sources):
+    build_bases.setdefault((profile, package), set()).update(
+        package_root(Path(value)) for value in sources if Path(value).is_file() and value.endswith('.rs'))
+
+
 def units(target, roots):
     result = {}
     build_bases = {}
     for dep in [*target.glob('*/deps/*.d'), *target.glob('*/*/deps/*.d'),
                 *target.glob('*/build/*/*.d'), *target.glob('*/*/build/*/*.d')]:
-        raw = dep_inputs(dep)
-        sources = set().union(*(paths(value, roots, target) for value in raw)) if raw else set()
-        if not any(any(inside(Path(value), root) for root in roots) for value in sources):
+        sources = _dep_sources(dep, roots, target)
+        if not sources:
             continue
         build = dep.parent.parent.name == 'build'
         profile = dep.parent.parent.parent if build else dep.parent.parent
@@ -81,14 +101,33 @@ def units(target, roots):
         for fp in (profile / '.fingerprint').glob('*-' + suffix):
             if not fp.is_dir():
                 continue
-            key = str(fp.relative_to(target))
-            result[key] = {'inputs': sources, 'stamp': marker_stamp(fp), 'package': fp.name.rpartition('-')[0]}
+            package = fp.name.rpartition('-')[0]
+            record_unit(result, str(fp.relative_to(target)), sources, fp, package)
             if build:
-                build_bases.setdefault((profile, fp.name.rpartition('-')[0]), set()).update(
-                    package_root(Path(value)) for value in sources if Path(value).is_file() and value.endswith('.rs'))
+                _add_build_base(build_bases, profile, package, sources)
+    for dep in [*target.glob('*/build/*/*/out/*.d'), *target.glob('*/*/build/*/*/out/*.d')]:
+        unit_dir = dep.parent.parent
+        if (unit_dir / 'run').is_dir():
+            continue
+        fp = unit_dir / 'fingerprint'
+        if not fp.is_dir():
+            continue
+        sources = _dep_sources(dep, roots, target)
+        if not sources:
+            continue
+        package = unit_dir.parent.name
+        profile = unit_dir.parent.parent.parent
+        record_unit(result, str(fp.relative_to(target)), sources, fp, package)
+        if any(p.is_file() and p.name.startswith('build-script-') for p in fp.iterdir()):
+            _add_build_base(build_bases, profile, package, sources)
     for (profile, package), bases in build_bases.items():
-        for output in (profile / 'build').glob(package + '-*/output'):
-            fp = profile / '.fingerprint' / output.parent.name
+        outputs = [
+            *((output, profile / '.fingerprint' / output.parent.name)
+              for output in (profile / 'build').glob(package + '-*/output')),
+            *((output, output.parent.parent / 'fingerprint')
+              for output in (profile / 'build' / package).glob('*/run/stdout')),
+        ]
+        for output, fp in outputs:
             if not fp.is_dir():
                 continue
             lines = output.read_text().splitlines()
@@ -100,7 +139,7 @@ def units(target, roots):
                         values.update(paths(line.split('=', 1)[1], roots, target, base))
                 if not any(line.startswith(('cargo:rerun-if-', 'cargo::rerun-if-')) for line in lines):
                     values.update(package_files(base))
-            result[str(fp.relative_to(target))] = {'inputs': values, 'stamp': marker_stamp(fp), 'package': package}
+            record_unit(result, str(fp.relative_to(target)), values, fp, package)
     for key, unit in result.items():
         fp = target / key
         deps = set()
@@ -147,14 +186,30 @@ class Hashes:
         return result
 
 
+def fingerprint_profile(target, key):
+    fp = target / key
+    if not inside(fp.resolve(), target):
+        raise ValueError('invalid fingerprint path in source record')
+    if fp.parent.name == '.fingerprint':
+        profile = fp.parent.parent
+    elif fp.name == 'fingerprint' and len(fp.parents) >= 4 and fp.parents[2].name == 'build':
+        profile = fp.parents[3]
+    else:
+        raise ValueError('invalid fingerprint path in source record')
+    resolved_profile = profile.resolve()
+    if not inside(resolved_profile, target) or resolved_profile == target:
+        raise ValueError('invalid fingerprint path in source record')
+    return fp, profile
+
+
 def invalidate(target, keys):
     by_profile = {}
     for key in keys:
-        fp = target / key
-        if fp.parent.name != '.fingerprint' or not inside(fp.resolve(), target):
-            raise ValueError('invalid fingerprint path in source record')
-        by_profile.setdefault(fp.parent.parent, []).append(fp)
+        fp, profile = fingerprint_profile(target, key)
+        by_profile.setdefault(profile, []).append(fp)
     for profile, fingerprints in by_profile.items():
+        if not profile.is_dir():
+            continue
         with (profile / '.cargo-lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             for fp in fingerprints:

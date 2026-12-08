@@ -17,7 +17,7 @@ Linux x86_64, Docker and cgroup v2 are required. From the player root:
 
 Preparation builds a reusable image with Kani **0.68.0**, bundled Rust
 **nightly-2026-08-21** (`1.100.0-nightly 8925ea358 2026-08-20`), CBMC **6.11.0**.
-The Docker base's Rust 1.93 only builds the verifier launcher. The independent
+The Docker base's Rust version only builds the verifier launcher. The independent
 Checks job caches this image and runs the same script; it needs no core sibling,
 Android SDK, native build or UI. Evidence includes `kani.log`, `kani.json`, and
 `summary.json` (wall time and cgroup peak memory). Verification has a total
@@ -185,7 +185,7 @@ On Linux with Python 3.12 or later and Java 25, from a clean player checkout:
 python3 -B -m unittest discover -s verification -p 'test_source_switch_result.py'
 python3 -B verification/check_source_switch.py --setup
 python3 -B verification/check_source_switch.py --output /tmp/source-switch-proof
-cargo +1.93.0 test --manifest-path src-tauri/Cargo.toml --locked --lib
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 ./scripts/check-release-invariants.sh
 ```
 

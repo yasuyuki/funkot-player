@@ -22,6 +22,6 @@ else
         echo "missing $image; run $0 --setup" >&2
         exit 2
     fi
-    echo "docker is absent; using host Rust 1.93" >&2
+    echo "docker is absent; using host Rust from rust-toolchain.toml" >&2
     FUNKOT_SNAPSHOT_RUNNER=host python3 "$root/verification/engine_snapshot/check.py" "$out"
 fi

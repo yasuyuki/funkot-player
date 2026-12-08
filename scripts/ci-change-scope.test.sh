@@ -135,6 +135,12 @@ classified dev.sh scripts/dev_source_guard.py scripts/test-dev-source-attributio
 classified Dockerfile toolchain.versions \
     | expect "$(flags frontend=true native=true dev_attribution=true)" 'toolchain and dockerfile'
 
+classified rust-toolchain.toml \
+    | expect "$(flags frontend=true native=true dev_attribution=true proof_loom=true proof_output_guard=true)" 'rust-toolchain pin'
+
+classified scripts/check-rust-toolchain.sh \
+    | expect "$none" 'rust toolchain invariant script'
+
 classified funkot-core.commit \
     | expect "$(flags frontend=true native=true cycle_reference=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'core commit pin'
 

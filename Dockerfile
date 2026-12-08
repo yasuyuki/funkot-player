@@ -1,4 +1,4 @@
-FROM rust:1.93-slim-trixie AS desktop
+FROM rust:1.100.1-slim-trixie AS desktop
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \

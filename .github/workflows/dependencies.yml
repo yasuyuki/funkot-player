@@ -11,6 +11,8 @@ on:
       - 'src-tauri/Cargo.*'
       - 'src-tauri/deny.toml'
       - 'funkot-core.commit'
+      - 'rust-toolchain.toml'
+      - 'toolchain.versions'
       - 'Dockerfile'
       - 'scripts/*cargo*'
       - '.github/workflows/dependencies.yml'
@@ -20,6 +22,8 @@ on:
       - 'src-tauri/Cargo.*'
       - 'src-tauri/deny.toml'
       - 'funkot-core.commit'
+      - 'rust-toolchain.toml'
+      - 'toolchain.versions'
       - 'Dockerfile'
       - 'scripts/*cargo*'
       - '.github/workflows/dependencies.yml'
@@ -38,7 +42,7 @@ jobs:
       - id: selection
         run: |
           echo "core=$(tr -d '\r\n' < funkot-core.commit)" >> "$GITHUB_OUTPUT"
-          rust=$(sed -n 's/^FROM rust:\([0-9.]*\)-.*$/\1/p' Dockerfile)
+          rust=$(sed -n 's/^rust=\([0-9.]*\)$/\1/p' toolchain.versions)
           test -n "$rust"
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
 

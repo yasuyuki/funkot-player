@@ -281,7 +281,7 @@ The same check runs in the independent **Playlist occurrence proof** Checks job.
 
 ## Engine snapshot coherence
 
-The Loom check uses Rust 1.93 and Loom 0.7.2. It imports the production `EngineObservation` module. With Docker, it reuses the Kani image. Without Docker, it uses host `cargo +1.93.0`.
+The Loom check uses the Rust version from `rust-toolchain.toml` and Loom 0.7.2. It imports the production `EngineObservation` module. With Docker, it reuses the Kani image. Without Docker, it uses host `cargo` (via `rust-toolchain.toml`).
 
 ```sh
 ./scripts/check-engine-snapshot.sh /tmp/engine-snapshot-proof
@@ -291,7 +291,7 @@ Success is `"status": "PASS"` in the printed summary. That status means the four
 
 ## Output sample bound
 
-Every sample the app hands to the output device is finite and within `[-1.0, 1.0]`. The check runs the production `src-tauri/src/output_guard.rs` on all 2^32 `f32` values and confirms that each device stream is wrapped in it. It needs host `cargo +1.93.0` and no Docker.
+Every sample the app hands to the output device is finite and within `[-1.0, 1.0]`. The check runs the production `src-tauri/src/output_guard.rs` on all 2^32 `f32` values and confirms that each device stream is wrapped in it. It needs host `cargo` (via `rust-toolchain.toml`) and no Docker.
 
 ```sh
 ./scripts/check-output-guard.sh /tmp/output-guard-proof

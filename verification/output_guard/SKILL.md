@@ -27,7 +27,7 @@ The engine does not provide this bound. RMS normalization can raise a quiet trac
 
 ## Run
 
-From the `funkot-player` root, with `cargo +1.93.0` available. Docker is not used.
+From the `funkot-player` root, with the Rust version in `rust-toolchain.toml` available. Docker is not used.
 
 ```sh
 ./scripts/check-output-guard.sh /tmp/output-guard-proof
@@ -56,7 +56,7 @@ A failure is a modeling error only when `check.py` or `src/lib.rs` no longer des
 
    ```sh
    OUTPUT_GUARD_RS="$copy" OUTPUT_GUARD_ALLOW_SUBSTITUTE=1 CARGO_TARGET_DIR="$(mktemp -d)" \
-     cargo +1.93.0 test --locked --manifest-path verification/output_guard/Cargo.toml
+     cargo test --locked --manifest-path verification/output_guard/Cargo.toml
    ```
 
    Completion: `the_wrapped_callback_leaves_only_full_scale_samples_for_every_f32` fails with `callback left 1.0000001`. Then change `sample > 1.0 { 1.0` to return `sample` in a fresh copy. Completion: both tests fail. Delete the copies and rerun the official script to `PASS`.

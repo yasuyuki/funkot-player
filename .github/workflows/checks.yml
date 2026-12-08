@@ -211,6 +211,9 @@ jobs:
       - name: Check the version is consistent
         run: ./scripts/set-version.sh --check
 
+      - name: Check Rust toolchain pins agree
+        run: ./scripts/check-rust-toolchain.sh
+
       - name: Check MSIX package languages match UI locales
         run: ./scripts/check-msix-languages.sh
 
@@ -307,7 +310,7 @@ jobs:
         if: needs.core-pin.outputs.proof_output_guard == 'true'
       - name: Install the pinned Rust
         if: needs.core-pin.outputs.proof_output_guard == 'true'
-        run: rustup toolchain install 1.93.0 --profile minimal
+        run: rustup toolchain install "${{ needs.core-pin.outputs.rust }}" --profile minimal
       - name: Check every f32 against the output guard
         if: needs.core-pin.outputs.proof_output_guard == 'true'
         run: ./scripts/check-output-guard.sh "$RUNNER_TEMP/output-guard-proof"
@@ -430,10 +433,14 @@ jobs:
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
-          rm -rf "$RUNNER_TEMP/cargo-target/debug" "$RUNNER_TEMP/cargo-target/release/.fingerprint"/funkot-player-*
-          find "$RUNNER_TEMP/cargo-target/release/deps" "$RUNNER_TEMP/cargo-target/release/examples" -maxdepth 1 \
-            \( -name 'funkot_player*' -o -name 'libfunkot_player*' -o -name 'diagnostic_cycle_reference*' \) \
-            -delete 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/cargo-target/debug" \
+            "$RUNNER_TEMP/cargo-target/release/build/funkot-player" \
+            "$RUNNER_TEMP/cargo-target/release/.fingerprint"/funkot-player-*
+          for dir in "$RUNNER_TEMP/cargo-target/release/deps" "$RUNNER_TEMP/cargo-target/release/examples"; do
+            [ -d "$dir" ] && find "$dir" -maxdepth 1 \
+              \( -name 'funkot_player*' -o -name 'libfunkot_player*' -o -name 'diagnostic_cycle_reference*' \) \
+              -delete
+          done
       - name: Save the Cargo output
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

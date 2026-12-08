@@ -54,7 +54,7 @@ checkout (the runner archives `HEAD`, so uncommitted edits are not checked):
 python3 -B -m unittest discover -s verification -p 'test_audition_source.py'
 python3 -B verification/check_source_switch.py --setup
 python3 -B verification/check_audition.py --output "$(mktemp -d)/audition-proof"
-cargo +1.93.0 test --manifest-path src-tauri/Cargo.toml --locked --lib audition
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib audition
 ```
 
 The Rust tests need the core sibling at `funkot-core.commit`

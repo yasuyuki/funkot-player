@@ -53,7 +53,7 @@ From the clean player root on Linux with Python 3.12 or later and Java 25:
 python3 -B -m unittest discover -s verification -p 'test_source_switch_result.py'
 python3 -B verification/check_source_switch.py --setup
 python3 -B verification/check_source_switch.py --output /tmp/source-switch-proof
-cargo +1.93.0 test --manifest-path src-tauri/Cargo.toml --locked --lib
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 ./scripts/check-release-invariants.sh
 ```
 

@@ -134,6 +134,7 @@ classify() {
                 proof_output_guard=true ;;
             scripts/sync-core-mtimes.ps1)
                 native=true ;;
+            scripts/check-rust-toolchain.sh) ;;
             dev.sh|scripts/dev_source_guard.py|scripts/test-dev-source-attribution.py|scripts/check-funkot-core-commit.sh)
                 native=true
                 dev_attribution=true ;;
@@ -141,6 +142,12 @@ classify() {
                 frontend=true
                 native=true
                 dev_attribution=true ;;
+            rust-toolchain.toml)
+                frontend=true
+                native=true
+                dev_attribution=true
+                proof_loom=true
+                proof_output_guard=true ;;
             funkot-core.commit)
                 frontend=true
                 native=true

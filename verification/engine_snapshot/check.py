@@ -55,18 +55,27 @@ def fail(summary, message):
     return summary
 
 
+def expected_rust_version():
+    toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^channel\s*=\s*"(\d+\.\d+\.\d+)"\s*$', toolchain)
+    if not match:
+        raise RuntimeError("rust-toolchain.toml must pin an exact X.Y.Z channel")
+    return match.group(1)
+
+
 def compiler():
+    expected = expected_rust_version()
     current = subprocess.run(["rustc", "--version"], check=False, capture_output=True, text=True)
     version = current.stdout.strip()
-    if version.startswith("rustc 1.93."):
+    if version.startswith(f"rustc {expected} "):
         return ["cargo"], version, None
     pinned = subprocess.run(
-        ["cargo", "+1.93.0", "--version"], check=False, capture_output=True, text=True)
+        ["cargo", f"+{expected}", "--version"], check=False, capture_output=True, text=True)
     if pinned.returncode == 0:
         rustc = subprocess.run(
-            ["rustc", "+1.93.0", "--version"], check=False, capture_output=True, text=True)
-        return ["cargo", "+1.93.0"], rustc.stdout.strip(), None
-    return None, version, f"Rust 1.93 is required, found {version or current.stderr.strip()}"
+            ["rustc", f"+{expected}", "--version"], check=False, capture_output=True, text=True)
+        return ["cargo", f"+{expected}"], rustc.stdout.strip(), None
+    return None, version, f"Rust {expected} is required, found {version or current.stderr.strip()}"
 
 
 def clean_log(text):

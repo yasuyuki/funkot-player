@@ -14,3 +14,7 @@ where = "any"
 [[validation]]
 argv = ["./scripts/set-version.sh", "--check"]
 where = "any"
+
+[[validation]]
+argv = ["./scripts/check-rust-toolchain.sh"]
+where = "any"

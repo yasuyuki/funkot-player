@@ -62,7 +62,7 @@ From the `funkot-player` root, on Linux x86_64:
 ./scripts/check-engine-snapshot.sh /tmp/engine-snapshot-proof
 ```
 
-`--setup` builds the existing image `funkot-player-kani:0.68.0` when Docker is available. Without Docker, the script runs the package with Rust 1.93. Loom 0.7.2 is pinned in `verification/engine_snapshot/Cargo.toml`.
+`--setup` builds the existing image `funkot-player-kani:0.68.0` when Docker is available. Without Docker, the script runs the package with the Rust version in `rust-toolchain.toml`. Loom 0.7.2 is pinned in `verification/engine_snapshot/Cargo.toml`.
 
 Done when `summary.json` has `"status": "PASS"`, `source` ends with `src-tauri/src/engine_observation.rs`, and `source_sha256` matches that file. `PASS` means each name in the `TESTS` list ran once with `ok`, and the lib-test summary has no failures, ignores, or filtered tests. A Cargo exit code of 0 is not that result. Docker without the image exits 2. Read [bounds.md](bounds.md) before treating a pass as the whole player.
 
@@ -84,7 +84,7 @@ The trace names an atomic operation the production function does not call, or `b
 
 ```sh
 ENGINE_OBSERVATION_RS="$copy" ENGINE_OBSERVATION_ALLOW_SUBSTITUTE=1 \
-  cargo +1.93.0 test --locked --manifest-path verification/engine_snapshot/Cargo.toml -- --test-threads=1
+  cargo test --locked --manifest-path verification/engine_snapshot/Cargo.toml -- --test-threads=1
 ```
 
 4. Rerun the official script. Completion: `PASS`, and `git diff -- src-tauri/src/engine_observation.rs` is empty.

@@ -7,6 +7,8 @@ on:
       - 'package*.json'
       - 'src-tauri/Cargo.*'
       - 'funkot-core.commit'
+      - 'rust-toolchain.toml'
+      - 'toolchain.versions'
       - 'src-tauri/gen/android/**'
       - 'src-tauri/tauri*.json'
       - 'src-tauri/build.rs'
