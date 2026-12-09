@@ -23,7 +23,7 @@ The engine does not provide this bound. RMS normalization can raise a quiet trac
 | `guarded` and `Limiter::process` in the same file | For all 2^32 values in either channel, beside eight kinds of neighbour, with the limiter's gain carried between buffers: the callback leaves only samples within `[-1.0, 1.0]`. |
 | every `.build_output_stream(` under `src-tauri` | Its callback argument is `output_guard::guarded(`. The count of streams equals the count of wrapped streams, and at least one exists. |
 
-`sync_commit` is `53cf6f9fdcf1fbca6cd4a913b45b691b3aa06f9f`. The `src-tauri/src/output_guard.rs` blob at that commit is `a5e4d61b08918269cf030ca1cc136e17818bea71`.
+`sync_commit` is `c4faf725c6fd3a03418243ba5ec8dbb6bd276751`. The `src-tauri/src/output_guard.rs` blob at that commit is `6355a7ecae80c92c1d2101b37c7934f33ae8dcb9`.
 
 ## Run
 
