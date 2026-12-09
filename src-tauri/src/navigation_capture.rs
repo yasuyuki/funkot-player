@@ -100,6 +100,7 @@ pub(crate) fn request_next() {
     }
 }
 
+#[cfg(all(target_os = "windows", any(test, feature = "verified-capture")))]
 pub(crate) fn close_cycle_output() -> io::Result<()> {
     let capture = CAPTURE.get().filter(|capture| capture.finite_cycle)
         .ok_or_else(|| io::Error::other("finite cycle capture is not active"))?;

@@ -360,6 +360,7 @@ impl PlaybackStore {
         }
     }
 
+    #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn reload(&self) -> Result<PlaybackState, PlaylistError> {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if self._lock.is_none() {

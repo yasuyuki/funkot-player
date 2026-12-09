@@ -1961,7 +1961,7 @@ fn cached_tags_for(path: &Path) -> CachedTags {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     let (path, auditioning) = {
         let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -334,10 +334,12 @@ impl PlaylistStore {
         self.inner.snapshot().map(|state| state.catalog)
     }
 
+    #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn reload(&self) -> Result<Catalog, PlaylistError> {
         self.inner.reload().map(|state| state.catalog)
     }
 
+    #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn persist(&self, candidate: &Catalog) -> Result<(), PlaylistError> {
         candidate.validate()?;
         let candidate = candidate.clone();

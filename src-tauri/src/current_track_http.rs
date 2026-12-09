@@ -1,8 +1,9 @@
-use std::env;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(target_os = "windows")]
+use std::{env, net::SocketAddrV4};
 
 use serde::Serialize;
 
@@ -40,6 +41,7 @@ impl CurrentTrackSnapshot {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub(crate) fn start(snapshot: fn() -> CurrentTrackSnapshot) {
     let Some(port) = configured_port() else { return; };
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
@@ -57,6 +59,7 @@ pub(crate) fn start(snapshot: fn() -> CurrentTrackSnapshot) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn configured_port() -> Option<u16> {
     match env::var("FUNKOT_CURRENT_TRACK_PORT") {
         Ok(raw) => configured_port_value(Some(&raw)),
@@ -77,6 +80,7 @@ fn configured_port_value(raw: Option<&str>) -> Option<u16> {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn serve(listener: TcpListener, port: u16, snapshot: fn() -> CurrentTrackSnapshot) {
     for stream in listener.incoming() {
         match stream { Ok(stream) => serve_connection(stream, port, snapshot), Err(err) => log::warn!("current-track API accept failed: {err}"), }
