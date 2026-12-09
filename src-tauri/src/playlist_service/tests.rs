@@ -300,8 +300,10 @@ fn conflict_resolution_hydrates_the_live_queue_after_its_single_durable_commit()
     let queue = queue::new_shared_queue();
     let queue_items = vec![QueueItem::manual(data.path().join("queue-a.wav")), QueueItem::manual(data.path().join("queue-a.wav"))];
     let catalog_items = vec![QueueItem::automatic(data.path().join("catalog-b.wav"))];
-    let mut catalog = Catalog::default();
-    catalog.normal = Some(NormalResume { items: catalog_items, folder_pos: Some(4) });
+    let catalog = Catalog {
+        normal: Some(NormalResume { items: catalog_items, folder_pos: Some(4) }),
+        ..Default::default()
+    };
     fs::write(data.path().join("queue.json"), serde_json::to_vec(&queue_items).unwrap()).unwrap();
     fs::write(data.path().join("session.json"), serde_json::to_vec(&store::Session::new()).unwrap()).unwrap();
     fs::write(data.path().join("playlists.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
@@ -733,10 +735,12 @@ fn geometry_playback(tracks: &[(usize, PathBuf)]) -> crate::Playback {
         outro_start_out: OUTRO as u64, outro_end_anchored_out: OUTRO as u64,
         intro_bars: 64, outro_bars: 64, gain_linear: 1.0, preview: false, head_only: false,
     }).collect();
-    let mut options = funkot_core::EngineOptions::default();
-    options.output_sample_rate = SAMPLE_RATE;
-    options.highpass_hz = 30.0;
-    options.loop_playlist = false;
+    let options = funkot_core::EngineOptions {
+        output_sample_rate: SAMPLE_RATE,
+        highpass_hz: 30.0,
+        loop_playlist: false,
+        ..Default::default()
+    };
     let mut engine = Engine::from_prepared(options, prepared).unwrap();
     engine.set_realtime(false);
     let nav_tx = engine.nav_sender();
@@ -804,7 +808,7 @@ fn removing_a_local_normal_claim_during_admission_returns_only_the_next_occurren
     });
     let mut source = configure(&fixture.service, normal);
     let current_claim = source.next().expect("current occurrence");
-    let player = playback(&[current_claim.clone()], 4096);
+    let player = playback(std::slice::from_ref(&current_claim), 4096);
     fixture.service.lock().unwrap().reconcile_with(Some(&player));
 
     let (claimed_tx, claimed_rx) = std::sync::mpsc::channel();
@@ -863,7 +867,7 @@ fn moving_a_local_normal_claim_during_admission_returns_the_new_head_in_durable_
     });
     let mut source = configure(&fixture.service, normal);
     let current_claim = source.next().expect("current occurrence");
-    let player = playback(&[current_claim.clone()], 4096);
+    let player = playback(std::slice::from_ref(&current_claim), 4096);
     fixture.service.lock().unwrap().reconcile_with(Some(&player));
 
     let (claimed_tx, claimed_rx) = std::sync::mpsc::channel();
@@ -921,7 +925,7 @@ fn moving_a_local_playlist_claim_during_admission_never_returns_the_old_entry() 
 
     let mut source = ManagedSource { service: fixture.service.clone(), epoch: 0 };
     let current_claim = source.next().expect("playlist current occurrence");
-    let player = playback(&[current_claim.clone()], 4096);
+    let player = playback(std::slice::from_ref(&current_claim), 4096);
     fixture.service.lock().unwrap().reconcile_with(Some(&player));
 
     let (claimed_tx, claimed_rx) = std::sync::mpsc::channel();
@@ -1001,7 +1005,7 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
     let mut source = configure(&fixture.service, normal);
 
     let current_claim = source.next().expect("current occurrence");
-    let player = playback(&[current_claim.clone()], 4096);
+    let player = playback(std::slice::from_ref(&current_claim), 4096);
     fixture.service.lock().unwrap().reconcile_with(Some(&player));
     let registered_a = source.next().expect("registered future A");
     {
@@ -1208,7 +1212,7 @@ fn source_switch_crash_cuts_recover_the_durable_current_without_silent_consumpti
         fixture.command("select-playing", Action::Select { id: Some(playing.clone()) }).unwrap();
         let mut source = ManagedSource { service: fixture.service.clone(), epoch: 0 };
         let current = source.next().unwrap();
-        let player = playback(&[current.clone()], 4096);
+        let player = playback(std::slice::from_ref(&current), 4096);
         fixture.service.lock().unwrap().reconcile_with(Some(&player));
         let before = crate::playback_state::PlaybackStore::open(fixture.data.path()).snapshot().unwrap();
         let current_occurrence = before.catalog.current.clone().expect("saved current occurrence");
@@ -1897,8 +1901,10 @@ fn uncached_non_funkot_first_candidate_is_analysed_before_source_returns() {
     let live_service = Arc::new(Mutex::new(Service::new(fixture.data.path(), fixture.cache.path(), fixture.queue.clone())));
     let live_normal = HostSource::new(fixture.queue.clone(), queue::DrainPolicy::ContinueFolder { tracks: vec![], pos: 0 });
     let live_source = configure(&live_service, live_normal);
-    let mut options = funkot_core::EngineOptions::default();
-    options.loop_playlist = false;
+    let options = funkot_core::EngineOptions {
+        loop_playlist: false,
+        ..Default::default()
+    };
     let mut engine = funkot_core::engine::Engine::new_with_source(options, Box::new(live_source)).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let first_started = loop {

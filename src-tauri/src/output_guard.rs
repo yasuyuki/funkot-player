@@ -9,7 +9,7 @@
 /// (bit for bit); NaN becomes silence.
 #[inline]
 pub fn seal(sample: f32) -> f32 {
-    if sample >= -1.0 && sample <= 1.0 {
+    if (-1.0..=1.0).contains(&sample) {
         sample
     } else if sample > 1.0 {
         1.0
@@ -42,7 +42,7 @@ impl Limiter {
     }
 
     pub fn process(&mut self, out: &mut [f32]) {
-        for frame in out.chunks_exact_mut(2) {
+        for frame in out.as_chunks_mut::<2>().0 {
             let peak = frame[0].abs().max(frame[1].abs());
             if !(frame[0].is_finite() && frame[1].is_finite()) {
                 frame[0] = 0.0;

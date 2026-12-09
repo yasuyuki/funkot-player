@@ -10,6 +10,7 @@ use crate::playback_state::PlaybackStore;
 use crate::queue::{QueueItem, QueueOrigin};
 use crate::playlist_progress::{self as progress, Claim as ProgressClaim, Observation, Occurrence, Progress};
 
+#[cfg(test)]
 const FILE_NAME: &str = "playback-state.json";
 const LEGACY_FILE_NAME: &str = "playlists.json";
 pub const SCHEMA_VERSION: u32 = 1;
@@ -118,9 +119,6 @@ impl Catalog {
         if let Some(id) = id.as_deref() { self.definition(id)?; }
         if self.active_id != id { self.active_id = id; self.source_changed(); }
         Ok(())
-    }
-    pub fn check_run(&self, id: &str, expected: u64) -> Result<(), PlaylistError> {
-        if self.run(id)?.run_id == expected { Ok(()) } else { Err(PlaylistError::Stale) }
     }
     pub fn definition(&self, id: &str) -> Result<&PlaylistDefinition, PlaylistError> {
         self.definitions.iter().find(|p| p.id == id).ok_or(PlaylistError::NotFound)

@@ -13,6 +13,8 @@ impl TransportFade {
 
     pub(super) fn is_silent(&self) -> bool { self.muted }
 
+    // The desktop callback uses this. The diagnostic example shares only the rendering path.
+    #[allow(dead_code)]
     pub(super) fn silence(&mut self) { self.level = 0; self.muted = true; }
 
     pub(super) fn render(
@@ -30,7 +32,7 @@ impl TransportFade {
             return 0;
         }
         let frames = render(&mut out[..wanted * 2]);
-        for frame in out[..frames * 2].chunks_exact_mut(2) {
+        for frame in out[..frames * 2].as_chunks_mut::<2>().0 {
             if !paused && self.level == 0 && frame[0] == 0.0 && frame[1] == 0.0 {
                 continue;
             }
@@ -65,7 +67,7 @@ mod tests {
         while !fade.is_silent() {
             let mut out = vec![99.0; chunk * 2];
             let n = fade.render(&mut out, true, |out| {
-                for frame in out.chunks_exact_mut(2) {
+                for frame in out.as_chunks_mut::<2>().0 {
                     frame.copy_from_slice(&wave(position, rate));
                     position += 1;
                 }
@@ -85,7 +87,7 @@ mod tests {
             let frames = chunk.min((tail.len() + 40 - resumed.len()) / 2);
             let mut out = vec![99.0; frames * 2];
             fade.render(&mut out, false, |out| {
-                for frame in out.chunks_exact_mut(2) {
+                for frame in out.as_chunks_mut::<2>().0 {
                     frame.copy_from_slice(&wave(position, rate));
                     position += 1;
                 }
@@ -106,8 +108,8 @@ mod tests {
             assert_eq!(&tail[..2], &wave(17, rate));
             assert_eq!(&tail[tail.len() - 2..], &[0.0, 0.0]);
             assert_eq!(&resumed[..2], &[0.0, 0.0]);
-            for (i, frame) in resumed.chunks_exact(2).enumerate().skip(span - 1) {
-                assert_eq!(frame, wave(stopped_at + i, rate));
+            for (i, frame) in resumed.as_chunks::<2>().0.iter().enumerate().skip(span - 1) {
+                assert_eq!(*frame, wave(stopped_at + i, rate));
             }
             let bound = 0.4 * (196.0 * std::f64::consts::TAU / rate as f64) as f32
                 + 0.4 / (span - 1) as f32 + 1e-6;
@@ -133,7 +135,7 @@ mod tests {
         for (paused, frames) in [(true, 91), (false, 37), (true, 503), (false, 700)] {
             let mut out = vec![99.0; frames * 2];
             fade.render(&mut out, paused, |out| { out.fill(1.0); out.len() / 2 });
-            for frame in out.chunks_exact(2) {
+            for frame in out.as_chunks::<2>().0 {
                 assert_eq!(frame[0], frame[1]);
                 assert!((frame[0] - prior).abs() <= 1.0 / 479.0 + 1e-6);
                 prior = frame[0];
@@ -164,7 +166,7 @@ mod tests {
                         let n = chunk.min(total - output.len() / 2);
                         let mut out = vec![99.0; n * 2];
                         assert_eq!(fade.render(&mut out, false, |out| {
-                            for frame in out.chunks_exact_mut(2) {
+                            for frame in out.as_chunks_mut::<2>().0 {
                                 let raw = if position < leading_silence { [0.0; 2] }
                                     else { wave(17 + position - leading_silence, rate) };
                                 frame.copy_from_slice(&raw);
@@ -176,10 +178,10 @@ mod tests {
                     }
                     assert_eq!(position, total);
                     assert!(output[..(leading_silence + 1) * 2].iter().all(|x| *x == 0.0));
-                    for (i, frame) in output[leading_silence * 2..].chunks_exact(2).enumerate() {
+                    for (i, frame) in output[leading_silence * 2..].as_chunks::<2>().0.iter().enumerate() {
                         let gain = i.min(span - 1) as f32 / (span - 1) as f32;
                         let raw = wave(17 + i, rate);
-                        assert_eq!(frame, [raw[0] * gain, raw[1] * gain]);
+                        assert_eq!(*frame, [raw[0] * gain, raw[1] * gain]);
                     }
                 }
             }

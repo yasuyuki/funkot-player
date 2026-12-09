@@ -95,6 +95,7 @@ pub fn new_shared_queue() -> SharedQueue {
     }))
 }
 
+#[cfg(test)]
 pub fn enqueue(queue: &SharedQueue, path: PathBuf) -> usize {
     let mut q = queue.lock().unwrap();
     let at = q
@@ -178,6 +179,7 @@ pub(crate) fn restore_all(queue: &SharedQueue, items: Vec<QueueItem>) {
     q.blocked.clear();
 }
 
+#[cfg(test)]
 pub fn prepend_pending_filtered(
     queue: &SharedQueue,
     candidates: &[PathBuf],
@@ -208,27 +210,28 @@ pub fn prepend_pending_filtered(
         }
     }
     let n = to_add.len();
-    let mut at = q
+    let first = q
         .pending
         .iter()
         .position(|item| item.origin == QueueOrigin::Automatic)
         .unwrap_or(q.pending.len());
-    for path in to_add {
+    for (offset, path) in to_add.into_iter().enumerate() {
         let item = QueueItem::manual(path);
-    if transition(item.entry_id.as_str(), false, Event::UserAdd(item.entry_id.as_str())).present {
-        q.pending.insert(at, item);
-    }
-        at += 1;
+        if transition(item.entry_id.as_str(), false, Event::UserAdd(item.entry_id.as_str())).present {
+            q.pending.insert(first + offset, item);
+        }
     }
     n
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueEdit {
     Move { from: usize, to: usize },
     Remove { index: usize },
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditError {
     TooLate,
@@ -237,6 +240,7 @@ pub enum EditError {
     OriginBoundary,
 }
 
+#[cfg(test)]
 impl EditError {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -248,12 +252,14 @@ impl EditError {
     }
 }
 
+#[cfg(test)]
 impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
+#[cfg(test)]
 pub fn edit_displayed(
     queue: &SharedQueue,
     edit: QueueEdit,
@@ -274,7 +280,7 @@ pub fn edit_displayed(
         }
     }
     let affected: Vec<_> = (subject.min(end)..=subject.max(end))
-        .filter_map(|i| q.reservations.contains(&q.pending[i].entry_id).then(|| q.pending[i].clone())).collect();
+        .filter(|&i| q.reservations.contains(&q.pending[i].entry_id)).map(|i| q.pending[i].clone()).collect();
     if !affected.is_empty() {
         if affected.len() != 1 || revoke().as_ref() != Some(&affected[0].path) { return Err(EditError::TooLate); }
         q.cancel(&affected[0].entry_id);
@@ -298,6 +304,7 @@ pub fn snapshot(queue: &SharedQueue) -> Vec<QueueItem> {
     queue.lock().unwrap().pending.iter().cloned().collect()
 }
 
+#[cfg(test)]
 pub fn state_snapshot(queue: &SharedQueue) -> (Option<QueueItem>, Vec<QueueItem>) {
     (None, pending_snapshot(queue))
 }

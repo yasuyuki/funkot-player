@@ -65,7 +65,7 @@ pub fn utc_rfc3339_now() -> String {
 }
 
 pub fn feedback_filename_stamp(sent_at: &str) -> String {
-    sent_at.replace('-', "").replace(':', "")
+    sent_at.replace(['-', ':'], "")
 }
 
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
@@ -79,7 +79,7 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
-    (year as i32, m as u32, d as u32)
+    (year as i32, m, d)
 }
 
 pub fn migrate_from(old_dir: &Path, dir: &Path) {
@@ -127,6 +127,7 @@ pub(crate) fn load_legacy_queue_strict(dir: &Path) -> Result<Option<Vec<QueueIte
     Ok(Some(items.into_iter().map(PersistedQueueItem::into_item).collect()))
 }
 
+#[cfg(test)]
 pub fn load_queue(dir: &Path) -> io::Result<Vec<QueueItem>> {
     PlaybackStore::open(dir.to_path_buf())
         .snapshot()
@@ -182,6 +183,7 @@ pub(crate) fn load_legacy_session_strict(dir: &Path) -> Result<Session, LoadStat
     serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)
 }
 
+#[cfg(test)]
 pub fn load_session(dir: &Path) -> Session {
     match PlaybackStore::open(dir.to_path_buf()).snapshot() {
         Ok(state) => state.session,
@@ -260,6 +262,7 @@ pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
     write_atomic(&dir.join(WINDOW_FILE), &json)
 }
 
+#[cfg(test)]
 pub fn save_restored_queue_and_clear_session(
     dir: &Path,
     queue: &VecDeque<QueueItem>,
@@ -740,7 +743,7 @@ pub fn resolve_content_hash(path: &Path, index: &mut HashIndex) -> io::Result<St
     }
 
     let hash = funkot_core::cache::content_hash(path)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| io::Error::other(e.to_string()))?;
 
     if let Some((mtime_ms, len)) = fingerprint {
         let prior = index.get(&key).cloned();
@@ -1190,16 +1193,16 @@ pub fn write_feedback_zip_bytes(
     let file = fs::File::create(dest)?;
     let mut zip = zip::ZipWriter::new(file);
     zip.start_file(LIBRARY_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(library_json)?;
     zip.start_file(FLAGS_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(flags_json)?;
     zip.start_file(META_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(meta_json)?;
     zip.finish()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -1291,7 +1294,8 @@ pub fn aggregate_flags(
 ) -> Vec<FlaggedTrackRow> {
     use std::collections::HashMap;
 
-    let mut acc: HashMap<(String, &'static str), (u32, HashMap<String, u32>)> = HashMap::new();
+    type CountsByPartner = HashMap<String, u32>;
+    let mut acc: HashMap<(String, &'static str), (u32, CountsByPartner)> = HashMap::new();
 
     for (key, flag) in flags {
         let Some((from, to)) = key.split_once('\t') else {
@@ -1318,7 +1322,7 @@ pub fn aggregate_flags(
         }
     }
 
-    let resolve = |hash: &str| -> (
+    type ResolvedTrack = (
         String,
         String,
         bool,
@@ -1331,7 +1335,8 @@ pub fn aggregate_flags(
         bool,
         bool,
         bool,
-    ) {
+    );
+    let resolve = |hash: &str| -> ResolvedTrack {
         match meta_by_hash.get(hash) {
             Some(m) => (
                 m.title.clone(),
@@ -1988,7 +1993,7 @@ mod tests {
         buf.extend_from_slice(&bits.to_le_bytes());
         buf.extend_from_slice(b"data");
         buf.extend_from_slice(&data_size.to_le_bytes());
-        buf.extend(std::iter::repeat(fill).take(data_size as usize));
+        buf.extend(std::iter::repeat_n(fill, data_size as usize));
         fs::write(path, buf).unwrap();
     }
 
@@ -3139,9 +3144,8 @@ mod tests {
         save_overrides(&dir.0, &o).unwrap();
         let loaded = load_overrides(&dir.0);
         assert_eq!(loaded["hash"].funkot, Some(false));
-        assert_eq!(
-            effective_is_funkot(true, loaded["hash"].funkot),
-            false
+        assert!(
+            !effective_is_funkot(true, loaded["hash"].funkot)
         );
         assert!(effective_is_funkot(true, None));
     }
@@ -3738,7 +3742,7 @@ mod tests {
         let result = write_atomic_with(
             &dest,
             b"{}",
-            |_tmp, _b| Err(io::Error::new(io::ErrorKind::Other, "write fail")),
+            |_tmp, _b| Err(io::Error::other("write fail")),
             |_from, _to| Ok(()),
             |tmp| {
                 let _ = fs::remove_file(tmp);
@@ -3766,7 +3770,7 @@ mod tests {
             &dest,
             b"{}",
             |tmp, b| fs::write(tmp, b),
-            |_from, _to| Err(io::Error::new(io::ErrorKind::Other, "rename fail")),
+            |_from, _to| Err(io::Error::other("rename fail")),
             |tmp| {
                 let _ = fs::remove_file(tmp);
             },

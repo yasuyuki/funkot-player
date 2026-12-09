@@ -29,7 +29,7 @@ pub fn content_hash(dir: &Path, path: &Path) -> io::Result<String> {
         return Ok(hash);
     }
     funkot_core::cache::content_hash(path)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
+        .map_err(|e| io::Error::other(e.to_string()))
 }
 
 pub fn save_hash_index(dir: &Path, index: &HashIndex) -> io::Result<()> {

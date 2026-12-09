@@ -48,11 +48,14 @@ fn ascii_fold(value: &str) -> String {
     value.chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c }).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
-pub enum YearState { Auto, Set { value: u16 }, Unset }
-
-impl Default for YearState { fn default() -> Self { Self::Auto } }
+pub enum YearState {
+    #[default]
+    Auto,
+    Set { value: u16 },
+    Unset,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ManualRecord {
@@ -145,6 +148,7 @@ impl TrackTagsStore {
         Ok(snapshot_of(doc))
     }
 
+    #[cfg(test)]
     pub fn reload(&self) -> Result<Snapshot, StoreError> {
         let mut state = self.state.lock().expect("track tag state mutex poisoned");
         match read_document(&self.dir) {
@@ -168,6 +172,7 @@ impl TrackTagsStore {
     /// The lockfile avoids `File::lock`, which Android filesystems may reject.
     /// Apply with no embedded metadata. Callers that have metadata should use
     /// [`apply_patch_with_auto`] so the effective-tag limit includes it.
+    #[cfg(test)]
     pub fn apply_patch(&self, hashes: &[String], expected_revision: &str, patch: &TrackTagPatch) -> Result<ApplyResult, StoreError> {
         self.apply_patch_with_auto(hashes, expected_revision, patch, &BTreeMap::new())
     }
@@ -203,6 +208,7 @@ impl TrackTagsStore {
         Ok(ApplyResult { changed, no_op: hashes.len() - changed, revision })
     }
 
+    #[cfg(test)]
     pub fn record(&self, hash: &str) -> Result<TrackManualState, StoreError> {
         let state = self.state.lock().expect("track tag state mutex poisoned");
         let StoreState::Ready { document: doc, .. } = &*state else { return Err(read_only_error(&state)); };

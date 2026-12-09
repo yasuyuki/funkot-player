@@ -99,8 +99,11 @@ pub struct RestoredPlayback {
 }
 
 #[cfg(test)]
+type AdmissionHook = Box<dyn FnOnce(&QueueItem) + Send>;
+
+#[cfg(test)]
 thread_local! {
-    static LOCAL_CLAIM_BEFORE_ADMISSION: RefCell<Option<Box<dyn FnOnce(&QueueItem) + Send>>> = const { RefCell::new(None) };
+    static LOCAL_CLAIM_BEFORE_ADMISSION: RefCell<Option<AdmissionHook>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -724,7 +727,7 @@ pub fn reconfigure_admission(
             let previous_catalog = owner.catalog.clone();
         let mut next_catalog = previous_catalog.clone();
         owner.capture_normal(&mut next_catalog, Some(normal.clone()));
-            let queue_snapshot = normal.iter().cloned().collect::<Vec<_>>();
+            let queue_snapshot = normal.to_vec();
         let catalog_snapshot = next_catalog.clone();
         let session = owner.disk.update(|state| {
             state.queue = queue_snapshot;
@@ -791,7 +794,7 @@ pub fn reconfigure_admission(
             .any(|claim| claim.entry_id == item.entry_id));
         Some(updated)
     };
-    let queue_snapshot = normal.iter().cloned().collect::<Vec<_>>();
+    let queue_snapshot = normal.to_vec();
     let catalog_snapshot = next_catalog.clone();
     let saved = owner.disk.update(|state| {
         if let Some(session) = updated_session.clone() {
@@ -863,6 +866,7 @@ pub fn current_queue_origin() -> Option<QueueOrigin> {
 pub fn failed(index: usize, message: &str) { if let Some(s) = existing() { s.lock().unwrap_or_else(|e|e.into_inner()).failed(index, message); } }
 pub fn finished() { if let Some(s) = existing() { s.lock().unwrap_or_else(|e|e.into_inner()).reconcile(); } }
 
+#[cfg(any(target_os = "android", test))]
 pub fn add_notification_favorite(service: &Shared, track: TrackTarget) -> Result<CommandResult, CommandError> {
     static REQUEST_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if track.expected_hash.as_deref().is_none_or(str::is_empty) {
@@ -1092,7 +1096,7 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
         });
         Some(updated)
     } else { None };
-    let queue_snapshot = normal.iter().cloned().collect::<Vec<_>>();
+    let queue_snapshot = normal.to_vec();
     let catalog_snapshot = next.clone();
     let saved = owner.disk.update(|state| {
         if offline {

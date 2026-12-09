@@ -174,6 +174,8 @@ pub struct PlaybackStore {
     _lock: Arc<Option<File>>,
 }
 
+// The mutex already owns this state on the heap. Keep snapshots inline.
+#[allow(clippy::large_enum_variant)]
 enum StoreState {
     Ready {
         snapshot: PlaybackState,
@@ -218,6 +220,8 @@ struct LegacyNormalConflict {
     sources: LegacySources,
 }
 
+// Both variants move owned snapshots into StoreState without another allocation.
+#[allow(clippy::large_enum_variant)]
 enum ReadSnapshot {
     Snapshot { load_state: LoadState, snapshot: PlaybackState, bytes: Option<Vec<u8>> },
     LegacyNormalConflict(LegacyNormalConflict),
@@ -521,7 +525,7 @@ fn read_snapshot_or_legacy(
 }
 
 fn next_recovery_token() -> Result<u64, LoadState> {
-    NEXT_RECOVERY_TOKEN.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |token| {
+    NEXT_RECOVERY_TOKEN.try_update(Ordering::Relaxed, Ordering::Relaxed, |token| {
         token.checked_add(1)
     }).map_err(|_| LoadState::IoError)
 }
@@ -631,6 +635,7 @@ fn acquire_lock(dir: &Path) -> io::Result<File> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(dir.join(LOCK_NAME))?;
     #[cfg(target_os = "android")]
     {
@@ -718,21 +723,23 @@ mod tests {
             serde_json::to_vec_pretty(&session).unwrap(),
         )
         .unwrap();
-        let mut catalog = Catalog::default();
-        catalog.current = Some(crate::playlists::CurrentOccurrence {
-            playlist_id: None,
-            run_id: 0,
-            entry_id: None,
-            track_ref: crate::playlists::TrackRef {
-                content_hash: String::new(),
-                preferred_path: current.path.clone(),
-                title: String::new(),
-                artist: String::new(),
-            },
-            origin: crate::playlists::PlaybackOrigin::Normal,
-            queue_origin: Some(current.origin),
-            queue_item: None,
-        });
+        let catalog = Catalog {
+            current: Some(crate::playlists::CurrentOccurrence {
+                playlist_id: None,
+                run_id: 0,
+                entry_id: None,
+                track_ref: crate::playlists::TrackRef {
+                    content_hash: String::new(),
+                    preferred_path: current.path.clone(),
+                    title: String::new(),
+                    artist: String::new(),
+                },
+                origin: crate::playlists::PlaybackOrigin::Normal,
+                queue_origin: Some(current.origin),
+                queue_item: None,
+            }),
+            ..Default::default()
+        };
         fs::write(
             dir.path().join("playlists.json"),
             serde_json::to_vec_pretty(&catalog).unwrap(),
@@ -760,21 +767,23 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut catalog = Catalog::default();
-        catalog.current = Some(crate::playlists::CurrentOccurrence {
-            playlist_id: None,
-            run_id: 0,
-            entry_id: None,
-            track_ref: crate::playlists::TrackRef {
-                content_hash: String::new(),
-                preferred_path: PathBuf::from("/music/current.flac"),
-                title: String::new(),
-                artist: String::new(),
-            },
-            origin: crate::playlists::PlaybackOrigin::Normal,
-            queue_origin: Some(crate::queue::QueueOrigin::Manual),
-            queue_item: None,
-        });
+        let catalog = Catalog {
+            current: Some(crate::playlists::CurrentOccurrence {
+                playlist_id: None,
+                run_id: 0,
+                entry_id: None,
+                track_ref: crate::playlists::TrackRef {
+                    content_hash: String::new(),
+                    preferred_path: PathBuf::from("/music/current.flac"),
+                    title: String::new(),
+                    artist: String::new(),
+                },
+                origin: crate::playlists::PlaybackOrigin::Normal,
+                queue_origin: Some(crate::queue::QueueOrigin::Manual),
+                queue_item: None,
+            }),
+            ..Default::default()
+        };
         fs::write(
             dir.path().join("playlists.json"),
             serde_json::to_vec_pretty(&catalog).unwrap(),

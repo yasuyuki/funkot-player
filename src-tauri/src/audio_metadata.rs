@@ -54,20 +54,15 @@ impl YearCandidate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum YearResolution {
     Ready { year: u16, semantic: YearSemantic },
+    #[default]
     Missing,
     Invalid { candidates: Vec<YearCandidate> },
     Future { candidates: Vec<YearCandidate> },
     Conflict { candidates: Vec<YearCandidate> },
-}
-
-impl Default for YearResolution {
-    fn default() -> Self {
-        Self::Missing
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,7 +403,7 @@ fn valid_date(year: u16, month: &str, day: &str) -> bool {
     let month = month.parse::<u8>().expect("validated month");
     let day = day.parse::<u8>().expect("validated day");
     let max_day = match month {
-        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -471,11 +466,11 @@ mod tests {
     #[test]
     fn native_multiple_year_values_preserve_conflicts_and_invalid_elements() {
         let duplicate = candidate("2024\n2024", YearSemantic::Recording);
-        assert_eq!(resolve_year(&[duplicate.clone()], 2026), YearResolution::Ready { year: 2024, semantic: YearSemantic::Recording });
+        assert_eq!(resolve_year(std::slice::from_ref(&duplicate), 2026), YearResolution::Ready { year: 2024, semantic: YearSemantic::Recording });
         for (raw, status) in [("2023\n2024", "conflict"), ("2024\nbad", "invalid"),
             ("2024\n\n2024", "invalid"), ("2024\n", "invalid"), ("\n2024", "invalid"), ("2027\n2027", "future"), ("", "invalid")] {
             let c = candidate(raw, YearSemantic::Recording);
-            let result = resolve_year(&[c.clone()], 2026);
+            let result = resolve_year(std::slice::from_ref(&c), 2026);
             let (actual, retained) = match result {
                 YearResolution::Conflict { candidates } => ("conflict", candidates),
                 YearResolution::Invalid { candidates } => ("invalid", candidates),

@@ -2,8 +2,10 @@ use super::*;
 use std::cell::RefCell;
 use std::sync::Once;
 
+type CallbackState = (Arc<Mutex<RenderState>>, Arc<AtomicBool>);
+
 thread_local! {
-    static CALLBACK: RefCell<Option<(Arc<Mutex<RenderState>>, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+    static CALLBACK: RefCell<Option<CallbackState>> = const { RefCell::new(None) };
 }
 
 struct CallbackProbe;

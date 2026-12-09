@@ -147,8 +147,10 @@ fn unresolved_file_keeps_baseline_pending_until_a_complete_retry() {
 #[test]
 fn unresolved_file_keeps_recovery_pending_until_a_complete_retry() {
     let fixture = Fixture::new();
-    let mut settings = store::Settings::default();
-    settings.arrivals_baseline_done = true;
+    let settings = store::Settings {
+        arrivals_baseline_done: true,
+        ..Default::default()
+    };
     store::save_settings(&fixture.data, &settings).unwrap();
     let synthetic = fixture.music.join("synthetic.wav");
     let unavailable = fixture.music.join("synthetic-unavailable.wav");
@@ -181,11 +183,13 @@ fn legacy_conflict_keeps_sources_exact_while_scan_waits_for_real_resolution() {
     let fixture = Fixture::new();
     let queue = vec![queue::QueueItem::manual(PathBuf::from("/synthetic/queue.wav"))];
     let catalog_items = vec![queue::QueueItem::manual(PathBuf::from("/synthetic/catalog.wav"))];
-    let mut catalog = playlists::Catalog::default();
-    catalog.normal = Some(playlists::NormalResume {
-        items: catalog_items,
-        folder_pos: None,
-    });
+    let catalog = playlists::Catalog {
+        normal: Some(playlists::NormalResume {
+            items: catalog_items,
+            folder_pos: None,
+        }),
+        ..Default::default()
+    };
     let originals = [
         ("queue.json", serde_json::to_vec(&queue).unwrap()),
         ("session.json", serde_json::to_vec(&store::Session::new()).unwrap()),

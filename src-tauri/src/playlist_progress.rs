@@ -19,6 +19,8 @@ pub enum Observation<I> {
     Current(usize),
     Failed { index: usize, reason_present: bool },
     Unavailable { occurrence: Occurrence<I>, reason_present: bool },
+    // The occurrence proof exercises observations that must leave progress unchanged.
+    #[allow(dead_code)]
     Passive,
 }
 

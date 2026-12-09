@@ -189,6 +189,8 @@ fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
     if now_paused {
         // One read-modify-write: the audio thread can store Disconnected or
         // Failed between a separate load and store.
+        // Keep the operation named by the transport-phase proof source reference.
+        #[allow(deprecated)]
         let _ = PHASE.fetch_update(
             Ordering::Relaxed,
             Ordering::Relaxed,
@@ -2304,6 +2306,8 @@ fn log_playback_diagnostics(sample_rate: u32, snapshot: playback_diagnostics::Di
     }
 }
 
+// Stream setup needs the device, render state, and event endpoints.
+#[allow(clippy::too_many_arguments)]
 fn open_output_stream(
     sample_rate: u32,
     render: Arc<Mutex<RenderState>>,
@@ -2456,13 +2460,13 @@ fn open_output_stream(
                         EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                if state.was_in_transition && !in_transition {
-                    if event_tx
+                if state.was_in_transition
+                    && !in_transition
+                    && event_tx
                         .try_send(PlaybackEvent::TransitionEnded { audition })
                         .is_err()
-                    {
-                        EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-                    }
+                {
+                    EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
                 }
                 state.was_in_transition = in_transition;
             }),
@@ -2481,6 +2485,8 @@ fn open_output_stream(
     Ok(stream)
 }
 
+// Pass the audio thread its launch inputs and shared state explicitly.
+#[allow(clippy::too_many_arguments)]
 fn audio_thread(
     paths: Vec<PathBuf>,
     cache_dir: PathBuf,
@@ -2531,12 +2537,14 @@ fn audio_thread(
 
     let sample_rate = supported.sample_rate();
 
-    let mut options = EngineOptions::default();
-    options.output_sample_rate = sample_rate;
     let cache_dir_for_log = cache_dir.clone();
     let playlist_cache = cache_dir_for_log.clone();
-    options.cache_dir = cache_dir;
-    options.head_only_secs = labeling_mode.then_some(LABELING_HEAD_SECS);
+    let options = EngineOptions {
+        output_sample_rate: sample_rate,
+        cache_dir,
+        head_only_secs: labeling_mode.then_some(LABELING_HEAD_SECS),
+        ..Default::default()
+    };
 
     let queue_dir = data_dir.clone();
     let queue_for_save = Arc::clone(&queue);
@@ -2990,7 +2998,7 @@ mod import_tests {
             Path::new("/staging/song.mp3"),
             Path::new("/music/song.mp3"),
             |_from, _to| {
-                Err(std::io::Error::new(std::io::ErrorKind::Other, "boom"))
+                Err(std::io::Error::other("boom"))
             },
             |_from, _to| Ok(()),
             |tmp| removed.set(Some(tmp.to_path_buf())),
@@ -3009,7 +3017,7 @@ mod import_tests {
             Path::new("/staging/song.mp3"),
             Path::new("/music/song.mp3"),
             |_from, _to| Ok(0),
-            |_from, _to| Err(std::io::Error::new(std::io::ErrorKind::Other, "boom")),
+            |_from, _to| Err(std::io::Error::other("boom")),
             |tmp| removed.set(Some(tmp.to_path_buf())),
         );
         assert!(result.is_err());
@@ -3220,9 +3228,11 @@ fn build_audition_engine(
     cache_dir: &Path,
     sample_rate: u32,
 ) -> Result<Engine, String> {
-    let mut options = EngineOptions::default();
-    options.output_sample_rate = sample_rate;
-    options.cache_dir = cache_dir.to_path_buf();
+    let options = EngineOptions {
+        output_sample_rate: sample_rate,
+        cache_dir: cache_dir.to_path_buf(),
+        ..Default::default()
+    };
 
     let paths = vec![from_path.to_path_buf(), to_path.to_path_buf()];
     let prepared = prepare_tracks_parallel(&options, &paths, 0)
@@ -4167,6 +4177,7 @@ fn apply_non_funkot_gate(
         .collect()
 }
 
+#[cfg(test)]
 fn gated_non_funkot_from_index(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -5329,8 +5340,7 @@ mod cache_state_tests {
         let err = clear_play_counts_with_index_save(
             &data.0,
             |_dir, _idx| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                Err(std::io::Error::other(
                     "injected index save failure",
                 ))
             },
@@ -6235,9 +6245,11 @@ mod arrivals_settings_rmw_tests {
         let _allow = lock_allow_non_funkot();
         for setter_first in [true, false] {
             let dir = TempDir::new(&format!("baseline-allow-{setter_first}"));
-            let mut settings = store::Settings::default();
-            settings.arrivals_baseline_done = false;
-            settings.allow_non_funkot = true;
+            let settings = store::Settings {
+                arrivals_baseline_done: false,
+                allow_non_funkot: true,
+                ..Default::default()
+            };
             store::save_settings(&dir.0, &settings).unwrap();
 
             let barrier = Arc::new(Barrier::new(2));
@@ -6286,9 +6298,11 @@ mod arrivals_settings_rmw_tests {
     #[test]
     fn refresh_baseline_commit_and_labeling_mode_both_kept() {
         let dir = TempDir::new("baseline-labeling");
-        let mut settings = store::Settings::default();
-        settings.arrivals_baseline_done = false;
-        settings.labeling_mode = false;
+        let settings = store::Settings {
+            arrivals_baseline_done: false,
+            labeling_mode: false,
+            ..Default::default()
+        };
         store::save_settings(&dir.0, &settings).unwrap();
 
         let barrier = Arc::new(Barrier::new(2));
@@ -6336,11 +6350,13 @@ mod arrivals_settings_rmw_tests {
     fn legacy_queue_conflict_keeps_library_commit_available_and_baseline_pending() {
         let dir = TempDir::new("library-legacy-conflict");
         let queue = vec![QueueItem::manual(PathBuf::from("/synthetic/player.flac"))];
-        let mut catalog = playlists::Catalog::default();
-        catalog.normal = Some(playlists::NormalResume {
-            items: vec![QueueItem::manual(PathBuf::from("/synthetic/playlist.flac"))],
-            folder_pos: None,
-        });
+        let catalog = playlists::Catalog {
+            normal: Some(playlists::NormalResume {
+                items: vec![QueueItem::manual(PathBuf::from("/synthetic/playlist.flac"))],
+                folder_pos: None,
+            }),
+            ..Default::default()
+        };
         let originals = [
             ("queue.json", serde_json::to_vec(&queue).unwrap()),
             ("playlists.json", serde_json::to_vec(&catalog).unwrap()),
@@ -6489,7 +6505,7 @@ fn scan_library_under_index_lock(
     mut progress: impl FnMut(LibraryScanProgress),
 ) -> Result<ScannedLibrary, String> {
 
-    let baseline_done = store::load_settings(&data_dir).arrivals_baseline_done;
+    let baseline_done = store::load_settings(data_dir).arrivals_baseline_done;
 
     progress(LibraryScanProgress {
             phase: "walking".into(),
@@ -6497,11 +6513,11 @@ fn scan_library_under_index_lock(
             done: 0,
         });
 
-    let (paths, complete) = scan_tracks(&music_dir)?;
-    let overrides = store::load_overrides(&data_dir);
-    let labels = store::load_labels(&data_dir);
-    let history = store::load_history(&data_dir);
-    let loaded_index = store::load_hash_index(&data_dir);
+    let (paths, complete) = scan_tracks(music_dir)?;
+    let overrides = store::load_overrides(data_dir);
+    let labels = store::load_labels(data_dir);
+    let history = store::load_history(data_dir);
+    let loaded_index = store::load_hash_index(data_dir);
     let provenance = loaded_index.provenance;
     let next_added_order = store::next_added_order(&loaded_index.index);
     let mut hash_index = loaded_index.index;
@@ -6551,7 +6567,7 @@ fn scan_library_under_index_lock(
         };
         rows.push(track_row(
             path,
-            &cache_dir,
+            cache_dir,
             &overrides,
             &labels,
             &history,
@@ -6591,7 +6607,7 @@ fn scan_library_under_index_lock(
         .and_then(|order| store::stamp_missing_added_order(&mut hash_index, order)).is_some();
     let mut index_saved = false;
     let commit_result = if ordering_ready { commit_arrivals_after_scan(
-        &data_dir,
+        data_dir,
         &hash_index,
         plan,
         |dir, index| {
@@ -6611,13 +6627,13 @@ fn scan_library_under_index_lock(
     });
 
     if index_saved || !plan.save_index {
-      let committed = store_cache::with_index(&data_dir, |index| {
+      let committed = store_cache::with_index(data_dir, |index| {
         rows.iter().map(|row| {
             let entry = index.get(&row.path).filter(|entry| Some(&entry.hash) == row.content_hash.as_ref()).cloned();
             (row.path.clone(), entry)
         }).collect()
       });
-      tag_service::publish(&data_dir, committed);
+      tag_service::publish(data_dir, committed);
     }
     let persistence_error = commit_result.err();
     if let Some(error) = &persistence_error { log::warn!("library persistence: {error}"); }
@@ -7380,6 +7396,7 @@ fn queue_new_arrivals_with(
     queue_new_arrivals_under_locks(data_dir, cache_dir, queue, allow_non_funkot, in_flight)
 }
 
+#[cfg(test)]
 fn queue_new_arrivals_under_locks(
     data_dir: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -7431,6 +7448,7 @@ fn queue_new_arrivals_under_locks(
     Ok(added as u32)
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 struct EnqueueManyResult {
     added: u32,
@@ -7464,6 +7482,7 @@ fn enqueue_many_with(
     )
 }
 
+#[cfg(test)]
 fn enqueue_many_under_locks(
     data_dir: &std::path::Path,
     cache_dir: &std::path::Path,

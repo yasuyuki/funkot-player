@@ -13,9 +13,15 @@ pub enum Event<I> {
         entry: I,
         accepted: bool,
     },
+    // The queue proof exercises events that must leave membership unchanged.
+    #[allow(dead_code)]
     Reserve(I),
     Reject(I),
+    // The queue proof exercises events that must leave membership unchanged.
+    #[allow(dead_code)]
     Reorder,
+    // The queue proof exercises events that must leave membership unchanged.
+    #[allow(dead_code)]
     Passive,
 }
 

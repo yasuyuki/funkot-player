@@ -44,7 +44,7 @@ impl EngineObservation {
 
     fn read_after_before(&self, after_before: impl FnOnce()) -> Option<EngineSnapshot> {
         let before = self.sequence.load(Ordering::SeqCst);
-        if before % 2 != 0 { return None; }
+        if !before.is_multiple_of(2) { return None; }
         after_before();
         let current_present = self.current_present.load(Ordering::SeqCst);
         let current = self.current.load(Ordering::SeqCst);

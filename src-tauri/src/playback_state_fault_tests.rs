@@ -327,8 +327,10 @@ fn legacy_catalog_queue_disagreement_preserves_both_possible_histories() {
     ] {
         for choice in [LegacyNormalChoice::QueueFile, LegacyNormalChoice::CatalogNormal] {
             let dir = tempfile::tempdir().unwrap();
-            let mut catalog = Catalog::default();
-            catalog.normal = Some(NormalResume { items: normal.clone(), folder_pos: Some(2) });
+            let catalog = Catalog {
+                normal: Some(NormalResume { items: normal.clone(), folder_pos: Some(2) }),
+                ..Default::default()
+            };
             let originals = [
                 ("queue.json", serde_json::to_vec(&queue).unwrap()),
                 ("session.json", serde_json::to_vec(&Session::new()).unwrap()),
@@ -366,8 +368,10 @@ fn conflict_resolution_rejects_wrong_tokens_changed_legacy_bytes_and_failed_pers
     let dir = tempfile::tempdir().unwrap();
     let queue = vec![QueueItem::manual(PathBuf::from("/synthetic/queue.flac"))];
     let normal = vec![QueueItem::manual(PathBuf::from("/synthetic/catalog.flac"))];
-    let mut catalog = Catalog::default();
-    catalog.normal = Some(NormalResume { items: normal, folder_pos: None });
+    let catalog = Catalog {
+        normal: Some(NormalResume { items: normal, folder_pos: None }),
+        ..Default::default()
+    };
     fs::write(dir.path().join("queue.json"), serde_json::to_vec(&queue).unwrap()).unwrap();
     fs::write(dir.path().join("session.json"), serde_json::to_vec(&Session::new()).unwrap()).unwrap();
     fs::write(dir.path().join("playlists.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
@@ -390,8 +394,10 @@ fn failed_conflict_persist_remains_retryable() {
     let dir = tempfile::tempdir().unwrap();
     let queue = vec![QueueItem::manual(PathBuf::from("/synthetic/queue.flac"))];
     let normal = vec![QueueItem::manual(PathBuf::from("/synthetic/catalog.flac"))];
-    let mut catalog = Catalog::default();
-    catalog.normal = Some(NormalResume { items: normal, folder_pos: None });
+    let catalog = Catalog {
+        normal: Some(NormalResume { items: normal, folder_pos: None }),
+        ..Default::default()
+    };
     fs::write(dir.path().join("queue.json"), serde_json::to_vec(&queue).unwrap()).unwrap();
     fs::write(dir.path().join("session.json"), serde_json::to_vec(&Session::new()).unwrap()).unwrap();
     fs::write(dir.path().join("playlists.json"), serde_json::to_vec(&catalog).unwrap()).unwrap();
@@ -484,8 +490,10 @@ fn conflict_choices_preserve_the_complete_snapshot_and_status_exposes_counts_onl
 fn legacy_catalog_is_imported_when_the_queue_file_is_absent() {
     let dir = tempfile::tempdir().unwrap();
     let item = QueueItem::manual(PathBuf::from("/synthetic/only-catalog.flac"));
-    let mut catalog = Catalog::default();
-    catalog.normal = Some(NormalResume { items: vec![item.clone()], folder_pos: None });
+    let catalog = Catalog {
+        normal: Some(NormalResume { items: vec![item.clone()], folder_pos: None }),
+        ..Default::default()
+    };
     let bytes = serde_json::to_vec(&catalog).unwrap();
     fs::write(dir.path().join("playlists.json"), &bytes).unwrap();
     let snapshot = PlaybackStore::open(dir.path()).snapshot().unwrap();

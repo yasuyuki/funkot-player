@@ -69,10 +69,7 @@ fn configured_port() -> Option<u16> {
 }
 
 fn configured_port_value(raw: Option<&str>) -> Option<u16> {
-    let raw = match raw {
-        Some(raw) => raw,
-        None => return None,
-    };
+    let raw = raw?;
     match raw.parse::<u16>() {
         Ok(0) => None,
         Ok(port) => Some(port),

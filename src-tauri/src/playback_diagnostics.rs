@@ -84,7 +84,7 @@ impl PlaybackDiagnostics {
 
     fn read_after_before(&self, after_before: impl FnOnce()) -> Option<DiagnosticsSnapshot> {
         let before = self.upgrade_sequence.load(Ordering::SeqCst);
-        if before % 2 != 0 { return None; }
+        if !before.is_multiple_of(2) { return None; }
         after_before();
         let render_lock_misses = self.render_lock_misses.load(Ordering::Relaxed);
         let render_lock_missed_frames = self.render_lock_missed_frames.load(Ordering::Relaxed);
