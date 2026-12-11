@@ -1,0 +1,447 @@
+{
+  "passed": 88,
+  "failed": 0,
+  "total": 88,
+  "checks": [
+    {
+      "name": "Strict 2 kinds only (year & tag)",
+      "ok": true,
+      "detail": "year,tag"
+    },
+    {
+      "name": "All candidate keys use year: or tag:",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Pop unified into single candidate",
+      "ok": true,
+      "detail": "count=342"
+    },
+    {
+      "name": "Initial search hides genre/custom & advanced controls",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Floating search palette keeps list row top stable",
+      "ok": true,
+      "detail": "top=170"
+    },
+    {
+      "name": "2015 disambiguation distinguishes year, tag, and text",
+      "ok": true,
+      "detail": "[\"year\",\"tag\",\"text\"]"
+    },
+    {
+      "name": "year:2015 and tag:2015 filter distinct track sets",
+      "ok": true,
+      "detail": "tag=40, year=1171"
+    },
+    {
+      "name": "Typing Pop produces 1 unified tag candidate + 1 text option (no genre/custom duplicate)",
+      "ok": true,
+      "detail": "tagRows=1, textRows=1"
+    },
+    {
+      "name": "3-condition AND filters to 45 tracks with 1-row summary",
+      "ok": true,
+      "detail": "n=45, h=40"
+    },
+    {
+      "name": "Desktop Detail preserves wide list (>= 800px) & row top",
+      "ok": true,
+      "detail": "mainW=840, top=218"
+    },
+    {
+      "name": "Detail Layer 1 omits genre heading & permanent origin badges",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Detail distinguishes identical-hash copy vs MP3 twin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Detail Layer 2 reveals Pop origin '両方' & content_hash & path",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Tag Editor opens modal dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Tag Editor has ZERO genre/custom kind selectors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Modal Tab trap stays inside Tag Editor",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Proof diff shows pending +1 and -1 before Save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Escape with dirty draft shows discard guard",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Continuing edit preserves pending diff",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Discard closes editor and discards draft",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "No-op save preserves revision without bump",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Typing 'pop' folds onto existing 'Pop' without duplicating",
+      "ok": true,
+      "detail": "addLen=0"
+    },
+    {
+      "name": "Save bumps revision and updates Detail tags",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Audio files untouched after save",
+      "ok": true,
+      "detail": "tracks=24831"
+    },
+    {
+      "name": "Escape closes Detail, restores focus to row, preserves search",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "9-condition Organizer shows all 9 rows without scroll on 1280x900",
+      "ok": true,
+      "detail": "{\"rows\":9,\"scrollable\":false,\"firstRowTop\":218}"
+    },
+    {
+      "name": "Pause widens, unpause restores, and resume-all clears pauses",
+      "ok": true,
+      "detail": "2 -> 4 -> 2, paused=0"
+    },
+    {
+      "name": "yearUnset excludes pending-auto & includes manual-unset",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "yearUnset stays AND even in OR mode",
+      "ok": true,
+      "detail": "orCount=24"
+    },
+    {
+      "name": "2-year AND renders contradiction recovery",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1-click OR switch recovers tracks from 0-match",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "114-tag track collapses to 12 initial chips + inline filter",
+      "ok": true,
+      "detail": "{\"renderedButtons\":12,\"hasFilterInput\":true}"
+    },
+    {
+      "name": "114-tag inline filter narrows list live",
+      "ok": true,
+      "detail": "filtered=95"
+    },
+    {
+      "name": ">128 scalar tag blocked cleanly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Year conflict offers 2015, 2014, and 2012 adopt buttons",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Adopting candidate year 2015 saves cleanly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Future (2099) and invalid (abcd) diagnostics shown clearly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Restoring suppressed auto tag Electronic restores it in effective tags",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bulk edit shows shared hash & hidden exclusion, defaults year to unchanged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bulk mixed tag offers explicit '全曲に追加' and '全曲から外す'",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bulk save applies to visible targets only and skips hidden selection",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Non-Funkot track is queue-disabled but tag-editable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Unresolved identity track disables tag editing",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Reload after stale_revision preserves draft & allows save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Save succeeds cleanly after reload",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "identity_changed disables Save & does not show Reload",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "persist_failed keeps draft intact",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "store_read_only disables Save and tag input",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/search-basic: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/search-basic: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/search-9cond: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/search-9cond: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/detail: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/detail: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/edit-single: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/edit-single: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/edit-bulk: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/edit-bulk: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "desktop/edit-conflict: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "desktop/edit-conflict: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "text200/search-3and: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "text200/search-3and: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "text200/detail: no horizontal overflow",
+      "ok": true,
+      "detail": "1280/1280"
+    },
+    {
+      "name": "text200/detail: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Final audio-file immutability proof across all 24,831 tracks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Narrow touch 3-condition AND yields 45 tracks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Narrow Detail opens full-screen above bottom bar",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Narrow Tag Editor opens cleanly",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/search-basic: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/search-basic: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/search-basic: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow/search-9cond: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/search-9cond: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/search-9cond: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow/detail: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/detail: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/detail: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow/edit-single: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/edit-single: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/edit-single: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow/edit-bulk: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/edit-bulk: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/edit-bulk: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow/edit-conflict: no horizontal overflow",
+      "ok": true,
+      "detail": "412/412"
+    },
+    {
+      "name": "narrow/edit-conflict: all controls named",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "narrow/edit-conflict: touch targets >= 44px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "Keyboard-open viewport (412x510) keeps editor Save button visible",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "200% zoom viewport (640x450) keeps editor Save reachable without overflow",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}
