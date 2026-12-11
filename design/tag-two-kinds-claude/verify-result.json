@@ -1,0 +1,545 @@
+{
+  "pass": 102,
+  "total": 102,
+  "results": [
+    {
+      "name": "A0 slash focuses the search field",
+      "ok": true
+    },
+    {
+      "name": "A1 '2015' offers the year and the tag as separate rows",
+      "ok": true,
+      "detail": [
+        "制作年 2015、加えると1066曲",
+        "タグ 2015、加えると22曲",
+        "タグ イベント#2015、加えると8曲",
+        "文字曲名・アーティストに「2015」2曲"
+      ]
+    },
+    {
+      "name": "A1 the ambiguity is stated in words",
+      "ok": true
+    },
+    {
+      "name": "A1 year and tag counts differ and match the data",
+      "ok": true,
+      "detail": {
+        "yearCount": 1066,
+        "tagCount": 22
+      }
+    },
+    {
+      "name": "A2 Enter adds 制作年 2015 (first row) and clears the field",
+      "ok": true
+    },
+    {
+      "name": "A3 similar names stay separate and are marked",
+      "ok": true
+    },
+    {
+      "name": "A4 2015年 AND 日本人トラックメーカー AND アニソンremix matches the data",
+      "ok": true,
+      "detail": {
+        "want3": 57
+      }
+    },
+    {
+      "name": "A4 the sentence reads year then tags with words, no kind badges",
+      "ok": true
+    },
+    {
+      "name": "A5 embedded and manual Pop appear as one candidate",
+      "ok": true,
+      "detail": [
+        "タグ Pop、加えると3曲",
+        "タグ POP、加えると0曲",
+        "タグ Lo-fi Pop、加えると0曲",
+        "タグ Deep Pop、加えると0曲",
+        "タグ Future Pop、加えると0曲",
+        "タグ Acid Pop、加えると0曲",
+        "ほか 11 件のタグを表示",
+        "文字曲名・アーティストに「pop」0曲"
+      ]
+    },
+    {
+      "name": "A5 the Pop candidate counts every origin",
+      "ok": true,
+      "detail": {
+        "popAll": 602,
+        "popOrigins": [
+          "both",
+          "embedded",
+          "manual"
+        ]
+      }
+    },
+    {
+      "name": "A6 nine conditions keep one line and the list does not move",
+      "ok": true,
+      "detail": {
+        "h9": 40,
+        "top3": 218,
+        "top9": 218
+      }
+    },
+    {
+      "name": "A6 folded conditions are counted",
+      "ok": true
+    },
+    {
+      "name": "A6 'どれか1つ' is the current global any mode",
+      "ok": true,
+      "detail": {
+        "wantAny": 4435
+      }
+    },
+    {
+      "name": "A7 the sheet lists all nine with a removal count each",
+      "ok": true
+    },
+    {
+      "name": "A7 switching to すべて満たす applies to all conditions",
+      "ok": true
+    },
+    {
+      "name": "A7 Escape closes the sheet and returns focus to its opener",
+      "ok": true
+    },
+    {
+      "name": "A8 zero results show ways to relax with counts",
+      "ok": true
+    },
+    {
+      "name": "A8 a relax action gives the promised count",
+      "ok": true,
+      "detail": "どれか1つでよい 4,435曲"
+    },
+    {
+      "name": "A9 one click removes one condition",
+      "ok": true
+    },
+    {
+      "name": "A10 two years in すべて満たす are explained as impossible",
+      "ok": true
+    },
+    {
+      "name": "A10 the fix keeps the last year",
+      "ok": true
+    },
+    {
+      "name": "A11 制作年なし excludes pending metadata",
+      "ok": true,
+      "detail": {
+        "wantUnset": 1107
+      }
+    },
+    {
+      "name": "A12 the per-year OR proposal is labelled as a new spec",
+      "ok": true
+    },
+    {
+      "name": "A* audio data unchanged by searching",
+      "ok": true
+    },
+    {
+      "name": "B1 opening a track focuses its title in the side sheet",
+      "ok": true
+    },
+    {
+      "name": "B1 the sheet replaces the dock, it is not a third column",
+      "ok": true,
+      "detail": {
+        "w0": 912,
+        "w1": 824
+      }
+    },
+    {
+      "name": "B2 the first layer shows no origin or kind labels",
+      "ok": true,
+      "detail": "57曲の一覧に戻る放課後シグナル (Funkot Remix)ねこまたドライブ4:58MP32015年同じ名前の別のファイル：FLAC（ねこまたドライブ）。タグは別々です。タグ 4PopFunkot日本人トラックメーカーアニソンremixタグと年を編集"
+    },
+    {
+      "name": "B2 the first layer shows length, format, year and tags",
+      "ok": true
+    },
+    {
+      "name": "B3 the same-name FLAC is identified",
+      "ok": true
+    },
+    {
+      "name": "B4 the second layer explains origins (file / manual / both)",
+      "ok": true
+    },
+    {
+      "name": "B5 Escape returns to the same row with conditions kept",
+      "ok": true
+    },
+    {
+      "name": "B6 conflicting years are explained in the first layer",
+      "ok": true
+    },
+    {
+      "name": "B6 '年を選ぶ' opens the editor with the year open",
+      "ok": true
+    },
+    {
+      "name": "C1 choosing a candidate makes a manual set",
+      "ok": true
+    },
+    {
+      "name": "C2 Escape discards the draft and offers undo",
+      "ok": true
+    },
+    {
+      "name": "C2 undo restores the draft",
+      "ok": true
+    },
+    {
+      "name": "C3 the editor opens focused on the tag field",
+      "ok": true
+    },
+    {
+      "name": "C3 the pending diff lists ＋コール and −Pop before saving",
+      "ok": true
+    },
+    {
+      "name": "C3 removing a file value says the file is not rewritten",
+      "ok": true
+    },
+    {
+      "name": "C4 the request is the update_track_tags patch shape",
+      "ok": true,
+      "detail": {
+        "targets": [
+          {
+            "path": "D:/Music/Funkot/ねこまたドライブ/放課後シグナル (Funkot Remix).mp3",
+            "expected_hash": "h0000014c5e3"
+          }
+        ],
+        "expected_revision": "r1",
+        "patch": {
+          "add": [
+            "コール"
+          ],
+          "remove": [
+            "Pop"
+          ]
+        }
+      }
+    },
+    {
+      "name": "C4 saved: コール added, Pop suppressed (it was in the file and manual)",
+      "ok": true
+    },
+    {
+      "name": "C4 saving returns to the details with focus on the title",
+      "ok": true
+    },
+    {
+      "name": "C5 a suppressed file tag is restored by an explicit add",
+      "ok": true
+    },
+    {
+      "name": "C6 a no-op save is reported differently from a change",
+      "ok": true
+    },
+    {
+      "name": "C7 a write failure keeps the draft open and the record unchanged",
+      "ok": true
+    },
+    {
+      "name": "C8 stale_revision keeps the draft and disables save until reload",
+      "ok": true
+    },
+    {
+      "name": "C8 reload shows what the other edit changed and keeps the draft",
+      "ok": true
+    },
+    {
+      "name": "C8 after reload the save uses the new revision",
+      "ok": true
+    },
+    {
+      "name": "C9 identity_changed blocks saving and applies nothing to either file",
+      "ok": true
+    },
+    {
+      "name": "C10 batch names its fixed targets and the per-data count",
+      "ok": true,
+      "detail": {
+        "selN": 4
+      }
+    },
+    {
+      "name": "C10 changing the filter does not change batch targets",
+      "ok": true
+    },
+    {
+      "name": "C11 a mixed tag asks 'all of them' explicitly",
+      "ok": true
+    },
+    {
+      "name": "C11 the diff says the mixed tag is added to all",
+      "ok": true
+    },
+    {
+      "name": "C12 batch request lists every displayed path; data counted by hash",
+      "ok": true,
+      "detail": {
+        "paths": 4,
+        "uniq": 3
+      }
+    },
+    {
+      "name": "C13 selected rows hidden by the filter are excluded with a reason",
+      "ok": true
+    },
+    {
+      "name": "C14 read-only disables editing with a reason",
+      "ok": true
+    },
+    {
+      "name": "C* embedded metadata and paths unchanged by every save path",
+      "ok": true
+    },
+    {
+      "name": "X narrow three: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow three: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow three: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow type-2015: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow type-2015: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow type-2015: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow nine-sheet: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow nine-sheet: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow nine-sheet: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow detail: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow detail: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow detail: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow edit: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow edit: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow edit: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow batch-menu: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow batch-menu: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow batch-menu: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow stale: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow stale: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow stale: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow edit-many: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X narrow edit-many: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X narrow edit-many: touch targets ≥44px",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "N1 details cover the screen on narrow",
+      "ok": true
+    },
+    {
+      "name": "N1 back returns to the same list position and row",
+      "ok": true
+    },
+    {
+      "name": "K edit: with the keyboard up, Save stays on screen",
+      "ok": true,
+      "detail": {
+        "save": 550,
+        "add": 151,
+        "h": 560
+      }
+    },
+    {
+      "name": "K edit-many-find: with the keyboard up, Save stays on screen",
+      "ok": true,
+      "detail": {
+        "save": 550,
+        "add": 151,
+        "h": 560
+      }
+    },
+    {
+      "name": "K stale: with the keyboard up, Save stays on screen",
+      "ok": true,
+      "detail": {
+        "save": 550,
+        "add": 151,
+        "h": 560
+      }
+    },
+    {
+      "name": "K type-anison: suggestions fit above the keyboard",
+      "ok": true,
+      "detail": {
+        "bottom": 330.75,
+        "h": 560,
+        "n": 3
+      }
+    },
+    {
+      "name": "X 200% three: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% three: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% type-2015: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% type-2015: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% nine-sheet: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% nine-sheet: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% detail: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% detail: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% edit: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% edit: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% batch-menu: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% batch-menu: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "X 200% stale: every visible control has a name",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "X 200% stale: no horizontal overflow",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "detail": []
+    }
+  ]
+}

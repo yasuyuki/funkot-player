@@ -1,0 +1,326 @@
+[
+  {
+    "set": "desktop",
+    "name": "「2015」入力中",
+    "old": {
+      "controls": 25,
+      "chars": 727,
+      "kindWords": 5,
+      "rowTop": 695,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 13,
+      "chars": 326,
+      "kindWords": 1,
+      "rowTop": 170,
+      "titleW": 743
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "3条件AND",
+    "old": {
+      "controls": 37,
+      "chars": 803,
+      "kindWords": 4,
+      "rowTop": 218,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 33,
+      "chars": 567,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 743
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "9条件",
+    "old": {
+      "controls": 32,
+      "chars": 648,
+      "kindWords": 4,
+      "rowTop": 218,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 35,
+      "chars": 577,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 743
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "9条件の管理面",
+    "old": {
+      "controls": 73,
+      "chars": 957,
+      "kindWords": 7,
+      "rowTop": 740,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 48,
+      "chars": 805,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 743
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "曲の詳細",
+    "old": {
+      "controls": 43,
+      "chars": 966,
+      "kindWords": 7,
+      "rowTop": -62,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 41,
+      "chars": 644,
+      "kindWords": 0,
+      "rowTop": 218,
+      "titleW": 655
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "単曲のタグ編集（＋1−1）",
+    "old": {
+      "controls": 53,
+      "chars": 1171,
+      "kindWords": 9,
+      "rowTop": -62,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 43,
+      "chars": 668,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 655
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "大量タグの編集（#173は46件、新案は114件）",
+    "old": {
+      "controls": 67,
+      "chars": 1070,
+      "kindWords": 10,
+      "rowTop": 218,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 63,
+      "chars": 870,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 655
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "複数曲の一括編集",
+    "old": {
+      "controls": 64,
+      "chars": 1213,
+      "kindWords": 6,
+      "rowTop": 218,
+      "titleW": 672
+    },
+    "new": {
+      "controls": 52,
+      "chars": 621,
+      "kindWords": 0,
+      "rowTop": 282,
+      "titleW": 607
+    }
+  },
+  {
+    "set": "desktop",
+    "name": "競合→再読込後",
+    "old": {
+      "controls": 53,
+      "chars": 1210,
+      "kindWords": 9,
+      "rowTop": -62,
+      "titleW": 724
+    },
+    "new": {
+      "controls": 44,
+      "chars": 718,
+      "kindWords": 1,
+      "rowTop": 218,
+      "titleW": 655
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "「2015」入力中",
+    "old": {
+      "controls": 41,
+      "chars": 737,
+      "kindWords": 1,
+      "rowTop": 158,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 13,
+      "chars": 264,
+      "kindWords": 0,
+      "rowTop": 158,
+      "titleW": 324
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "3条件AND",
+    "old": {
+      "controls": 31,
+      "chars": 508,
+      "kindWords": 0,
+      "rowTop": 210,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 29,
+      "chars": 488,
+      "kindWords": 0,
+      "rowTop": 210,
+      "titleW": 324
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "9条件",
+    "old": {
+      "controls": 26,
+      "chars": 345,
+      "kindWords": 0,
+      "rowTop": 210,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 29,
+      "chars": 485,
+      "kindWords": 0,
+      "rowTop": 210,
+      "titleW": 324
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "9条件の管理面",
+    "old": {
+      "controls": 70,
+      "chars": 757,
+      "kindWords": 3,
+      "rowTop": 158,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 21,
+      "chars": 291,
+      "kindWords": 0,
+      "rowTop": null,
+      "titleW": null
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "曲の詳細",
+    "old": {
+      "controls": 29,
+      "chars": 536,
+      "kindWords": 3,
+      "rowTop": -5,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 11,
+      "chars": 150,
+      "kindWords": 0,
+      "rowTop": null,
+      "titleW": null
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "単曲のタグ編集（＋1−1）",
+    "old": {
+      "controls": 39,
+      "chars": 741,
+      "kindWords": 5,
+      "rowTop": -5,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 13,
+      "chars": 174,
+      "kindWords": 1,
+      "rowTop": null,
+      "titleW": null
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "大量タグの編集（#173は46件、新案は114件）",
+    "old": {
+      "controls": 55,
+      "chars": 678,
+      "kindWords": 6,
+      "rowTop": 210,
+      "titleW": 320
+    },
+    "new": {
+      "controls": 21,
+      "chars": 231,
+      "kindWords": 1,
+      "rowTop": null,
+      "titleW": null
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "複数曲の一括編集",
+    "old": {
+      "controls": 55,
+      "chars": 891,
+      "kindWords": 2,
+      "rowTop": 269,
+      "titleW": 276
+    },
+    "new": {
+      "controls": 14,
+      "chars": 125,
+      "kindWords": 0,
+      "rowTop": null,
+      "titleW": null
+    }
+  },
+  {
+    "set": "narrow",
+    "name": "競合→再読込後",
+    "old": {
+      "controls": 39,
+      "chars": 780,
+      "kindWords": 5,
+      "rowTop": -5,
+      "titleW": 330
+    },
+    "new": {
+      "controls": 14,
+      "chars": 224,
+      "kindWords": 1,
+      "rowTop": null,
+      "titleW": null
+    }
+  }
+]
