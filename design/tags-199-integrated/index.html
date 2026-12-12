@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Funkot — One Entry Liner（#199 統合候補）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- context kept from Overprint Liner (#170): mark and tabs. Not part of the #199 scope. -->
+  <header class="top">
+    <div class="mark" aria-hidden="true"><span>F</span><span>k</span></div>
+    <nav class="tabs" aria-label="画面">
+      <a class="tab" aria-current="page" href="#">ライブラリ</a>
+      <a class="tab" href="#">再生待ち</a>
+      <a class="tab" href="#">プレイリスト</a>
+    </nav>
+  </header>
+
+  <main class="main" id="main">
+    <div class="query" id="query">
+      <div class="entry" id="entryWrap">
+        <label class="entry-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>
+          <input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search"
+            placeholder="曲名・アーティスト・年・タグで探す" aria-label="曲名・アーティスト・年・タグで探す"
+            role="combobox" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false">
+          <kbd class="hint-key" aria-hidden="true">/</kbd>
+        </label>
+        <div class="pop suggest" id="suggest" role="listbox" aria-label="検索の候補" hidden></div>
+      </div>
+      <div class="line" id="line" hidden></div>
+      <div class="notice" id="notice" hidden></div>
+    </div>
+    <section class="pop sheet" id="sheet" role="dialog" aria-modal="false" aria-labelledby="sheetTitle" hidden></section>
+
+    <section class="results" id="results" aria-label="曲の一覧">
+      <div class="results-bar" id="resultsBar"></div>
+      <div class="selbar" id="selbar" hidden></div>
+      <ol class="rows" id="rows" aria-label="曲"></ol>
+      <div class="rows-empty" id="empty" hidden></div>
+      <div class="more" id="more"></div>
+    </section>
+  </main>
+
+  <!-- right column: the add-to dock (out of scope, static) or, in its place, the track panel -->
+  <aside class="side" id="side"></aside>
+
+  <footer class="now" aria-label="再生中">
+    <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+    <div class="now-text"><b>月面行進曲 (180 Mix)</b> <span>夜行性ペンギン</span></div>
+    <div class="now-bar" aria-hidden="true"><i style="width:32%"></i></div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <div class="vh" id="live" aria-live="polite"></div>
+</div>
+
+<div class="demo" id="demo" role="region" aria-label="試作の操作（製品の画面ではない）">
+  <button type="button" id="demoToggle" aria-expanded="false" aria-controls="demoBody">試作</button>
+  <div class="demo-body" id="demoBody">
+    <label>状態 <select id="demoScn" aria-label="状態を開く"></select></label>
+    <label>次の保存 <select id="demoNext" aria-label="次の保存の結果">
+      <option value="ok">成功</option>
+      <option value="persist_failed">書込失敗</option>
+      <option value="busy">別の保存中</option>
+      <option value="stale_revision">他で更新</option>
+      <option value="identity_changed">ファイル差替</option>
+      <option value="store_read_only">読取専用</option>
+    </select></label>
+    <label><input type="checkbox" id="demoProposal"> 未決の提案：年は「どれか」</label>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="service.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

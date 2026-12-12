@@ -1,0 +1,745 @@
+{
+ "passed": 108,
+ "total": 108,
+ "results": [
+  {
+   "area": "search",
+   "name": "/ focuses the one entry",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "2015 offers a year and a same-named tag as separate options",
+   "ok": true,
+   "detail": [
+    "制作年 2015年、ライブラリ全体で1,066曲",
+    "タグ 2015、ライブラリ全体で22曲",
+    "タグ イベント#2015、ライブラリ全体で8曲",
+    "文字 「2015」を含む、ライブラリ全体で2曲"
+   ]
+  },
+  {
+   "area": "search",
+   "name": "option counts match the library (year / tag)",
+   "ok": true,
+   "detail": {
+    "nYear": 1066,
+    "nTag": 22
+   }
+  },
+  {
+   "area": "search",
+   "name": "same-name note says they are different conditions",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "no AND/OR, pause or NOT control by default",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "Enter takes the year (the first option)",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "with a condition set, an option shows library total and 'adds to' count separately",
+   "ok": true,
+   "detail": "タグ 日本人トラックメーカー、ライブラリ全体で601曲、足すと85曲"
+  },
+  {
+   "area": "search",
+   "name": "3-condition AND by typing and Enter x3 (6 actions)",
+   "ok": true,
+   "detail": [
+    "year:2015",
+    "tag:日本人トラックメーカー",
+    "tag:アニソンremix"
+   ]
+  },
+  {
+   "area": "search",
+   "name": "3-condition AND count matches the contract",
+   "ok": true,
+   "detail": {
+    "got": 63,
+    "n3": 63
+   }
+  },
+  {
+   "area": "search",
+   "name": "a near-spelling is offered as a different tag, labelled 似た名前",
+   "ok": true,
+   "detail": [
+    "タグ 日本人トラックメーカー、条件にあります",
+    "タグ 日本人トラックメイカー、ライブラリ全体で4曲、足すと0曲、似た名前の別のタグ",
+    "文字 「日本人トラックメ」を含む、一致する曲名・アーティストはありません"
+   ]
+  },
+  {
+   "area": "search",
+   "name": "Pop / POP are one tag (ASCII fold, Tag::key) with one option",
+   "ok": true,
+   "detail": [
+    "タグ POP、ライブラリ全体で614曲、足すと3曲"
+   ]
+  },
+  {
+   "area": "search",
+   "name": "one click on x removes a condition",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "undo restores the removed condition in place",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "9 conditions: the line keeps one row's height",
+   "ok": true,
+   "detail": {
+    "lineH3": 40,
+    "lineH9": 40
+   }
+  },
+  {
+   "area": "search",
+   "name": "9 conditions: the list starts at the same y",
+   "ok": true,
+   "detail": {
+    "top3": 216,
+    "top9": 216
+   }
+  },
+  {
+   "area": "search",
+   "name": "9 conditions: overflow is said as 'ほか N件'",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "opener is marked while OR is active",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "conditions sheet lists all 9",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "join choices show counts from the contract",
+   "ok": true,
+   "detail": {
+    "nAll": 0,
+    "nAny": 4446
+   }
+  },
+  {
+   "area": "search",
+   "name": "switching to all gives the contract count",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "yearUnset is an extra AND that excludes pending metadata",
+   "ok": true,
+   "detail": {
+    "got": 0,
+    "nUn": 0
+   }
+  },
+  {
+   "area": "search",
+   "name": "Esc closes the sheet and returns focus to its opener",
+   "ok": true
+  },
+  {
+   "area": "data",
+   "name": "search never touches embedded metadata or paths",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "two years with AND: the 0 is explained (one year per track)",
+   "ok": true,
+   "detail": "制作年は1曲に1つなので、2014年と2015年を両方満たす曲はありません。\n\n2015年だけ残す85曲\nつなぎ方を「どれか1つ」にする2,511曲"
+  },
+  {
+   "area": "search",
+   "name": "relaxing gives the promised count",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "the year-OR proposal is labelled as not current behaviour",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "yearUnset says how many pending tracks are left out",
+   "ok": true
+  },
+  {
+   "area": "search",
+   "name": "no page errors",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "detail",
+   "name": "opening a row focuses the track title",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "the list's title column stays wide (>= 85% of before, >= 560px)",
+   "ok": true,
+   "detail": {
+    "wTitle0": 722,
+    "wTitle1": 650
+   }
+  },
+  {
+   "area": "detail",
+   "name": "the panel takes the dock's column (no third column)",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "the add target stays visible in the panel head",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "first layer has title, artist, duration, format, year and tags",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "first layer does not show tag origins",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "same-name file with different content is named, tags separate",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "tags are text to read, not controls",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "second layer has path, origins and year candidates",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "Esc returns to the same row with the same conditions",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "right-click offers 'タグと年を編集' (secondary row action menu)",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "Esc closes the row menu and keeps the row focused",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "editing opens with focus in the one tag field",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "no per-tag remove buttons spread over the page: one toggle per tag",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "the change line shows +コール and −Pop before saving",
+   "ok": true,
+   "detail": "保存する変更 2件\n\n+\n追加\nコール\n−\n外す\nPop\n\nファイルにあるタグを外しても、音源ファイルは書き換えません。このプレイヤーの分類からだけ外します。\n\n保存先：このプレイヤーのタグ記録。"
+  },
+  {
+   "area": "edit",
+   "name": "removing a file tag says the audio file is not rewritten",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "request has frozen target, revision and a patch (not a replacement)",
+   "ok": true,
+   "detail": {
+    "targets": [
+     {
+      "path": "D:/Music/Funkot/ねこまたドライブ/放課後シグナル (Funkot Remix).mp3",
+      "expected_hash": "h0000014c5e3"
+     }
+    ],
+    "expected_revision": "r1",
+    "patch": {
+     "add": [
+      "コール"
+     ],
+     "remove": [
+      "Pop"
+     ]
+    }
+   }
+  },
+  {
+   "area": "edit",
+   "name": "after save: コール added, Pop suppressed (file value kept in the file)",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "save success is announced with what changed",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "after save the panel is back on the same track's detail",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "a suppressed file tag is restored by an explicit add",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "Esc discards the draft but offers 戻す",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "戻す brings the draft back",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "a 129-character tag is refused with the limit",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "114 tags: the editor shows at most 24 plus changes at first",
+   "ok": true,
+   "detail": 24
+  },
+  {
+   "area": "edit",
+   "name": "the same field filters the 114 tags",
+   "ok": true,
+   "detail": [
+    "Retro Funkot\n×",
+    "Retro House\n×",
+    "Retro Breaks\n×",
+    "Retro Disco\n×",
+    "Retro Bass\n×",
+    "Retro Pop\n×",
+    "Retro Rave\n×",
+    "Retro Groove\n×",
+    "Retro Dangdut\n×",
+    "Retro Koplo\n×",
+    "Retro Remix\n×",
+    "Retro Edit\n×",
+    "Retro Bootleg\n×",
+    "Retro Mashup\n×"
+   ]
+  },
+  {
+   "area": "edit",
+   "name": "'変更だけ' shows only pending changes",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "the 128-tag limit blocks the next add with a reason",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "a conflicting file year explains that auto gives no year",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "choosing a candidate sets the year; change line shows old → new",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "a future year is refused",
+   "ok": true
+  },
+  {
+   "area": "edit",
+   "name": "year save sends year_change set",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "persist_failed keeps the draft and writes nothing",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "retry after persist_failed saves",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "busy keeps the draft and offers retry",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "stale_revision blocks Save until reload",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "reload shows what changed elsewhere and keeps the draft",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "save after reload uses the new revision and keeps the other change",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "identity_changed blocks Save and applies nothing to either file",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "after identity_changed the row stays in the list for return",
+   "ok": true
+  },
+  {
+   "area": "safety",
+   "name": "store_read_only stops editing with a reason",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "hidden selection and unresolved identity are left out, with the reason",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "copies count once: 4 tracks, 3 stored records",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "targets stay fixed when the search changes",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "year starts as '変えない'",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "a mixed tag opens a menu: all / remove from all / keep",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "the change line says how many tracks gain it",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "batch request: 4 frozen targets, add Pop",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "changed counts stored records (hashes), not rows",
+   "ok": true,
+   "detail": {
+    "snapshot": null,
+    "changed": 2,
+    "no_op": 1
+   }
+  },
+  {
+   "area": "batch",
+   "name": "the copy shares the saved tag",
+   "ok": true
+  },
+  {
+   "area": "batch",
+   "name": "no-op has its own notice",
+   "ok": true
+  },
+  {
+   "area": "detail",
+   "name": "no page errors",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "data",
+   "name": "after several saves, embedded metadata (genres, candidates) is unchanged",
+   "ok": true
+  },
+  {
+   "area": "a11y",
+   "name": "every visible control has an accessible name (12 states)",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "a11y",
+   "name": "keyboard order in the editor reaches chips, year and Save",
+   "ok": true,
+   "detail": [
+    "コール の追加を取り消す",
+    "Pop を戻す",
+    "Funkot を外す",
+    "日本人トラックメーカー を外す",
+    "アニソンremix を外す",
+    "変える",
+    "やめる",
+    "保存",
+    "状態を開く",
+    "次の保存の結果",
+    "",
+    "Fk\n    \n      ライブラリ\n",
+    "ライブラリ",
+    "再生待ち"
+   ]
+  },
+  {
+   "area": "touch",
+   "name": "touch targets are at least 44px (15 states)",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "touch",
+   "name": "no horizontal overflow at 412px (15 states)",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "touch",
+   "name": "narrow detail is full screen",
+   "ok": true
+  },
+  {
+   "area": "touch",
+   "name": "back from detail/edit/save returns to the same row and scroll position",
+   "ok": true,
+   "detail": {
+    "sc0": 400,
+    "sc1": 400
+   }
+  },
+  {
+   "area": "touch",
+   "name": "narrow condition line is one button with the whole sentence as its name",
+   "ok": true
+  },
+  {
+   "area": "touch",
+   "name": "removing on a phone takes two taps (line → x)",
+   "ok": true
+  },
+  {
+   "area": "touch",
+   "name": "no page errors",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "short",
+   "name": "edit: Save is on screen at 412x560",
+   "ok": true,
+   "detail": {
+    "x": 330,
+    "y": 502,
+    "width": 66,
+    "height": 48
+   }
+  },
+  {
+   "area": "short",
+   "name": "edit-typing: Save is on screen at 412x560",
+   "ok": true,
+   "detail": {
+    "x": 330,
+    "y": 502,
+    "width": 66,
+    "height": 48
+   }
+  },
+  {
+   "area": "short",
+   "name": "stale: Save is on screen at 412x560",
+   "ok": true,
+   "detail": {
+    "x": 330,
+    "y": 502,
+    "width": 66,
+    "height": 48
+   }
+  },
+  {
+   "area": "short",
+   "name": "batch-changes: Save is on screen at 412x560",
+   "ok": true,
+   "detail": {
+    "x": 292.578125,
+    "y": 502,
+    "width": 103.421875,
+    "height": 48
+   }
+  },
+  {
+   "area": "short",
+   "name": "edit-year: Save is on screen at 412x560",
+   "ok": true,
+   "detail": {
+    "x": 330,
+    "y": 502,
+    "width": 66,
+    "height": 48
+   }
+  },
+  {
+   "area": "short",
+   "name": "suggestions fit above a 560px keyboard-shortened viewport",
+   "ok": true,
+   "detail": {
+    "x": 16,
+    "y": 114,
+    "width": 380,
+    "height": 245.5
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px three: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px nine-sheet: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px detail: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px edit: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px batch-changes: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "412px stale-reloaded: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px three: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px nine-sheet: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px detail: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px edit: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px batch-changes: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  },
+  {
+   "area": "text200",
+   "name": "1280px stale-reloaded: no horizontal overflow, Save reachable",
+   "ok": true,
+   "detail": {
+    "over": 0,
+    "saveOk": true
+   }
+  }
+ ]
+}
