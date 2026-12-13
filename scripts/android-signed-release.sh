@@ -221,6 +221,8 @@ cmd_build() {
 
     require_official_core "$player"
     ./scripts/check-release-invariants.sh
+    # The fast-forward above can change package-lock.json; node_modules must follow it.
+    ./dev.sh npm ci
     ./dev.sh npx tauri android build --apk --target aarch64
     [ -f "$APK_REL" ] || die "signed APK not produced (unsigned-only cannot be installed)"
 
