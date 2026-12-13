@@ -20,7 +20,7 @@ const snapshot = { tracks: {
 } };
 const matched = (index, f) => rows.filter((r) => matchesTagFilter(index, r.path, f)).map((r) => r.path);
 
-test("A-E truth table uses one global all/any set", () => {
+test("A-E truth table: years join with OR, then all/any with the tags (#199)", () => {
   const index = buildTagIndex(rows, snapshot);
   assert.deepEqual(matched(index, filter(["year:2024", "tag:funkot"])), ["A"]);
   assert.deepEqual(matched(index, filter(["year:2024", "tag:funkot"], "any")), ["A", "B", "C", "D"]);
@@ -28,7 +28,12 @@ test("A-E truth table uses one global all/any set", () => {
   assert.deepEqual(matched(index, filter([], "all", true)), ["D", "E"]);
   assert.deepEqual(matched(index, filter()), ["A", "B", "C", "D", "E"]);
   assert.deepEqual(matched(index, filter([], "any")), ["A", "B", "C", "D", "E"]);
-  assert.deepEqual(matched(index, filter(["year:2023", "year:2024"])), []);
+  assert.deepEqual(matched(index, filter(["year:2023", "year:2024"])), ["A", "B", "C"]);
+  assert.deepEqual(matched(index, filter(["year:2023", "year:2024", "tag:funkot"])), ["A", "B"]);
+  assert.deepEqual(matched(index, filter(["year:2023", "year:2024", "tag:funkot", "tag:配信候補"])), ["A"]);
+  assert.deepEqual(matched(index, filter(["year:2023", "tag:pop"], "any")), ["B", "C"]);
+  assert.deepEqual(matched(index, filter(["year:2023", "year:2024"], "all", true)), []);
+  assert.deepEqual(matched(index, filter(["year:2023", "tag:funkot"], "any", true)), ["D"]);
   assert.deepEqual(matched(index, filter(["year:2023", "year:2024"], "any")), ["A","B","C"]);
   assert.deepEqual(matched(index, filter(["year:2024"], "any", true)), []);
 });
