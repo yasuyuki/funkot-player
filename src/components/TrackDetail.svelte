@@ -10,6 +10,7 @@
   import { tagEditorSession } from "../lib/tag-editor.svelte";
   import FavoriteButton from "./FavoriteButton.svelte";
   import NearFeedback from "./NearFeedback.svelte";
+  import { fileFormat, rowMarks } from "../lib/row-marks";
 
   let { path }: { path: string } = $props();
   let t = $derived(i18n.t);
@@ -17,6 +18,7 @@
   let tagState = $derived(row?.content_hash && store.trackTags?.tracks[path]?.content_hash === row.content_hash ? store.trackTags.tracks[path] : null);
   let year = $derived(tagState?.effective.find((tag) => tag.kind === "year") ?? null);
   let tags = $derived(tagState?.effective.filter((tag) => tag.kind === "tag") ?? []);
+  let namesakes = $derived(row ? (rowMarks(store.libraryList).get(row.path)?.sameName ?? 0) : 0);
   let copies = $derived(row?.content_hash ? store.libraryList.filter((r) => r.content_hash === row!.content_hash).length : 0);
   let showAll = $state(false);
   const FEW = 8;
@@ -69,18 +71,13 @@
     <h2 id="track-detail-title" tabindex="-1">{row.title || store.relName(row.path)}</h2>
     <p class="artist">{row.artist || t.noLabel}{#if store.isNewArrival(row.path)} <span class="new-badge">NEW</span>{/if}</p>
 
-    <div class="actions">
-      <button type="button" class="primary edit" onclick={edit}>{t.detailEdit}</button>
-      <button type="button" class="add" disabled={busy || gated || !store.canAddToSource} onclick={add}>{t.detailAdd(store.destinationLabel || t.playlistNormal)}</button>
-      <FavoriteButton path={row.path} contentHash={row.content_hash} title={row.title} />
-    </div>
-    <NearFeedback at="detail" />
-
-    <dl class="facts">
-      <div><dt>{t.detailDuration}</dt><dd>{clock(row.duration_secs)}</dd></div>
-      <div><dt>{t.detailYear}</dt><dd>{year ? t.searchYearValue(year.value) : t.tagUnset}{#if yearSource()} <small>{yearSource()}</small>{/if}</dd></div>
-    </dl>
-    {#if copies > 1}<p class="hint">{t.detailCopies(copies)}</p>{/if}
+    <p class="facts summary">
+      <span><span class="sr-only">{t.detailDuration}{" "}</span>{clock(row.duration_secs)}</span>
+      {#if fileFormat(row.path)}<span>{fileFormat(row.path)}</span>{/if}
+      <span><span class="sr-only">{t.detailYear}{" "}</span>{year ? t.searchYearValue(year.value) : t.tagUnset}{#if yearSource()}{" "}<small>{yearSource()}</small>{/if}</span>
+    </p>
+    {#if namesakes > 1}<p class="note">{t.detailNamesakes(namesakes - 1)}</p>{/if}
+    {#if copies > 1}<p class="note">{t.detailCopies(copies)}</p>{/if}
 
     <section aria-labelledby="track-detail-tags">
       <h3 id="track-detail-tags">{t.detailTags}</h3>
@@ -95,6 +92,13 @@
         <button type="button" class="quiet more" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? t.detailFewerTags : t.detailMoreTags(tags.length - FEW)}</button>
       {/if}
     </section>
+
+    <div class="actions">
+      <button type="button" class="primary edit" onclick={edit}>{t.detailEdit}</button>
+      <button type="button" class="add" disabled={busy || gated || !store.canAddToSource} onclick={add}>{t.detailAdd(store.destinationLabel || t.playlistNormal)}</button>
+      <FavoriteButton path={row.path} contentHash={row.content_hash} title={row.title} />
+    </div>
+    <NearFeedback at="detail" />
 
     <details class="tech">
       <summary>{t.detailTech}</summary>
@@ -116,7 +120,11 @@
   p { margin: 0; overflow-wrap: anywhere; }
   .artist { color: var(--color-text-dim); }
   .new-badge { font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.35rem; border-radius: var(--radius-sm); background: var(--color-new-arrival-badge-bg); color: var(--color-new-arrival-badge-text); }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+  .facts.summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xs) var(--space-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .summary small { font-weight: 400; }
+  .note { padding: var(--space-sm) var(--space-md); border-radius: var(--radius-field); background: var(--color-hover-bg); font-size: var(--font-size-sm); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); padding-block: var(--space-sm); border-bottom: 1px solid var(--color-border); }
+  .actions > button { min-height: max(var(--control-target), 2.5rem); padding-inline: var(--space-lg); font-size: var(--font-size-md); }
   .add { flex: 0 1 auto; text-align: center; background: transparent; border: 1.5px solid var(--color-text); font-weight: 700; }
   .add:disabled { background: var(--color-transport-disabled-bg); color: var(--color-transport-disabled-text); }
   .facts { display: grid; gap: var(--space-xs); margin: 0; }
@@ -125,7 +133,6 @@
   dd { flex: 1 1 8em; margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .file { font-size: var(--font-size-sm); }
   small, .hint { font-size: var(--font-size-sm); color: var(--color-text-dim); }
-  dd small { margin-inline-start: 0.25em; }
   .tags { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-xs); margin: 0 0 var(--space-xs); padding: 0; }
   .tag { text-align: start; background: var(--color-hover-bg); border-color: transparent; }
   .tag:hover:not(:disabled) { background: var(--color-pressed-bg); border-color: transparent; }

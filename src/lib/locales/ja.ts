@@ -481,6 +481,7 @@ export const ja: Messages = {
   detailFewerTags: "表示を減らす",
   detailEdit: "タグと制作年を編集",
   detailAdd: (destination) => `${destination}に追加`,
+  detailNamesakes: (count) => `同じ名前の別のファイルが ${count}件あります。タグは別々です。`,
   detailCopies: (count) => `同じ音源のコピー ${count}件は、タグを共有します。`,
   detailTech: "ファイルと解析",
   detailFile: "ファイル",

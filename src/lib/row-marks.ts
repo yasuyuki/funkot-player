@@ -5,7 +5,7 @@ export type RowMark = { format: string; sameName: number; sameContent: number };
 
 type Row = { path: string; title: string; artist: string; content_hash: string | null };
 
-function format(path: string): string {
+export function fileFormat(path: string): string {
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toUpperCase() : "";
@@ -27,7 +27,7 @@ export function rowMarks(rows: readonly Row[]): Map<string, RowMark> {
       const others = group.filter((other) => other !== row && (!row.content_hash || other.content_hash !== row.content_hash));
       const sameName = others.length > 0 ? others.length + 1 : 0;
       const sameContent = row.content_hash ? byHash.get(row.content_hash)! : 0;
-      if (sameName > 0 || sameContent > 1) marks.set(row.path, { format: format(row.path), sameName, sameContent: sameContent > 1 ? sameContent : 0 });
+      if (sameName > 0 || sameContent > 1) marks.set(row.path, { format: fileFormat(row.path), sameName, sameContent: sameContent > 1 ? sameContent : 0 });
     }
   }
   return marks;

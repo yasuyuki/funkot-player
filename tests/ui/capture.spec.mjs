@@ -191,7 +191,8 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await library.getByRole("button", { name: /^Midnight on the coast/ }).click();
   const panel = page.locator("aside.track-panel");
   await expect(panel.getByRole("heading", { name: /^Midnight on the coast/ })).toBeFocused();
-  await expect(panel.getByText("4:17", { exact: true })).toBeVisible();
+  await expect(panel.locator(".summary")).toBeVisible();
+  await expect(panel.locator(".summary")).toContainText("Length 4:17");
   await capture("detail");
   await panel.getByRole("button", { name: "Edit tags and year", exact: true }).click();
   await expect(panel.getByRole("heading", { name: /^Edit tags: Midnight/ })).toBeVisible();

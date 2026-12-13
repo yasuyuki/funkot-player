@@ -483,6 +483,7 @@ export const id: Messages = {
   detailFewerTags: "Tampilkan lebih sedikit",
   detailEdit: "Ubah tag dan tahun",
   detailAdd: (destination) => `Tambahkan ke ${destination}`,
+  detailNamesakes: (count) => `File lain dengan nama yang sama: ${count}. Tagnya terpisah.`,
   detailCopies: (count) => `${count} salinan audio ini berbagi tag yang sama.`,
   detailTech: "File dan analisis",
   detailFile: "File",

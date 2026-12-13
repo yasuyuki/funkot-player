@@ -491,6 +491,7 @@ export const en = {
   detailFewerTags: "Show fewer",
   detailEdit: "Edit tags and year",
   detailAdd: (destination: string) => `Add to ${destination}`,
+  detailNamesakes: (count: number) => `Another file with the same name: ${count}. Its tags are separate.`,
   detailCopies: (count: number) => `${count} copies of this audio share the same tags.`,
   detailTech: "File and analysis",
   detailFile: "File",
