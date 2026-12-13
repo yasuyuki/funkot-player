@@ -128,17 +128,18 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 
 24 曲の fixture を Chromium で測った値である（`tests/ui/density.spec.mjs`）。Pixel 8 Pro 実機では測っていない。
 
-| 幅 | Library の開始位置 | 見える行 | 改修前 |
-|---|---|---|---|
-| desktop 1280×900 | 88px | 19 行 | 474px、6 行 |
-| narrow 412×915 | 116px | 14 行 | 544px、5 行 |
+| 幅 | Library の開始位置 | 見える行 | #141 | 改修前 |
+|---|---|---|---|---|
+| desktop 1280×900 | 178px | 10 行 | 88px、19 行 | 474px、6 行 |
+| narrow 412×915 | 263px | 7 行 | 116px、14 行 | 544px、5 行 |
+
+#201 で One Entry Liner の 2 行の行と大きな件数表示に替えたため、#141 より行数が減った。
 
 画面は上端のナビ 1 行、pane ごとにスクロールする作業領域、下端の再生バーでできている
-（`src/App.svelte`、`src/components/PlaybackBar.svelte`）。再生バーは再生モードと編集モードの
-両方に出るので、開始・一時停止・次の曲・フラグはどの画面からも 1 回で押せる。
+（`src/App.svelte`、`src/components/PlaybackBar.svelte`）。再生バーはどの画面にも出るので、開始・一時停止・次の曲・フラグはどの画面からも 1 回で押せる。
 操作部の寸法は入力の種類で決まり、マウスで 28px、指で 44px である（`docs/adr/0001-control-size-follows-input-kind.md`）。
 
-モード切替はナビの左端、モード内のタブはその隣にある。FlaggedDetail からの戻りは `backToList` で、
+ナビは Fk、ライブラリ・再生待ち・プレイリストの 3 タブ、⋯ メニューで、再生の履歴とつなぎの調整は ⋯ から開き「ライブラリに戻る」で返る（#201）。FlaggedDetail からの戻りは `backToList` で、
 どの画面からも上位へ返る道がある。
 
 ### 項目8/9 はエンジン案件

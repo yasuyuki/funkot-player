@@ -6,6 +6,10 @@ Funkot Player's main job is helping people find a track, judge it, and play or a
 
 The screen has three bands: one navigation row at the top, the work area, and the playback bar at the bottom. The page itself never scrolls. The work area is divided into panes that scroll separately; the width decides how many panes are shown, and the navigation tabs switch the ones that do not fit. Tabs and pane columns switch at the same width, measured on the whole shell.
 
+The navigation row holds the Fk mark, three tabs and the ⋯ menu. The tabs are Library, Up next and Playlists. Play history and Adjust transitions are rare, so they open from the ⋯ menu as full screens with a way back to the library. On a wide screen the add-target dock stands beside the library and names where ＋ adds a track; opening a track replaces the dock with the track panel.
+
+The palette is the Liner one: ink on light paper by default, with a dark variant. Pink marks the current or selected thing, and menus and pickers get an ink outline with a pink offset shadow. Headings use the display font and text uses Zen Kaku Gothic New, both bundled.
+
 A change that adds permanent height outside the lists shows the `tests/ui/density.spec.mjs` measurement before and after.
 
 ## Size follows the input kind
@@ -26,7 +30,7 @@ Classify an action by how often it is needed and what it acts on. Each class has
 
 | Class | Examples | Place |
 |---|---|---|
-| Needed at any time | start, pause, next track, flag | The playback bar: same position in every mode, one press |
+| Needed at any time | start, pause, next track, flag | The playback bar: same position on every screen, one press |
 | Main row action | add | One control at the end of the row, pressed directly |
 | Secondary row action | favorite, label, edit tags | The most used one on the row; the rest in the long-press and right-click menu |
 | Acts on the selection | move up, move down, remove, add several | An operation area shown only while something is selected |

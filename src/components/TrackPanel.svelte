@@ -58,12 +58,12 @@
 
 <style>
   /* One scroller for the head and the content: with large text the head alone can fill the panel. */
-  .track-panel { box-sizing: border-box; min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-md); background: var(--color-bg); }
-  .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); padding: var(--space-sm) 0; border-bottom: 1px solid var(--color-border); }
+  .track-panel { box-sizing: border-box; min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: var(--space-md); background: var(--color-side-bg); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-sm); padding: var(--space-sm) var(--space-xl); border-bottom: 1px solid var(--color-border); }
   .back { width: auto; text-align: start; }
   .dest { flex: 1 1 12rem; min-width: 0; display: flex; justify-content: flex-end; }
   /* The panel has room to name the destination in full. */
   .head .dest :global(.source.compact) { max-width: 100%; flex-wrap: wrap; }
   .head .dest :global(.source .choose) { white-space: normal; text-align: start; overflow: visible; }
-  .body { padding: var(--space-sm) 2px var(--space-lg); }
+  .body { padding: var(--space-lg) var(--space-xl); }
 </style>

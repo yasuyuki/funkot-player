@@ -314,8 +314,9 @@
     top: 100%;
     margin-top: var(--space-xs);
     background: var(--color-menu-bg);
-    border: 1px solid var(--color-menu-border);
-    border-radius: var(--radius-sm);
+    border: 1.5px solid var(--color-menu-border);
+    border-radius: var(--radius-field);
+    box-shadow: 4px 4px 0 var(--color-ink-pink);
     padding: var(--space-xs);
     z-index: 10;
     min-width: min(20rem, calc(100vw - 2rem));

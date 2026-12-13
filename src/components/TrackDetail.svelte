@@ -70,7 +70,8 @@
     <p class="artist">{row.artist || t.noLabel}{#if store.isNewArrival(row.path)} <span class="new-badge">NEW</span>{/if}</p>
 
     <div class="actions">
-      <button type="button" class="primary add" disabled={busy || gated || !store.canAddToSource} onclick={add}>{t.detailAdd(store.destinationLabel || t.playlistNormal)}</button>
+      <button type="button" class="primary edit" onclick={edit}>{t.detailEdit}</button>
+      <button type="button" class="add" disabled={busy || gated || !store.canAddToSource} onclick={add}>{t.detailAdd(store.destinationLabel || t.playlistNormal)}</button>
       <FavoriteButton path={row.path} contentHash={row.content_hash} title={row.title} />
     </div>
     <NearFeedback at="detail" />
@@ -93,7 +94,6 @@
       {#if tags.length > FEW}
         <button type="button" class="quiet more" aria-expanded={showAll} onclick={() => (showAll = !showAll)}>{showAll ? t.detailFewerTags : t.detailMoreTags(tags.length - FEW)}</button>
       {/if}
-      <button type="button" class="edit" onclick={edit}>{t.detailEdit}</button>
     </section>
 
     <details class="tech">
@@ -111,13 +111,13 @@
 
 <style>
   .detail { display: grid; gap: var(--space-sm); min-width: 0; }
-  h2 { margin: 0; font-size: var(--font-size-lg); overflow-wrap: anywhere; }
+  h2 { margin: 0; font-size: 1.35rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
   h3 { margin: 0 0 var(--space-xs); font-size: var(--font-size-sm); color: var(--color-text-dim); }
   p { margin: 0; overflow-wrap: anywhere; }
   .artist { color: var(--color-text-dim); }
   .new-badge { font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.35rem; border-radius: var(--radius-sm); background: var(--color-new-arrival-badge-bg); color: var(--color-new-arrival-badge-text); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
-  .add { flex: 1 1 auto; text-align: center; }
+  .add { flex: 0 1 auto; text-align: center; background: transparent; border: 1.5px solid var(--color-text); font-weight: 700; }
   .add:disabled { background: var(--color-transport-disabled-bg); color: var(--color-transport-disabled-text); }
   .facts { display: grid; gap: var(--space-xs); margin: 0; }
   .facts div { display: flex; flex-wrap: wrap; gap: 0 var(--space-sm); }
@@ -127,8 +127,9 @@
   small, .hint { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   dd small { margin-inline-start: 0.25em; }
   .tags { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-xs); margin: 0 0 var(--space-xs); padding: 0; }
-  .tag { text-align: start; }
-  .more, .edit { width: auto; }
+  .tag { text-align: start; background: var(--color-hover-bg); border-color: transparent; }
+  .tag:hover:not(:disabled) { background: var(--color-pressed-bg); border-color: transparent; }
+  .more { width: auto; }
   section { display: grid; justify-items: start; gap: var(--space-xs); }
   .tech summary { cursor: pointer; min-height: var(--control-target); display: flex; align-items: center; }
   .tech[open] { display: grid; gap: var(--space-xs); }

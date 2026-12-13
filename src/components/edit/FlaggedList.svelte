@@ -115,6 +115,8 @@
     flex-wrap: wrap;
     gap: var(--space-sm) var(--space-md);
     align-items: baseline;
+    min-height: calc(var(--row-min) * 1.6);
+    border-color: transparent;
     border-radius: 0;
   }
 
@@ -123,7 +125,8 @@
   }
 
   .title {
-    font-weight: 500;
+    font-size: 1.15rem;
+    font-weight: 700;
   }
 
   .artist {
