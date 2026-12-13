@@ -1,6 +1,6 @@
 {
- "passed": 108,
- "total": 108,
+ "passed": 145,
+ "total": 145,
  "results": [
   {
    "area": "search",
@@ -68,6 +68,25 @@
    }
   },
   {
+   "area": "feedback",
+   "name": "adding a condition says so right under the entry, not in a corner toast",
+   "ok": true,
+   "detail": {
+    "fb3": {
+     "x": 28,
+     "y": 166,
+     "width": 912,
+     "height": 36.25
+    },
+    "q3": {
+     "x": 76,
+     "y": 68,
+     "width": 818,
+     "height": 44
+    }
+   }
+  },
+  {
    "area": "search",
    "name": "a near-spelling is offered as a different tag, labelled 似た名前",
    "ok": true,
@@ -91,6 +110,11 @@
    "ok": true
   },
   {
+   "area": "feedback",
+   "name": "removing shows the result and 元に戻す next to the line",
+   "ok": true
+  },
+  {
    "area": "search",
    "name": "undo restores the removed condition in place",
    "ok": true
@@ -109,8 +133,8 @@
    "name": "9 conditions: the list starts at the same y",
    "ok": true,
    "detail": {
-    "top3": 216,
-    "top9": 216
+    "top3": 258.25,
+    "top9": 258.25
    }
   },
   {
@@ -162,20 +186,105 @@
    "ok": true
   },
   {
-   "area": "search",
-   "name": "two years with AND: the 0 is explained (one year per track)",
+   "area": "years",
+   "name": "2015 or 2016, and both tags: count = 2015 part + 2016 part (contract)",
    "ok": true,
-   "detail": "制作年は1曲に1つなので、2014年と2015年を両方満たす曲はありません。\n\n2015年だけ残す85曲\nつなぎ方を「どれか1つ」にする2,511曲"
+   "detail": {
+    "got": 64,
+    "nYO": 64,
+    "n15": 63,
+    "n16": 1
+   }
   },
   {
-   "area": "search",
-   "name": "relaxing gives the promised count",
+   "area": "years",
+   "name": "the line joins years with または and tags with かつ",
+   "ok": true,
+   "detail": "2015年\nまたは\n2016年\nかつ\n「日本人トラックメーカー」\nかつ\n「アニソンRemix」"
+  },
+  {
+   "area": "years",
+   "name": "the count line says years are 'どれか1つ'",
    "ok": true
   },
   {
-   "area": "search",
-   "name": "the year-OR proposal is labelled as not current behaviour",
+   "area": "years",
+   "name": "global 'どれか1つ' ORs years and tags (contract)",
+   "ok": true,
+   "detail": {
+    "got": 3045,
+    "nYOany": 3045
+   }
+  },
+  {
+   "area": "feedback",
+   "name": "changing the join reports the new count inside the sheet",
    "ok": true
+  },
+  {
+   "area": "pause",
+   "name": "a paused year leaves the result and the promised count is right",
+   "ok": true,
+   "detail": {
+    "got": 63,
+    "nP": 63,
+    "promisedPause": 63
+   }
+  },
+  {
+   "area": "pause",
+   "name": "pausing keeps the condition, its value and its place",
+   "ok": true
+  },
+  {
+   "area": "pause",
+   "name": "the sheet marks it 止めています; the line counts it",
+   "ok": true
+  },
+  {
+   "area": "pause",
+   "name": "focus stays on the toggled control (now 再開)",
+   "ok": true
+  },
+  {
+   "area": "pause",
+   "name": "two paused conditions: neither counts (contract)",
+   "ok": true,
+   "detail": {
+    "got": 85,
+    "nP2": 85
+   }
+  },
+  {
+   "area": "pause",
+   "name": "resuming both gives the original result back",
+   "ok": true
+  },
+  {
+   "area": "pause",
+   "name": "the everyday line hides paused terms (they are listed in the sheet)",
+   "ok": true
+  },
+  {
+   "area": "zero",
+   "name": "0 results offer to pause a condition, with the count it gives",
+   "ok": true,
+   "detail": "この条件に当てはまる曲はありません。\n\n止めた条件は条件の一覧から再開できます。\n\n「Neo Rave」 を止める18曲\n2014年 を止める4曲\nつなぎ方を「どれか1つ」にする1,592曲"
+  },
+  {
+   "area": "zero",
+   "name": "the pause fix gives the promised count and keeps the condition for later",
+   "ok": true,
+   "detail": {
+    "promisedZ": 18,
+    "zK": "tag:neo rave"
+   }
+  },
+  {
+   "area": "zero",
+   "name": "yearUnset with a year: the 0 is explained, not silently dropped",
+   "ok": true,
+   "detail": "「制作年なし」は2015年と同時には満たせません（制作年なしは、つなぎ方にかかわらず「かつ」で効きます）。\n\n止めた条件は条件の一覧から再開できます。\n\n制作年なし を止める85曲\n2015年 を止める23曲\n\n制作年を読み込み中の80曲は含めていません（読み込みが終わると、年がなければ加わります）。"
   },
   {
    "area": "search",
@@ -210,6 +319,69 @@
   {
    "area": "detail",
    "name": "the add target stays visible in the panel head",
+   "ok": true
+  },
+  {
+   "area": "feedback",
+   "name": "detail 再生待ちに追加: the result is right under the button and names the position",
+   "ok": true,
+   "detail": {
+    "ab": {
+     "x": 1068,
+     "y": 406.09375,
+     "width": 137,
+     "height": 40
+    },
+    "af": {
+     "x": 919,
+     "y": 450.09375,
+     "width": 339,
+     "height": 56.5
+    }
+   }
+  },
+  {
+   "area": "feedback",
+   "name": "focus stays on the button after adding",
+   "ok": true
+  },
+  {
+   "area": "width",
+   "name": "the detail opens at about 384px",
+   "ok": true,
+   "detail": 384
+  },
+  {
+   "area": "width",
+   "name": "← widens the detail by 16px per press (keyboard)",
+   "ok": true,
+   "detail": {
+    "side1": 448
+   }
+  },
+  {
+   "area": "width",
+   "name": "End stops where the list keeps its readable width (title column >= 360px)",
+   "ok": true,
+   "detail": {
+    "sideMax": 640,
+    "titleAtMax": 394
+   }
+  },
+  {
+   "area": "width",
+   "name": "Home goes to the narrowest detail",
+   "ok": true
+  },
+  {
+   "area": "width",
+   "name": "dragging the edge 150px left widens the detail by 150px",
+   "ok": true,
+   "detail": 534
+  },
+  {
+   "area": "width",
+   "name": "the chosen width stays while moving between tracks",
    "ok": true
   },
   {
@@ -301,9 +473,17 @@
    "ok": true
   },
   {
-   "area": "edit",
-   "name": "save success is announced with what changed",
-   "ok": true
+   "area": "feedback",
+   "name": "save success is shown in the track's detail, with what changed",
+   "ok": true,
+   "detail": {
+    "sfb": {
+     "x": 769,
+     "y": 393.84375,
+     "width": 489,
+     "height": 36.25
+    }
+   }
   },
   {
    "area": "edit",
@@ -317,13 +497,100 @@
   },
   {
    "area": "edit",
-   "name": "Esc discards the draft but offers 戻す",
+   "name": "Esc discards the draft and says nothing was saved, next to the edit button",
    "ok": true
   },
   {
    "area": "edit",
-   "name": "戻す brings the draft back",
+   "name": "下書きに戻る brings the draft back",
+   "ok": true,
+   "detail": [
+    "夜"
+   ]
+  },
+  {
+   "area": "newtag",
+   "name": "「コー」: existing tags come first, 新しく作る is last and not preselected",
+   "ok": true,
+   "detail": [
+    {
+     "kind": "lib",
+     "name": "コール、533曲で使用、追加",
+     "active": true
+    },
+    {
+     "kind": "new",
+     "name": "新しいタグ「コー」を作って追加",
+     "active": false
+    }
+   ]
+  },
+  {
+   "area": "newtag",
+   "name": "Enter on 「コー」 takes an existing tag, never creates 「コー」",
+   "ok": true,
+   "detail": {
+    "addedB": [
+     "コール"
+    ]
+   }
+  },
+  {
+   "area": "newtag",
+   "name": "the new-tag option says it is a new, separate tag",
    "ok": true
+  },
+  {
+   "area": "newtag",
+   "name": "choosing 新しく作る explicitly creates 「コー」",
+   "ok": true
+  },
+  {
+   "area": "feedback",
+   "name": "the add is confirmed next to the tag field as a draft",
+   "ok": true
+  },
+  {
+   "area": "newtag",
+   "name": "Enter during IME composition adds nothing",
+   "ok": true
+  },
+  {
+   "area": "newtag",
+   "name": "Enter with the list closed reopens the choices instead of adding",
+   "ok": true
+  },
+  {
+   "area": "newtag",
+   "name": "「pop」 matches the existing Pop and offers no new 「pop」",
+   "ok": true,
+   "detail": [
+    "lib:POP、すでに付いています",
+    "lib:Lo-fi Pop、74曲で使用、追加",
+    "lib:Deep Pop、66曲で使用、追加",
+    "lib:Future Pop、65曲で使用、追加",
+    "lib:Acid Pop、65曲で使用、追加",
+    "lib:Hyper Pop、64曲で使用、追加"
+   ]
+  },
+  {
+   "area": "newtag",
+   "name": "メーカー / メイカー are listed side by side, not merged",
+   "ok": true,
+   "detail": [
+    "日本人トラックメーカー、すでに付いています",
+    "日本人トラックメイカー、4曲で使用、追加",
+    "新しいタグ「日本人トラックメ」を作って追加"
+   ]
+  },
+  {
+   "area": "newtag",
+   "name": "when only attached tags match, nothing is preselected and Enter creates nothing",
+   "ok": true,
+   "detail": [
+    "日本人トラックメーカー、すでに付いています",
+    "新しいタグ「日本人トラックメーカ」を作って追加"
+   ]
   },
   {
    "area": "edit",
@@ -391,6 +658,25 @@
    "area": "safety",
    "name": "persist_failed keeps the draft and writes nothing",
    "ok": true
+  },
+  {
+   "area": "feedback",
+   "name": "a save failure is shown next to Save (inside the save area)",
+   "ok": true,
+   "detail": {
+    "bnr": {
+     "x": 919,
+     "y": 540.5,
+     "width": 345,
+     "height": 128.75
+    },
+    "sv": {
+     "x": 1198,
+     "y": 792,
+     "width": 66,
+     "height": 40
+    }
+   }
   },
   {
    "area": "safety",
@@ -483,8 +769,18 @@
    "ok": true
   },
   {
+   "area": "feedback",
+   "name": "batch save result is shown on the row the batch started from",
+   "ok": true
+  },
+  {
    "area": "batch",
    "name": "no-op has its own notice",
+   "ok": true
+  },
+  {
+   "area": "feedback",
+   "name": "row + : the result appears inside the same row",
    "ok": true
   },
   {
@@ -517,9 +813,9 @@
     "変える",
     "やめる",
     "保存",
+    "曲の詳細の幅",
     "状態を開く",
     "次の保存の結果",
-    "",
     "Fk\n    \n      ライブラリ\n",
     "ライブラリ",
     "再生待ち"
@@ -635,110 +931,204 @@
   },
   {
    "area": "text200",
-   "name": "412px three: no horizontal overflow, Save reachable",
+   "name": "412px: no clipped, covered or off-screen text in 19 states",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "text200",
+   "name": "412px: detail 再生待ちに追加 is whole, on top, and works",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     16,
+     756,
+     242,
+     48
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "412px nine-sheet: no horizontal overflow, Save reachable",
+   "name": "412px: tag editor 変える is whole, on top, and opens the year choices",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     16,
+     560,
+     94,
+     45
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "412px detail: no horizontal overflow, Save reachable",
+   "name": "412px: Save is whole and on top",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     300,
+     857,
+     96,
+     48
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "412px edit: no horizontal overflow, Save reachable",
+   "name": "412px: all 9 conditions read whole and each 止める is reachable",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "text200",
+   "name": "412px: Tab reaches all 9 止める and 「N曲を見る」",
+   "ok": true,
+   "detail": [
+    "条件の一覧を閉じる",
+    "2015年 を止める（止めると3,616曲）",
+    "2015年 を外す（外すと3,616曲）",
+    "「日本人トラックメーカー」 を止める（止めると3,997曲）",
+    "「日本人トラックメーカー」 を外す（外すと3,997曲）",
+    "「アニソンRemix」 を止める（止めると3,981曲）",
+    "「アニソンRemix」 を外す（外すと3,981曲）",
+    "「Funkot」 を止める（止めると4,036曲）",
+    "「Funkot」 を外す（外すと4,036曲）",
+    "「POP」 を止める（止めると3,952曲）",
+    "「POP」 を外す（外すと3,952曲）",
+    "「ピークタイム」 を止める（止めると4,000曲）",
+    "「ピークタイム」 を外す（外すと4,000曲）",
+    "「コール」 を止める（止めると4,003曲）",
+    "「コール」 を外す（外すと4,003曲）",
+    "「女性ボーカル」 を止める（止めると4,001曲）",
+    "「女性ボーカル」 を外す（外すと4,001曲）",
+    "「真夜中のテレビ放送が終わったあとにだけ流れる幻のファンコット特集」 を止める（止めると4,446曲）",
+    "「真夜中のテレビ放送が終わったあとにだけ流れる幻のファンコット特集」 を外す（外すと4,446曲）",
+    "",
+    "すべて外す",
+    "4,446曲を見る"
+   ]
+  },
+  {
+   "area": "text200",
+   "name": "412px: 「N曲を見る」 stays on screen while the sheet scrolls",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     14,
+     853,
+     224,
+     48
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "412px batch-changes: no horizontal overflow, Save reachable",
+   "name": "1280px: no clipped, covered or off-screen text in 19 states",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "area": "text200",
+   "name": "1280px: detail 再生待ちに追加 is whole, on top, and works",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     919,
+     798,
+     242,
+     46
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "412px stale-reloaded: no horizontal overflow, Save reachable",
+   "name": "1280px: tag editor 変える is whole, on top, and opens the year choices",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     919,
+     489,
+     94,
+     45
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "1280px three: no horizontal overflow, Save reachable",
+   "name": "1280px: Save is whole and on top",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     1168,
+     787,
+     96,
+     46
+    ]
    }
   },
   {
    "area": "text200",
-   "name": "1280px nine-sheet: no horizontal overflow, Save reachable",
+   "name": "1280px: all 9 conditions read whole and each 止める is reachable",
    "ok": true,
-   "detail": {
-    "over": 0,
-    "saveOk": true
-   }
+   "detail": []
   },
   {
    "area": "text200",
-   "name": "1280px detail: no horizontal overflow, Save reachable",
+   "name": "1280px: Tab reaches all 9 止める and 「N曲を見る」",
    "ok": true,
-   "detail": {
-    "over": 0,
-    "saveOk": true
-   }
+   "detail": [
+    "条件の一覧を閉じる",
+    "2015年 を止める（止めると3,616曲）",
+    "2015年 を外す（外すと3,616曲）",
+    "「日本人トラックメーカー」 を止める（止めると3,997曲）",
+    "「日本人トラックメーカー」 を外す（外すと3,997曲）",
+    "「アニソンRemix」 を止める（止めると3,981曲）",
+    "「アニソンRemix」 を外す（外すと3,981曲）",
+    "「Funkot」 を止める（止めると4,036曲）",
+    "「Funkot」 を外す（外すと4,036曲）",
+    "「POP」 を止める（止めると3,952曲）",
+    "「POP」 を外す（外すと3,952曲）",
+    "「ピークタイム」 を止める（止めると4,000曲）",
+    "「ピークタイム」 を外す（外すと4,000曲）",
+    "「コール」 を止める（止めると4,003曲）",
+    "「コール」 を外す（外すと4,003曲）",
+    "「女性ボーカル」 を止める（止めると4,001曲）",
+    "「女性ボーカル」 を外す（外すと4,001曲）",
+    "「真夜中のテレビ放送が終わったあとにだけ流れる幻のファンコット特集」 を止める（止めると4,446曲）",
+    "「真夜中のテレビ放送が終わったあとにだけ流れる幻のファンコット特集」 を外す（外すと4,446曲）",
+    "",
+    "すべて外す",
+    "4,446曲を見る"
+   ]
   },
   {
    "area": "text200",
-   "name": "1280px edit: no horizontal overflow, Save reachable",
+   "name": "1280px: 「N曲を見る」 stays on screen while the sheet scrolls",
    "ok": true,
    "detail": {
-    "over": 0,
-    "saveOk": true
-   }
-  },
-  {
-   "area": "text200",
-   "name": "1280px batch-changes: no horizontal overflow, Save reachable",
-   "ok": true,
-   "detail": {
-    "over": 0,
-    "saveOk": true
-   }
-  },
-  {
-   "area": "text200",
-   "name": "1280px stale-reloaded: no horizontal overflow, Save reachable",
-   "ok": true,
-   "detail": {
-    "over": 0,
-    "saveOk": true
+    "inside": true,
+    "onTop": true,
+    "box": [
+     702,
+     669,
+     224,
+     46
+    ]
    }
   }
  ]

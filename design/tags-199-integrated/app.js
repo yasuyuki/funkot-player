@@ -67,9 +67,11 @@
     tagList.sort((a, b) => b.count - a.count);
   }
 
-  // ---------------------------------------------------------------- filter (current contract)
-  // TagFilter { keys, mode: all|any, yearUnset } AND text. yearUnset is always an extra AND.
-  // The proposal (not current behaviour) joins years with OR and ANDs them with the tag group.
+  // ---------------------------------------------------------------- filter (#199 decision 2026-12-13)
+  // TagFilter { keys, mode: all|any, yearUnset } AND text.
+  // A track has at most one year, so the selected years always join with OR:
+  //   all: (year A or year B) and every tag;  any: any year or any tag.
+  // Text and yearUnset are always an extra AND. Paused conditions are left out before this runs.
   const isYear = (k) => k.startsWith("year:");
   function matcher(f) {
     const years = f.keys.filter(isYear), tags = f.keys.filter((k) => !isYear(k));
@@ -78,24 +80,40 @@
       if (t && !rowText[i].includes(t)) return false;
       const ks = keysByRow[i];
       if (f.keys.length) {
-        if (f.yearOr) {
-          if (years.length && !years.some((k) => ks.has(k))) return false;
-          if (tags.length && !(f.mode === "all" ? tags.every((k) => ks.has(k)) : tags.some((k) => ks.has(k)))) return false;
-        } else if (!(f.mode === "all" ? f.keys.every((k) => ks.has(k)) : f.keys.some((k) => ks.has(k)))) return false;
+        const yearHit = years.some((k) => ks.has(k));
+        if (f.mode === "all") {
+          if (years.length && !yearHit) return false;
+          if (!tags.every((k) => ks.has(k))) return false;
+        } else if (!yearHit && !tags.some((k) => ks.has(k))) return false;
       }
       if (f.yearUnset && !unsetOk[i]) return false;
       return true;
     };
   }
   function count(f) { const m = matcher(f); let n = 0; for (let i = 0; i < N; i++) if (m(i)) n++; return n; }
-  const filterOf = (over = {}) => ({ text: st.text, keys: st.keys, mode: st.mode, yearUnset: st.yearUnset, yearOr: st.yearOr, ...over });
+  // The active filter: every condition the user has not paused. `over` replaces fields after pausing.
+  const filterOf = (over = {}) => ({
+    text: st.paused.has("text") ? "" : st.text,
+    keys: st.keys.filter((k) => !st.paused.has(k)),
+    mode: st.mode,
+    yearUnset: st.yearUnset && !st.paused.has("unset"),
+    ...over,
+  });
+  // The filter with one more condition paused (or resumed), for "止めると N曲".
+  const filterToggling = (k) => {
+    const p = new Set(st.paused); p.has(k) ? p.delete(k) : p.add(k);
+    return { text: p.has("text") ? "" : st.text, keys: st.keys.filter((x) => !p.has(x)), mode: st.mode, yearUnset: st.yearUnset && !p.has("unset") };
+  };
   const hasConditions = () => st.keys.length > 0 || !!st.text || st.yearUnset;
+  const hasActive = () => { const f = filterOf(); return f.keys.length > 0 || !!f.text || f.yearUnset; };
 
   // ---------------------------------------------------------------- state
   const st = {
     q: "", sug: [], sugActive: 0, sugHint: "",
-    text: "", keys: [], mode: "all", yearUnset: false, yearOr: false,
+    text: "", keys: [], mode: "all", yearUnset: false, paused: new Set(),
     sheet: false, sheetFocus: null,
+    fb: null,              // null | {at:"query"|"row"|"detail"|"sel"|"editor", id?, msg, undo?} — result shown where the user acted
+    sideW: 384,            // desktop detail width for this session
     panel: null,           // null | {kind:"detail", id, tagsOpen, tagQ} | {kind:"edit", ses}
     sel: null,             // null | Set of row ids
     shown: 60, kept: new Set(), lastRowId: null,
@@ -115,20 +133,20 @@
   const plainLabel = (k) => (isYear(k) ? `${k.slice(5)}年` : labelByKey.get(k) ?? k.slice(4));
   const joinWord = () => (st.mode === "all" ? "かつ" : "または");
   function sentence() {
-    // "2015年 で、「日本人トラックメーカー」と「アニソンremix」が付いた曲"
-    const years = st.keys.filter(isYear).map(termLabel), tags = st.keys.filter((k) => !isYear(k)).map(termLabel);
+    // Describes only the active (not paused) conditions.
+    // "2015年か2016年で、「日本人トラックメーカー」と「アニソンremix」が付いた曲"
+    const f = filterOf();
+    const years = f.keys.filter(isYear).map(termLabel), tags = f.keys.filter((k) => !isYear(k)).map(termLabel);
     const parts = [];
-    if (st.mode === "all" && !st.yearOr) {
-      if (years.length) parts.push(`${years.join("と")}${years.length > 1 ? "のすべて" : ""}`);
-      if (tags.length) parts.push(`${tags.join("と")}${tags.length > 1 ? "の両方" : ""}が付いた`.replace("の両方が", tags.length > 2 ? "のすべてが" : "の両方が"));
-    } else if (st.yearOr) {
+    if (f.mode === "all") {
       if (years.length) parts.push(`${years.join("か")}${years.length > 1 ? "のどれか" : ""}`);
-      if (tags.length) parts.push(`${tags.join(st.mode === "all" ? "と" : "か")}${tags.length > 1 ? (st.mode === "all" ? "のすべて" : "のどれか") : ""}が付いた`);
-    } else {
-      parts.push(`${[...years, ...tags].join("か")}${st.keys.length > 1 ? "のどれか1つに当てはまる" : ""}`);
+      if (tags.length) parts.push(`${tags.join("と")}${tags.length > 2 ? "のすべて" : tags.length > 1 ? "の両方" : ""}が付いた`);
+    } else if (f.keys.length) {
+      parts.push(`${[...years, ...tags].join("か")}${f.keys.length > 1 ? "のどれか1つに当てはまる" : ""}`);
     }
-    if (st.text) parts.push(`曲名かアーティストに「${st.text}」を含む`);
-    if (st.yearUnset) parts.push("制作年がない");
+    if (f.text) parts.push(`曲名かアーティストに「${f.text}」を含む`);
+    if (f.yearUnset) parts.push("制作年がない");
+    if (!parts.length) return "すべての曲（条件はすべて止めています）";
     return parts.join("、") + "曲";
   }
 
@@ -144,7 +162,9 @@
     const q = norm(raw), ql = q.toLowerCase();
     if (!q) return { items: [], hint: "" };
     const out = [];
-    const after = (over) => (hasConditions() ? count(filterOf(over)) : null);
+    const after = (over) => (hasActive() ? count(filterOf(over)) : null);
+    const plus = (key) => ({ keys: [...filterOf().keys, key] });
+    const inUse = (key) => (st.keys.includes(key) ? (st.paused.has(key) ? "条件にあります（止めています）" : "条件にあります") : "");
     // years: only for digits
     let years = [];
     if (/^\d{1,4}$/.test(q)) years = yearList.filter((y) => y.label.startsWith(q)).sort((a, b) => (b.label === q) - (a.label === q) || b.count - a.count).slice(0, q.length === 4 ? 1 : 3);
@@ -153,19 +173,19 @@
       .sort((a, b) => a.r - b.r || b.t.count - a.t.count).slice(0, 6).map((x) => x);
     const strong = years.some((y) => y.label === q) || tags.some((x) => x.r < 2);
     const textN = count({ text: q, keys: [], mode: "all", yearUnset: false });
-    const textItem = { kind: "text", value: q, total: textN, after: after({ text: q }), disabled: textN === 0 ? "一致する曲名・アーティストはありません" : st.text === q ? "条件にあります" : "" };
+    const textItem = { kind: "text", value: q, total: textN, after: after({ text: q }), disabled: textN === 0 ? "一致する曲名・アーティストはありません" : st.text === q ? (st.paused.has("text") ? "条件にあります（止めています）" : "条件にあります") : "" };
     if (!strong) out.push(textItem);
-    for (const y of years) out.push({ kind: "year", key: y.key, label: y.label, total: y.count, after: st.keys.includes(y.key) ? null : after({ keys: [...st.keys, y.key] }), disabled: st.keys.includes(y.key) ? "条件にあります" : "" });
+    for (const y of years) out.push({ kind: "year", key: y.key, label: y.label, total: y.count, after: st.keys.includes(y.key) ? null : after(plus(y.key)), disabled: inUse(y.key) });
     const fl = (v) => v.replace(/[\sー・-]/g, "");
     const near = (a, b) => a.key !== b.key && editDistance(fl(a.l), fl(b.l)) <= 2;
-    for (const [i, { t }] of tags.entries()) out.push({ kind: "tag", key: t.key, label: t.label, total: t.count, similar: i > 0 && near(tags[0].t, t) ? tags[0].t.label : undefined, after: st.keys.includes(t.key) ? null : after({ keys: [...st.keys, t.key] }), disabled: st.keys.includes(t.key) ? "条件にあります" : "" });
+    for (const [i, { t }] of tags.entries()) out.push({ kind: "tag", key: t.key, label: t.label, total: t.count, similar: i > 0 && near(tags[0].t, t) ? tags[0].t.label : undefined, after: st.keys.includes(t.key) ? null : after(plus(t.key)), disabled: inUse(t.key) });
     // similar names that are different tags (not ASCII-case variants: those are one tag already)
     const top = tags[0]?.t;
     if (top && q.length >= 3) {
       const base = top.l.replace(/[\sー・-]/g, "");
       const shown = new Set(tags.map((x) => x.t.key));
       const sim = tagList.filter((t) => !shown.has(t.key) && t.l[0] === top.l[0] && editDistance(base, t.l.replace(/[\sー・-]/g, "")) <= 2).slice(0, 2);
-      for (const t of sim) out.push({ kind: "tag", key: t.key, label: t.label, total: t.count, similar: top.label, after: st.keys.includes(t.key) ? null : after({ keys: [...st.keys, t.key] }), disabled: st.keys.includes(t.key) ? "条件にあります" : "" });
+      for (const t of sim) out.push({ kind: "tag", key: t.key, label: t.label, total: t.count, similar: top.label, after: st.keys.includes(t.key) ? null : after(plus(t.key)), disabled: inUse(t.key) });
     }
     if (strong) out.push(textItem);
     let hint = "";
@@ -177,13 +197,13 @@
   function renderSuggest() {
     const box = $("suggest"), input = $("q");
     if (!st.sug.length) { box.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); return; }
-    const showAfter = hasConditions();
+    const showAfter = hasActive();
     let h = st.sugHint ? `<p class="sg-hint">${esc(st.sugHint)}</p>` : "";
     if (showAfter) h += `<p class="sg-cols" aria-hidden="true"><span>ライブラリ全体</span><span>足すと</span></p>`;
     h += st.sug.map((it, i) => {
       const val = it.kind === "text" ? `<span class="q">「</span>${esc(it.value)}<span class="q">」を含む曲名・アーティスト</span>` : it.kind === "year" ? `${esc(it.label)}年` : esc(it.label);
       const sub = it.similar ? `<span class="sg-sub">似た名前（「${esc(it.similar)}」とは別のタグ）</span>` : it.disabled ? `<span class="sg-sub">${esc(it.disabled)}</span>` : "";
-      const nums = it.disabled === "条件にあります" ? "" : `<span class="sg-n">${nf(it.total)}曲</span>${showAfter ? `<span class="sg-n sg-after">${it.after === null ? "" : `<b>${nf(it.after)}</b>曲`}</span>` : ""}`;
+      const nums = it.disabled.startsWith("条件にあります") ? "" : `<span class="sg-n">${nf(it.total)}曲</span>${showAfter ? `<span class="sg-n sg-after">${it.after === null ? "" : `<b>${nf(it.after)}</b>曲`}</span>` : ""}`;
       const name = `${kindWord(it.kind === "text" ? "text" : it.key)} ${it.kind === "text" ? `「${it.value}」を含む` : it.kind === "year" ? `${it.label}年` : it.label}${it.disabled ? `、${it.disabled}` : `、ライブラリ全体で${nf(it.total)}曲${showAfter && it.after !== null ? `、足すと${nf(it.after)}曲` : ""}`}${it.similar ? "、似た名前の別のタグ" : ""}`;
       return `<div class="sg${i === st.sugActive ? " is-active" : ""}${showAfter ? " has-after" : ""}${it.kind === "text" && i > 0 ? " sg-text" : ""}" role="option" id="sg${i}" data-i="${i}" data-kind="${it.kind}" aria-selected="${i === st.sugActive}" aria-label="${esc(name)}"${it.disabled ? ' aria-disabled="true"' : ""}>
         <span class="sg-kind">${kindWord(it.kind === "text" ? "text" : it.key)}</span><span class="sg-val">${val}${sub}</span>${nums}</div>`;
@@ -202,42 +222,48 @@
   function choose(i) {
     const it = st.sug[i];
     if (!it || it.disabled) return;
-    if (it.kind === "text") st.text = it.value;
+    const before = snapshotQuery();
+    if (it.kind === "text") { st.text = it.value; st.paused.delete("text"); }
     else st.keys = [...st.keys, it.key];
     $("q").value = ""; st.q = ""; st.sug = []; renderSuggest();
     st.shown = 60; st.kept.clear();
     render();
-    announce(`${it.kind === "text" ? `文字「${it.value}」` : `${kindWord(it.key)} ${it.label}`}を条件に足しました。${nf(results.length)}曲。`);
+    feedback({ at: "query", msg: `${it.kind === "text" ? `文字「${it.value}」` : `${kindWord(it.key)} ${it.kind === "year" ? `${it.label}年` : it.label}`}を条件に足しました。${nf(results.length)}曲。`, undo: before });
     $("q").focus();
   }
 
   // ---------------------------------------------------------------- condition line
+  // Conditions keep the order they were added in; pausing never moves one.
   function terms() {
     const list = [];
     const years = st.keys.filter(isYear), tags = st.keys.filter((k) => !isYear(k));
     for (const k of [...years, ...tags]) list.push({ k, label: termLabel(k) });
     if (st.text) list.push({ k: "text", label: `「${st.text}」を含む`, kind: "text" });
     if (st.yearUnset) list.push({ k: "unset", label: "制作年なし" });
-    return list;
+    return list.map((t) => ({ ...t, paused: st.paused.has(t.k) }));
   }
   function joinBetween(a, b) {
-    if (b.k === "unset" || b.k === "text" || a.k === "text") return "かつ";
-    if (st.yearOr && isYear(a.k) && isYear(b.k)) return "または";
-    if (st.yearOr && isYear(a.k) !== isYear(b.k)) return "かつ";
+    if (b.k === "unset" || b.k === "text" || a.k === "text" || a.k === "unset") return "かつ";
+    if (isYear(a.k) && isYear(b.k)) return "または";
     return joinWord();
   }
   function renderLine() {
     const el = $("line");
-    const list = terms();
-    if (!list.length) { el.hidden = true; el.innerHTML = ""; return; }
+    const all = terms();
+    if (!all.length) { el.hidden = true; el.innerHTML = ""; return; }
     el.hidden = false;
-    const n = list.length;
+    // The everyday line shows the active conditions; paused ones are counted, and listed in the sheet.
+    const list = all.filter((t) => !t.paused);
+    const nPaused = all.length - list.length;
+    const n = all.length;
     const phone = isPhone();
     const termHtml = list.map((t, i) => `${i ? `<span class="t-join" aria-hidden="true">${joinBetween(list[i - 1], t)}</span>` : ""}<span class="term" data-k="${esc(t.k)}" data-i="${i}">${phone
       ? `<span class="t-label">${esc(t.label)}</span>`
-      : `<button type="button" class="t-btn" data-act="term" data-k="${esc(t.k)}" aria-label="条件 ${esc(t.label)} を条件の一覧で見る"><span class="t-label">${esc(t.label)}</span></button><button type="button" class="t-x" data-act="drop" data-k="${esc(t.k)}" aria-label="${esc(t.label)} を外す">${ICON.x}</button>`}</span>`).join("");
-    el.innerHTML = `${phone ? `<button type="button" class="terms terms-btn" data-act="sheet" aria-expanded="${st.sheet}" aria-controls="sheet" aria-label="条件 ${n}件：${esc(sentence())}。条件の一覧を開く">` : `<div class="terms" role="group" aria-label="条件 ${n}件">`}${termHtml}<span class="t-more" hidden></span>${phone ? "</button>" : "</div>"}
-      ${phone ? "" : `<button type="button" class="t-logic${st.mode === "any" || st.yearUnset ? " is-marked" : ""}" data-act="sheet" aria-expanded="${st.sheet}" aria-controls="sheet">条件 ${n}${st.mode === "any" && st.keys.length > 1 ? "・どれか" : ""}</button>`}
+      : `<button type="button" class="t-btn" data-act="term" data-k="${esc(t.k)}" aria-label="条件 ${esc(t.label)} を条件の一覧で見る"><span class="t-label">${esc(t.label)}</span></button><button type="button" class="t-x" data-act="drop" data-k="${esc(t.k)}" aria-label="${esc(t.label)} を外す">${ICON.x}</button>`}</span>`).join("")
+      + (list.length ? "" : `<span class="t-none">条件はすべて止めています</span>`);
+    const pausedWord = nPaused ? `・止めている${nPaused}` : "";
+    el.innerHTML = `${phone ? `<button type="button" class="terms terms-btn" data-act="sheet" aria-expanded="${st.sheet}" aria-controls="sheet" aria-label="条件 ${n}件${nPaused ? `（${nPaused}件は止めています）` : ""}：${esc(sentence())}。条件の一覧を開く">` : `<div class="terms" role="group" aria-label="条件 ${n}件">`}${termHtml}<span class="t-more" hidden></span>${phone && nPaused ? `<span class="t-paused">${pausedWord.slice(1)}</span>` : ""}${phone ? "</button>" : "</div>"}
+      ${phone ? "" : `<button type="button" class="t-logic${st.mode === "any" || st.yearUnset || nPaused ? " is-marked" : ""}" data-act="sheet" aria-expanded="${st.sheet}" aria-controls="sheet">条件 ${n}${st.mode === "any" && st.keys.length > 1 ? "・どれか" : ""}${pausedWord}</button>`}
       <button type="button" class="icon-btn t-clear" data-act="clear" aria-label="条件をすべて外す">${ICON.x}</button>`;
     fitLine();
   }
@@ -257,49 +283,79 @@
     }
     if (hidden && box.scrollWidth > box.clientWidth + 1) items[0].classList.add("is-squeezed");
   }
-  function dropKey(k, opts = {}) {
-    const before = { keys: [...st.keys], text: st.text, yearUnset: st.yearUnset };
-    let label;
-    if (k === "text") { label = `「${st.text}」を含む`; st.text = ""; }
-    else if (k === "unset") { label = "制作年なし"; st.yearUnset = false; }
-    else { label = termLabel(k); st.keys = st.keys.filter((x) => x !== k); }
+  const snapshotQuery = () => ({ keys: [...st.keys], text: st.text, yearUnset: st.yearUnset, mode: st.mode, paused: new Set(st.paused) });
+  function restoreQuery(snap, what) {
+    Object.assign(st, { ...snap, paused: new Set(snap.paused) }); st.kept.clear(); render();
+    feedback({ at: st.sheet ? "sheet" : "query", msg: `${what}を元に戻しました。${nf(results.length)}曲。` });
+  }
+  function labelOfTerm(k) { return k === "text" ? `「${st.text}」を含む` : k === "unset" ? "制作年なし" : termLabel(k); }
+  function dropKey(k) {
+    const before = snapshotQuery();
+    const label = labelOfTerm(k);
+    if (k === "text") st.text = "";
+    else if (k === "unset") st.yearUnset = false;
+    else st.keys = st.keys.filter((x) => x !== k);
+    st.paused.delete(k);
     st.kept.clear(); st.shown = 60;
     render();
-    if (!opts.silent) toast(`${label} を外しました。${nf(results.length)}曲。`, "元に戻す", () => { Object.assign(st, before); st.kept.clear(); render(); announce(`${label} を戻しました。`); });
+    feedback({ at: st.sheet ? "sheet" : "query", msg: `${label} を外しました。${nf(results.length)}曲。`, undo: before });
+  }
+  function togglePause(k) {
+    const label = labelOfTerm(k);
+    const was = st.paused.has(k);
+    was ? st.paused.delete(k) : st.paused.add(k);
+    st.kept.clear(); st.shown = 60;
+    render();
+    feedback({ at: st.sheet ? "sheet" : "query", msg: `${label} を${was ? "再開しました" : "止めました（外してはいません）"}。${nf(results.length)}曲。` });
   }
   function clearAll() {
-    const before = { keys: [...st.keys], text: st.text, yearUnset: st.yearUnset, mode: st.mode };
-    st.keys = []; st.text = ""; st.yearUnset = false; st.sheet = false; st.kept.clear();
+    const before = snapshotQuery();
+    st.keys = []; st.text = ""; st.yearUnset = false; st.paused = new Set(); st.sheet = false; st.kept.clear();
     render();
-    toast(`条件をすべて外しました。${nf(results.length)}曲。`, "元に戻す", () => { Object.assign(st, before); render(); });
+    feedback({ at: "query", msg: `条件をすべて外しました。${nf(results.length)}曲。`, undo: before });
+  }
+
+  // ---------------------------------------------------------------- feedback near the action
+  // One result at a time, drawn next to the control that caused it. The visible text is not a live
+  // region (it is re-rendered); the same sentence is announced once through #live.
+  function feedback(fb) {
+    st.fb = fb;
+    render();
+    announce(fb.msg);
+  }
+  function fbHtml(at, id) {
+    const fb = st.fb;
+    if (!fb || fb.at !== at || (id !== undefined && fb.id !== id)) return "";
+    return `<p class="fb${fb.bad ? " is-bad" : ""}" data-fb="${at}"><span class="fb-msg">${esc(fb.msg)}</span>${fb.undo ? `<button type="button" class="link" data-act="fbUndo">元に戻す</button>` : ""}${fb.retry ? `<button type="button" class="link" data-act="${fb.retry}">${esc(fb.retryLabel || "もう一度")}</button>` : ""}<button type="button" class="icon-btn fb-x" data-act="fbClose" aria-label="このお知らせを閉じる">${ICON.x}</button></p>`;
   }
 
   // ---------------------------------------------------------------- notice (0 results, contradictions, pending)
   function renderNotice() {
     const el = $("notice");
     const parts = [];
-    const years = st.keys.filter(isYear);
-    if (st.yearOr && years.length > 1) parts.push(`<p class="n-prop"><span class="prop">未決の提案</span> 年どうしは「どれか」でつないでいます（現行の仕様ではありません）。</p>`);
-    if (!results.length && hasConditions()) {
+    const f = filterOf();
+    const years = f.keys.filter(isYear);
+    if (!results.length && hasActive()) {
       const acts = [];
       let why = "この条件に当てはまる曲はありません。";
-      if (years.length > 1 && st.mode === "all" && !st.yearOr) {
-        why = `制作年は1曲に1つなので、${years.map(termLabel).join("と")}を両方満たす曲はありません。`;
-        const last = years[years.length - 1];
-        const keep = st.keys.filter((k) => !isYear(k) || k === last);
-        acts.push({ label: `${termLabel(last)}だけ残す`, n: count(filterOf({ keys: keep })), act: "keepLastYear" });
-        acts.push({ label: "つなぎ方を「どれか1つ」にする", n: count(filterOf({ mode: "any" })), act: "modeAny" });
+      const pauseAct = (k, label) => ({ label: `${label} を止める`, n: count(filterToggling(k)), act: "pause", k });
+      if (f.yearUnset && years.length && (f.mode === "all" || !f.keys.some((k) => !isYear(k)))) {
+        // "制作年なし" is always an extra AND, so it cannot meet a year condition.
+        why = `「制作年なし」は${years.map(termLabel).join("・")}と同時には満たせません（制作年なしは、つなぎ方にかかわらず「かつ」で効きます）。`;
+        acts.push(pauseAct("unset", "制作年なし"));
+        if (years.length === 1) acts.push(pauseAct(years[0], termLabel(years[0])));
+        else acts.push({ label: `制作年 ${years.length}件をまとめて止める`, n: count({ ...f, keys: f.keys.filter((k) => !isYear(k)) }), act: "pauseYears" });
       } else {
-        const cands = terms().map((t) => {
-          const over = t.k === "text" ? { text: "" } : t.k === "unset" ? { yearUnset: false } : { keys: st.keys.filter((x) => x !== t.k) };
-          return { label: `${t.label} を外す`, n: count(filterOf(over)), act: "drop", k: t.k };
-        }).filter((c) => c.n > 0).sort((a, b) => b.n - a.n).slice(0, 2);
+        const cands = terms().filter((t) => !t.paused).map((t) => pauseAct(t.k, t.label)).filter((c) => c.n > 0).sort((a, b) => b.n - a.n).slice(0, 2);
         acts.push(...cands);
-        if (st.mode === "all" && st.keys.length > 1) { const n = count(filterOf({ mode: "any" })); if (n) acts.push({ label: "つなぎ方を「どれか1つ」にする", n, act: "modeAny" }); }
+        if (f.mode === "all" && f.keys.length > 1) { const n = count({ ...f, mode: "any" }); if (n) acts.push({ label: "つなぎ方を「どれか1つ」にする", n, act: "modeAny" }); }
       }
-      parts.push(`<div class="n-warn" role="status"><p>${esc(why)}</p><div class="n-acts">${acts.map((a) => `<button type="button" data-act="${a.act}"${a.k ? ` data-k="${esc(a.k)}"` : ""}>${esc(a.label)}<span>${nf(a.n)}曲</span></button>`).join("")}</div></div>`);
+      if (!acts.length) why += "条件を外すか、別の言葉で探してください。";
+      parts.push(`<div class="n-warn" role="status"><p>${esc(why)}</p>${acts.length ? `<p class="n-how">止めた条件は条件の一覧から再開できます。</p>` : ""}<div class="n-acts">${acts.map((a) => `<button type="button" data-act="${a.act}"${a.k ? ` data-k="${esc(a.k)}"` : ""}>${esc(a.label)}<span>${nf(a.n)}曲</span></button>`).join("")}</div></div>`);
     }
-    if (st.yearUnset && pendingNoYear) parts.push(`<p class="n-info">制作年を読み込み中の${nf(pendingNoYear)}曲は含めていません（読み込みが終わると、年がなければ加わります）。</p>`);
+    if (f.yearUnset && pendingNoYear) parts.push(`<p class="n-info">制作年を読み込み中の${nf(pendingNoYear)}曲は含めていません（読み込みが終わると、年がなければ加わります）。</p>`);
+    const q = fbHtml("query");
+    if (q) parts.unshift(q);
     el.hidden = !parts.length; el.innerHTML = parts.join("");
   }
 
@@ -308,23 +364,33 @@
     const el = $("sheet");
     if (!st.sheet) { el.hidden = true; el.innerHTML = ""; return; }
     const list = terms();
-    const total = results.length - [...st.kept].filter((i) => !matcher(filterOf())(i)).length;
-    const nAll = count(filterOf({ mode: "all" })), nAny = count(filterOf({ mode: "any" }));
-    const nUnset = count(filterOf({ yearUnset: !st.yearUnset }));
+    const f = filterOf();
+    const total = results.length - [...st.kept].filter((i) => !matcher(f)(i)).length;
+    const nAll = count({ ...f, mode: "all" }), nAny = count({ ...f, mode: "any" });
+    const nUnset = count({ ...f, yearUnset: !f.yearUnset });
+    const nPaused = list.filter((t) => t.paused).length;
+    const activeN = list.length - nPaused;
+    const activeKeys = f.keys.length;
     el.innerHTML = `
       <div class="sheet-head">
-        <h2 id="sheetTitle">条件 ${list.length}件</h2>
+        <h2 id="sheetTitle">条件 ${list.length}件${nPaused ? `<small>（止めている ${nPaused}件）</small>` : ""}</h2>
         <span class="sheet-n" aria-label="${nf(total)}曲">${nf(total)}<small>曲</small></span>
         <button type="button" class="icon-btn" data-act="sheetClose" aria-label="条件の一覧を閉じる">${ICON.x}</button>
       </div>
-      <p class="sheet-sentence">${esc(list.length <= 4 ? sentence() : `${list.length}件の条件${st.keys.length > 1 ? (st.mode === "all" ? "すべてに" : "のどれか1つに") : "に"}当てはまる曲${st.yearUnset && st.keys.length ? "（制作年なしは常に「かつ」）" : ""}`)}</p>
+      <p class="sheet-sentence">${esc(activeN <= 4 ? sentence() : `${activeN}件の条件${activeKeys > 1 ? (st.mode === "all" ? "（制作年はどれか1つ）すべてに" : "のどれか1つに") : "に"}当てはまる曲${f.yearUnset && activeKeys ? "（制作年なしは常に「かつ」）" : ""}`)}</p>
+      ${fbHtml("sheet")}
       <ul class="c-list" aria-label="条件">${list.map((t) => {
-        const over = t.k === "text" ? { text: "" } : t.k === "unset" ? { yearUnset: false } : { keys: st.keys.filter((x) => x !== t.k) };
-        const n = count(filterOf(over));
-        return `<li class="c-row${st.sheetFocus === t.k ? " is-focus" : ""}" data-k="${esc(t.k)}"><span class="c-kind">${t.k === "unset" ? "制作年" : kindWord(t.k)}</span><span class="c-val">${esc(t.k === "unset" ? "なし" : t.label.replace(/^「|」$/g, "").replace(/年$/, isYear(t.k) ? "年" : ""))}</span><span class="c-n">外すと ${nf(n)}曲</span><button type="button" class="icon-btn" data-act="drop" data-k="${esc(t.k)}" aria-label="${esc(t.label)} を外す（外すと${nf(n)}曲）">${ICON.x}</button></li>`;
+        const n = count(filterToggling(t.k));
+        const nDrop = t.paused ? null : count(t.k === "text" ? { ...f, text: "" } : t.k === "unset" ? { ...f, yearUnset: false } : { ...f, keys: f.keys.filter((x) => x !== t.k) });
+        const val = t.k === "unset" ? "なし" : t.label.replace(/^「|」$/g, "");
+        return `<li class="c-row${st.sheetFocus === t.k ? " is-focus" : ""}${t.paused ? " is-paused" : ""}" data-k="${esc(t.k)}">
+          <span class="c-kind">${t.k === "unset" ? "制作年" : kindWord(t.k)}</span>
+          <span class="c-val">${esc(val)}${t.paused ? `<span class="c-state">止めています</span>` : ""}</span>
+          <span class="c-n">${t.paused ? `再開すると ${nf(n)}曲` : `止めると ${nf(n)}曲`}</span>
+          <span class="c-acts"><button type="button" class="btn-line c-pause" data-act="pause" data-k="${esc(t.k)}" aria-pressed="${t.paused}" aria-label="${esc(t.label)} を${t.paused ? `再開する（再開すると${nf(n)}曲）` : `止める（止めると${nf(n)}曲）`}">${t.paused ? "再開" : "止める"}</button><button type="button" class="icon-btn" data-act="drop" data-k="${esc(t.k)}" aria-label="${esc(t.label)} を外す${nDrop === null ? "" : `（外すと${nf(nDrop)}曲）`}">${ICON.x}</button></span></li>`;
       }).join("")}</ul>
       ${st.keys.length > 1 ? `<fieldset class="logic"><legend>つなぎ方</legend>
-        <label><input type="radio" name="mode" value="all"${st.mode === "all" ? " checked" : ""}> すべて満たす <span>${nf(nAll)}曲</span></label>
+        <label><input type="radio" name="mode" value="all"${st.mode === "all" ? " checked" : ""}> すべて満たす <span>${nf(nAll)}曲・制作年どうしは「どれか」</span></label>
         <label><input type="radio" name="mode" value="any"${st.mode === "any" ? " checked" : ""}> どれか1つ <span>${nf(nAny)}曲</span></label></fieldset>` : ""}
       <label class="unset-opt"><input type="checkbox" data-act="unset"${st.yearUnset ? " checked" : ""}> さらに制作年がない曲に絞る <span>${nf(nUnset)}曲・つなぎ方にかかわらず「かつ」</span></label>
       <div class="sheet-foot">
@@ -333,6 +399,13 @@
         <button type="button" class="btn" data-act="sheetDone">${nf(total)}曲を見る</button>
       </div>`;
     el.hidden = false;
+    padSheet();
+  }
+  // Keep focused rows clear of the sticky head and foot when the sheet scrolls to them.
+  function padSheet() {
+    const el = $("sheet"); if (el.hidden) return;
+    el.style.scrollPaddingTop = `${el.querySelector(".sheet-head").offsetHeight + 4}px`;
+    el.style.scrollPaddingBottom = `${el.querySelector(".sheet-foot").offsetHeight + 4}px`;
   }
   function openSheet(focusKey) {
     st.sheet = true; st.sheetFocus = focusKey || null; render();
@@ -340,7 +413,7 @@
     if (target) { if (!focusKey) target.setAttribute("tabindex", "-1"); target.focus(); }
   }
   function closeSheet(toList) {
-    st.sheet = false; st.sheetFocus = null; render();
+    st.sheet = false; st.sheetFocus = null; if (st.fb?.at === "sheet") st.fb = null; render();
     if (toList) { const f = $("rows").querySelector(".row-main"); (f || $("q")).focus(); }
     else { const b = $("line").querySelector("[data-act=sheet]"); (b || $("q")).focus(); }
   }
@@ -365,9 +438,11 @@
   function renderResults() {
     const bar = $("resultsBar");
     const shownCount = results.length;
-    const yearsN = st.keys.filter(isYear).length;
-    const desc = !hasConditions() ? "すべての曲" : st.yearOr && yearsN > 1 ? (st.mode === "all" ? "年はどれか1つ、ほかはすべてに一致（提案）" : "条件のどれか1つに一致") : st.keys.length > 1 ? (st.mode === "all" ? `${st.keys.length + (st.text ? 1 : 0)}つの条件すべてに一致` : "条件のどれか1つに一致") : "条件に一致";
-    bar.innerHTML = `<span class="count" aria-hidden="true">${nf(shownCount)}</span><span class="count-sub"><span class="vh">${nf(shownCount)}</span>曲 <span class="soft">${esc(desc)}${st.yearUnset ? "・制作年なし" : ""}</span></span><span class="grow"></span>
+    const f = filterOf();
+    const yearsN = f.keys.filter(isYear).length;
+    const nPaused = st.paused.size;
+    const desc = (!hasActive() ? "すべての曲" : f.keys.length > 1 ? (f.mode === "all" ? (yearsN > 1 ? "制作年はどれか1つ、ほかはすべてに一致" : "条件すべてに一致") : "条件のどれか1つに一致") : "条件に一致") + (nPaused ? `・${nPaused}件は止めています` : "");
+    bar.innerHTML = `<span class="count" aria-hidden="true">${nf(shownCount)}</span><span class="count-sub"><span class="vh">${nf(shownCount)}</span>曲 <span class="soft">${esc(desc)}${f.yearUnset ? "・制作年なし" : ""}</span></span><span class="grow"></span>
       <span class="sort soft">新しく追加した順</span>
       <button type="button" class="btn-quiet" data-act="${st.sel ? "selEnd" : "selStart"}" aria-pressed="${!!st.sel}">${st.sel ? "選ぶのをやめる" : "まとめて選ぶ"}</button>`;
     renderSelbar();
@@ -387,7 +462,8 @@
         </button>
         <span class="r-year" aria-label="制作年 ${esc(yearCell(r))}">${esc(yearCell(r))}</span>
         <span class="r-dur">${fmtDur(r.dur)}</span>
-        <button type="button" class="icon-btn r-add" data-act="addQueue" data-id="${i}" aria-label="${esc(t)} を再生待ちに追加">${ICON.plus}</button>
+        <button type="button" class="icon-btn r-add" data-act="addQueue" data-id="${i}" data-from="row" aria-label="${esc(t)} を再生待ちに追加">${ICON.plus}</button>
+        ${fbHtml("row", i)}
       </li>`;
     }).join("");
     $("empty").hidden = results.length > 0;
@@ -410,16 +486,34 @@
     el.innerHTML = `<span class="sel-n"><b>${ids.length}</b>曲を選択中</span>
       <button type="button" class="btn-quiet" data-act="selQueue"${ids.length ? "" : " disabled"}>再生待ちに追加</button>
       <button type="button" class="btn" data-act="batch"${editable.length ? "" : " disabled"}>タグと年を編集（${editable.length}曲）</button>
-      ${notes.length ? `<span class="sel-note">${esc(notes.join("・"))}</span>` : ""}`;
+      ${notes.length ? `<span class="sel-note">${esc(notes.join("・"))}</span>` : ""}
+      ${fbHtml("sel")}`;
   }
 
   // ---------------------------------------------------------------- side: dock / detail / editor
   function destStrip() {
     return `<p class="dest"><span class="soft">追加先</span> <b>再生待ち</b> <span class="soft">${st.dock.manual + st.dock.auto}曲</span>${isNarrow() ? "" : ` <button type="button" class="link" data-act="showDock">追加先を表示</button>`}</p>`;
   }
+  // Desktop detail width: 384px by default, widened by drag or keyboard for this session only.
+  const SIDE_MIN = 320, SIDE_DEFAULT = 384, LIST_MIN = 640;
+  const sideMax = () => Math.max(SIDE_MIN, window.innerWidth - LIST_MIN);
+  const clampSide = (w) => Math.round(Math.min(sideMax(), Math.max(SIDE_MIN, w)));
+  function renderSplit() {
+    const sp = $("split");
+    const on = !!st.panel && !isNarrow();
+    sp.hidden = !on;
+    document.body.style.setProperty("--panel-w", `${clampSide(st.sideW)}px`);
+    if (!on) return;
+    const w = clampSide(st.sideW);
+    sp.setAttribute("aria-valuemin", SIDE_MIN); sp.setAttribute("aria-valuemax", sideMax()); sp.setAttribute("aria-valuenow", w);
+    sp.setAttribute("aria-valuetext", `詳細の幅 ${w}ピクセル、一覧 ${window.innerWidth - w}ピクセル`);
+    sp.title = "ドラッグか ← → キーで幅を変える（ダブルクリックで元の幅）";
+  }
+  function setSide(w) { st.sideW = clampSide(w); renderSplit(); fitLine(); }
   function renderSide() {
     const el = $("side");
     document.body.classList.toggle("panel-open", !!st.panel);
+    renderSplit();
     if (!st.panel) {
       el.removeAttribute("aria-labelledby");
       el.innerHTML = `<div class="dock"><p class="dock-k"><b>追加先</b> 曲の ＋ でここに入ります</p><h2 class="dock-name">再生待ち</h2><p class="soft dock-n">手で選んだ曲 ${st.dock.manual}・自動選曲 ${st.dock.auto}</p><p class="soft dock-note">（追加先ドックは #199 の対象外。#170 Overprint Liner のまま）</p></div>`;
@@ -482,12 +576,13 @@
           : `<p class="soft">タグはありません。</p>`}
         <div class="p-acts">
           <button type="button" class="btn" data-act="edit"${r.content_hash && !ro ? "" : " disabled"}${!r.content_hash ? ' aria-describedby="noIdWhy"' : ""}>タグと年を編集</button>
-          <button type="button" class="btn-line" data-act="addQueue" data-id="${r.id}">再生待ちに追加</button>
+          <button type="button" class="btn-line" data-act="addQueue" data-id="${r.id}" data-from="detail">再生待ちに追加</button>
         </div>
+        ${fbHtml("detail")}
         ${!r.content_hash ? `<p class="soft" id="noIdWhy">識別できていない曲は編集できません。</p>` : ro ? `<p class="soft">タグ記録が読み取り専用のため、今は編集できません。</p>` : ""}
         <details class="tech"${p.techOpen ? " open" : ""}><summary data-act="techToggle">ファイルとタグの出所</summary>
           <dl class="kv">
-            <dt>ファイル</dt><dd><code>${esc(r.path)}</code> <button type="button" class="link" data-act="copyPath">パスをコピー</button></dd>
+            <dt>ファイル</dt><dd><code>${esc(r.path)}</code> <button type="button" class="link" data-act="copyPath">パスをコピー</button>${fbHtml("tech")}</dd>
             <dt>内容の識別</dt><dd>${r.content_hash ? `<code>${esc(r.content_hash.slice(0, 10))}</code>${copies.length ? `（同じ内容 ${copies.length + 1}件：${copies.map((i) => `<code>${esc(D.tracks[i].path)}</code>`).join("、")}）` : ""}` : "未確定"}</dd>
             ${s ? `<dt>制作年の決め方</dt><dd>${{ auto: "ファイルに従う", set: `指定（${s.manual.year.value}年）`, unset: "年なしに固定" }[s.manual.year.mode]}</dd>
             <dt>ファイルの年の候補</dt><dd>${s.candidates.length ? `<ul class="plain">${candidateRows(s).map((x) => `<li>${esc(x.sem)} <code>${esc(x.c.raw_key)}</code> ${esc(x.c.raw_value)}${x.bad ? `（${x.bad}）` : ""}</li>`).join("")}</ul>` : "なし"}${s.diagnostics.length ? `<p class="soft">${s.year_status === "conflict" ? "同じ優先度の候補が食い違うため、自動では決めていません。" : s.year_status === "future" ? "未来の年は自動では使いません。" : "読めない値は自動では使いません。"}</p>` : ""}</dd>
@@ -516,6 +611,7 @@
       excluded: opts.excluded || [],
     };
     st.panel = { kind: "edit", ses };
+    if (st.fb?.at === "detail" || st.fb?.at === "tech") st.fb = null;
     render();
     const f = opts.yearOpen ? $("side").querySelector("[name=ymode]:checked") || $("side").querySelector("[name=ymode]") : $("tagIn");
     if (f) f.focus();
@@ -583,28 +679,46 @@
     const out = [];
     const exactKey = `tag:${fold(q)}`;
     const lib = tagList.filter((t) => t.l.includes(ql)).sort((a, b) => (b.l === ql) - (a.l === ql) || (b.l.startsWith(ql)) - (a.l.startsWith(ql)) || b.count - a.count).slice(0, 6);
-    if (!countByKey.has(exactKey) && !have.has(exactKey) && !ses.draft.add.has(exactKey)) out.push({ kind: "new", value: q, key: exactKey });
+    // Existing tags come first; creating a tag is the last option and is never the default
+    // while an existing tag also matches (#199 B: "コー" must not become a tag by a stray Enter).
     for (const t of lib) {
       const h = have.get(t.key);
       const state = ses.draft.add.has(t.key) ? "added" : ses.draft.remove.has(t.key) ? "removed" : h && (!ses.batch || h.n === ses.targets.length) ? "has" : "";
       out.push({ kind: "lib", value: t.label, key: t.key, count: t.count, state, part: ses.batch && h ? h.n : 0 });
     }
+    if (!countByKey.has(exactKey) && !have.has(exactKey) && !ses.draft.add.has(exactKey)) out.push({ kind: "new", value: q, key: exactKey });
     return out;
+  }
+  function pickTagOption(ses, i) {
+    const it = ses.sug?.[i];
+    if (!it) return;
+    ses.note = "";
+    if (it.state === "has") { ses.msg = `「${it.value}」はすでに付いています。`; render(); $("tagIn")?.focus(); return; }
+    if (it.state === "added") { ses.tagQ = ""; ses.sug = []; render(); $("tagIn")?.focus(); return; }
+    addTag(ses, it.value);
+  }
+  function defaultTagActive(sug) {
+    const lib = sug.findIndex((x) => x.kind === "lib" && x.state !== "has");
+    if (lib >= 0) return lib;
+    if (sug.some((x) => x.kind === "lib")) return -1; // only tags already on the track match: no default
+    return sug.findIndex((x) => x.kind === "new");
   }
   function addTag(ses, value) {
     const v = S.clean(value);
     if (!v) return;
     if ([...v].length > S.MAX_SCALARS) { ses.msg = `タグは${S.MAX_SCALARS}文字までです（いま${[...v].length}文字）。`; return render(); }
     const key = `tag:${fold(v)}`;
-    if (ses.draft.remove.has(key)) { ses.draft.remove.delete(key); ses.msg = ""; announce(`${v} を外す予定を取り消しました。`); }
+    if (ses.draft.remove.has(key)) { ses.draft.remove.delete(key); ses.msg = ""; ses.note = `「${v}」を外す予定を取り消しました。`; announce(ses.note); }
     else {
       const have = sesTags(ses).find((t) => t.key === key);
       if (have && (!ses.batch || have.n === ses.targets.length)) { ses.msg = `「${have.value}」はすでに付いています。`; return render(); }
       const sup = suppressedOf(ses).find((x) => fold(x) === fold(v));
       if (tagLimitLeft(ses) <= 0 && !sup) { ses.msg = `タグは1曲${S.MAX_TAGS}件までです。追加するには、先にどれかを外してください。`; return render(); }
-      ses.draft.add.set(key, sup || (labelByKey.get(key) && fold(labelByKey.get(key)) === fold(v) ? labelByKey.get(key) : v));
+      const shown = sup || (labelByKey.get(key) && fold(labelByKey.get(key)) === fold(v) ? labelByKey.get(key) : v);
+      ses.draft.add.set(key, shown);
       ses.msg = "";
-      announce(`${v} を追加する予定にしました。`);
+      ses.note = `「${shown}」を${countByKey.has(key) || sup ? "" : "新しいタグとして"}追加する予定にしました。保存するまで確定しません。`;
+      announce(ses.note);
     }
     ses.tagQ = ""; ses.sug = [];
     render();
@@ -612,10 +726,11 @@
   }
   function toggleTag(ses, key) {
     const t = sesTags(ses).find((x) => x.key === key);
-    if (ses.draft.add.has(key)) { ses.draft.add.delete(key); announce(`${t ? t.value : key.slice(4)} の追加を取り消しました。`); }
-    else if (ses.draft.remove.has(key)) { ses.draft.remove.delete(key); announce(`${t.value} を戻しました。`); }
+    ses.msg = "";
+    if (ses.draft.add.has(key)) { ses.note = `「${ses.draft.add.get(key)}」の追加を取り消しました。`; ses.draft.add.delete(key); announce(ses.note); }
+    else if (ses.draft.remove.has(key)) { ses.draft.remove.delete(key); ses.note = `「${t.value}」を外す予定を取り消しました。`; announce(ses.note); }
     else if (ses.batch && t.n < ses.targets.length) { ses.menu = key; }
-    else { ses.draft.remove.set(key, t.value); announce(`${t.value} を外す予定にしました。`); }
+    else { ses.draft.remove.set(key, t.value); ses.note = `「${t.value}」を外す予定にしました。保存するまで確定しません。`; announce(ses.note); }
     render();
     const b = $("side").querySelector(`.chip-btn[data-k="${CSS.escape(key)}"]`) || $("side").querySelector(`.menu button`);
     if (ses.menu) { const m = $("side").querySelector(".menu button"); if (m) m.focus(); } else if (b) b.focus();
@@ -708,18 +823,17 @@
       <div class="p-body">
         <h2 class="p-title-s" id="eTitle" tabindex="-1">${ses.batch ? `${total}曲のタグと年を編集` : "タグと年を編集"}</h2>
         ${ses.batch ? targetsBlock : `<p class="p-sub">${esc(titleOf(first))}${first.version ? ` (${esc(first.version)})` : ""} <span class="soft">${first.fmt.toUpperCase()}</span></p>`}
-        ${banner}
         <section class="e-sec" aria-labelledby="tagsH">
           <h3 class="p-h" id="tagsH">タグ <span class="soft">${ses.batch ? `${tags.length}種類` : `${tags.length + ses.draft.add.size - ses.draft.remove.size}件${left < 16 ? `・あと${left}件まで` : ""}`}</span></h3>
           <div class="entry tag-entry">
             <label class="entry-field small"><input id="tagIn" type="search" autocomplete="off" spellcheck="false" enterkeyhint="done" maxlength="${S.MAX_SCALARS + 8}" value="${esc(ses.tagQ)}"
-              placeholder="${tags.length > LIMIT ? `タグを探す・追加する（${tags.length}件から）` : "タグを追加する"}" aria-label="タグを探す・追加する" role="combobox" aria-autocomplete="list" aria-controls="tagSug" aria-expanded="${sugg.length > 0}"${editLocked ? " disabled" : ""}></label>
-            ${sugg.length ? `<div class="pop suggest tag-suggest" id="tagSug" role="listbox" aria-label="タグの候補">${sugg.map((x, i) => `<div class="sg${i === (ses.sugActive || 0) ? " is-active" : ""}" role="option" id="tsg${i}" data-i="${i}" aria-selected="${i === (ses.sugActive || 0)}"${x.state === "has" ? ' aria-disabled="true"' : ""}>
-                <span class="sg-kind">${x.kind === "new" ? "新しく" : x.state === "has" ? "付いている" : x.state === "removed" ? "戻す" : x.state === "added" ? "追加予定" : "追加"}</span><span class="sg-val">${esc(x.value)}${x.part ? `<span class="sg-sub">${x.part}/${total}曲に付いている・選ぶと全曲に</span>` : ""}</span><span class="sg-n">${x.kind === "new" ? "新しいタグ" : `${nf(x.count)}曲`}</span></div>`).join("")}</div>` : ""}
+              placeholder="${tags.length > LIMIT ? `タグを探す・追加する（${tags.length}件から）` : "タグを追加する"}" aria-label="タグを探す・追加する" role="combobox" aria-autocomplete="list" aria-controls="tagSug" aria-expanded="${sugg.length > 0}"${sugg.length && ses.sugActive >= 0 ? ` aria-activedescendant="tsg${ses.sugActive}"` : ""}${editLocked ? " disabled" : ""}></label>
+            ${sugg.length ? `<div class="pop suggest tag-suggest" id="tagSug" role="listbox" aria-label="タグの候補">${sugg.map((x, i) => `<div class="sg${i === ses.sugActive ? " is-active" : ""}${x.kind === "new" ? " sg-new" : ""}" role="option" id="tsg${i}" data-i="${i}" data-kind="${x.kind}" aria-selected="${i === ses.sugActive}" aria-label="${esc(x.kind === "new" ? `新しいタグ「${x.value}」を作って追加` : `${x.value}${x.state === "has" ? "、すでに付いています" : x.state === "added" ? "、追加予定" : x.state === "removed" ? "、戻す" : `、${nf(x.count)}曲で使用、追加`}`)}"${x.state === "has" ? ' aria-disabled="true"' : ""}>
+                <span class="sg-kind">${x.kind === "new" ? "新しく作る" : x.state === "has" ? "付いている" : x.state === "removed" ? "戻す" : x.state === "added" ? "追加予定" : "追加"}</span><span class="sg-val">${esc(x.value)}${x.part ? `<span class="sg-sub">${x.part}/${total}曲に付いている・選ぶと全曲に</span>` : ""}${x.kind === "new" && sugg.some((y) => y.kind === "lib") ? `<span class="sg-sub">上の既存のタグとは別の、新しいタグになります</span>` : ""}</span><span class="sg-n">${x.kind === "new" ? "新しいタグ" : `${nf(x.count)}曲`}</span></div>`).join("")}</div>` : ""}
           </div>
-          ${ses.msg ? `<p class="e-msg" role="alert">${esc(ses.msg)}</p>` : ""}
+          ${ses.msg ? `<p class="e-msg" role="alert">${esc(ses.msg)}</p>` : ses.note ? `<p class="e-note">${esc(ses.note)}</p>` : ""}
           ${big ? `<div class="seg" role="group" aria-label="表示するタグ">${big ? `<button type="button" data-act="onlyOff" aria-pressed="${!ses.onlyChanges}">すべて ${tags.length}</button>` : ""}${changedN ? `<button type="button" data-act="onlyOn" aria-pressed="${ses.onlyChanges}">変更だけ ${changedN}</button>` : ""}</div>` : ""}
-          ${q && tags.length > LIMIT ? `<p class="soft e-find">「${esc(ses.tagQ)}」を含むタグ ${list.length}件${list.length ? "" : "。Enter で新しいタグとして追加できます"}</p>` : ""}
+          ${q && tags.length > LIMIT ? `<p class="soft e-find">「${esc(ses.tagQ)}」を含むタグ ${list.length}件${list.length ? "" : "。候補の「新しく作る」で新しいタグとして追加できます"}</p>` : ""}
           <ul class="chips" aria-label="タグ（押すと外す・戻す）">${vis.map(chip).join("")}</ul>
           ${!tags.length && !ses.draft.add.size ? `<p class="soft">まだタグはありません。上の欄から追加できます。</p>` : ""}
           ${big && !ses.showAll && !q && !ses.onlyChanges && list.length > vis.length ? `<button type="button" class="link" data-act="showAll">ほか ${list.length - vis.length}件をすべて表示</button>` : ""}
@@ -729,6 +843,7 @@
         <section class="e-sec" aria-label="制作年">${yearBlock}</section>
       </div>
       <div class="p-foot">
+        ${banner}
         <div class="diff" aria-live="polite">
           <p class="d-h">${diff.n ? `保存する変更 <b>${diff.n}件</b>` : "変更なし"}</p>
           ${diff.n ? `<ul class="d-list">${diff.lines.map((l) => `<li class="d-${l.sign === "+" ? "add" : "rm"}"><span aria-hidden="true">${l.sign}</span><span class="vh">${l.sign === "+" ? "追加" : "外す"}</span><span class="d-v">${esc(l.text)}</span>${l.scope ? `<small>${esc(l.scope)}</small>` : ""}</li>`).join("")}${diff.year ? `<li class="d-year">${esc(diff.year)}</li>` : ""}</ul>` : ""}
@@ -759,10 +874,11 @@
       const m = matcher(filterOf());
       for (const t of ses.targets) for (const id of sameHash.get(t.expected_hash) || [t.id]) if (results.includes(id) && !m(id)) st.kept.add(id);
       const summary = [...diff.lines.map((l) => `${l.sign}${l.text}`), ...(diff.year ? [diff.year.replace(/^制作年 /, "年 ")] : [])].join(" ");
-      if (res.changed === 0) toast("変更はありませんでした。保存済みの内容と同じです。");
-      else toast(`保存しました：${summary}${res.changed !== ses.targets.length ? `（データ ${res.changed}件）` : ""}`);
+      const msg = res.changed === 0 ? "変更はありませんでした。保存済みの内容と同じです。" : `保存しました：${summary}${ses.batch ? `（${ses.targets.length}曲・データ ${res.changed}件）` : ""}`;
       window.__lastResult = res;
       closeEditor(true);
+      feedback(ses.batch ? { at: "row", id: ses.originId, msg } : { at: "detail", msg });
+      if (!ses.batch) $("pTitle")?.focus(); else focusRow(ses.originId);
     } catch (e) {
       const wasShown = new Set(results);
       rebuildIndex(); // the library may have moved (a replaced file); the editor keeps its frozen targets
@@ -806,7 +922,10 @@
     const ses = st.panel.ses;
     const diff = diffOf(ses);
     closeEditor(false);
-    if (diff.n && ses.status !== "identity") toast("下書きを破棄しました。", "戻す", () => { st.panel = { kind: "edit", ses }; ses.status = S.isReadOnly() ? "readonly" : ses.status === "saving" ? "editing" : ses.status; render(); $("eTitle")?.focus(); });
+    if (diff.n && ses.status !== "identity") {
+      feedback({ at: ses.batch ? "row" : "detail", id: ses.batch ? ses.originId : undefined, msg: `編集をやめ、下書き（${diff.n}件の変更）を破棄しました。何も保存していません。`, retry: "draftBack", retryLabel: "下書きに戻る", ses });
+      if (!ses.batch) $("side").querySelector("[data-act=edit]")?.focus();
+    }
   }
 
   // ---------------------------------------------------------------- render
@@ -825,6 +944,7 @@
   }
   function openDetail(id) {
     st.lastRowId = id;
+    if (st.fb && st.fb.at !== "row") st.fb = null;
     st.panel = { kind: "detail", id };
     render();
     $("pTitle").focus();
@@ -832,16 +952,6 @@
   function closePanel() { const id = st.panel?.kind === "detail" ? st.panel.id : st.lastRowId; st.panel = null; render(); focusRow(id); }
 
   // ---------------------------------------------------------------- toast / announce
-  let toastTimer;
-  function toast(msg, action, fn) {
-    const el = $("toast");
-    el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button" class="link" id="toastAct">${esc(action)}</button>` : ""}<button type="button" class="icon-btn" id="toastX" aria-label="通知を閉じる">${ICON.x}</button>`;
-    el.hidden = false;
-    if (action) $("toastAct").onclick = () => { el.hidden = true; fn(); };
-    $("toastX").onclick = () => { el.hidden = true; };
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, window.__fast ? 600000 : 8000);
-  }
   function announce(msg) { const l = $("live"); l.textContent = ""; setTimeout(() => (l.textContent = msg), 20); }
 
   // ---------------------------------------------------------------- events
@@ -860,6 +970,7 @@
     }
   });
   $("suggest").addEventListener("mousedown", (e) => e.preventDefault());
+  $("side").addEventListener("mousedown", (e) => { if (e.target.closest(".tag-suggest")) e.preventDefault(); });
   $("suggest").addEventListener("click", (e) => { const o = e.target.closest(".sg"); if (o) choose(Number(o.dataset.i)); });
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#entryWrap") && st.sug.length) { st.sug = []; renderSuggest(); }
@@ -867,6 +978,8 @@
     const ses = st.panel?.kind === "edit" ? st.panel.ses : null;
     if (ses && ses.sug?.length && !e.target.closest(".tag-entry")) { ses.sug = []; render(); }
     if (ses && ses.menu && !e.target.closest(".menu") && !e.target.closest(".is-mixed")) { ses.menu = null; render(); }
+    const tagOpt = e.target.closest(".tag-suggest .sg");
+    if (ses && tagOpt) { pickTagOption(ses, Number(tagOpt.dataset.i)); return; }
     const a = e.target.closest("[data-act]");
     if (!a || a.disabled) return;
     const act = a.dataset.act, id = a.dataset.id != null ? Number(a.dataset.id) : null, k = a.dataset.k;
@@ -879,13 +992,17 @@
       case "sheet": st.sheet ? closeSheet() : openSheet(); break;
       case "sheetClose": closeSheet(); break;
       case "sheetDone": closeSheet(true); break;
-      case "keepLastYear": { const ys = st.keys.filter(isYear); const last = ys[ys.length - 1]; st.keys = st.keys.filter((x) => !isYear(x) || x === last); render(); announce(`${termLabel(last)}だけ残しました。${nf(results.length)}曲。`); break; }
-      case "modeAny": st.mode = "any"; render(); announce(`つなぎ方を「どれか1つ」にしました。${nf(results.length)}曲。`); break;
+      case "pause": togglePause(k); if (st.sheet) $("sheet").querySelector(`.c-row[data-k="${CSS.escape(k)}"] .c-pause`)?.focus(); else $("notice").querySelector("[data-fb] .link, [data-fb] button")?.focus(); break;
+      case "pauseYears": { const before = snapshotQuery(); for (const y of st.keys.filter(isYear)) st.paused.add(y); render(); feedback({ at: "query", msg: `制作年の条件を止めました（外してはいません）。${nf(results.length)}曲。`, undo: before }); break; }
+      case "modeAny": { const before = snapshotQuery(); st.mode = "any"; render(); feedback({ at: "query", msg: `つなぎ方を「どれか1つ」にしました。${nf(results.length)}曲。`, undo: before }); break; }
+      case "fbUndo": { const fb = st.fb; if (fb?.undo) restoreQuery(fb.undo, "条件"); break; }
+      case "fbClose": { const at = st.fb?.at; st.fb = null; render(); (at === "detail" ? $("pTitle") : at === "query" ? $("q") : null)?.focus(); break; }
+      case "draftBack": { const ses = st.fb?.ses; if (!ses) break; st.fb = null; st.panel = { kind: "edit", ses }; ses.status = S.isReadOnly() ? "readonly" : ses.status === "saving" ? "editing" : ses.status; render(); $("eTitle")?.focus(); break; }
       case "open": if (st.sel) break; openDetail(id); break;
       case "selRowMain": case "selRow": { if (act === "selRow") e.stopPropagation(); st.sel.has(id) ? st.sel.delete(id) : st.sel.add(id); const sc = $("results").scrollTop; renderResults(); $("results").scrollTop = sc; $("rows").querySelector(`[data-act="${act}"][data-id="${id}"]`)?.focus(); break; }
       case "selStart": st.sel = new Set(); render(); break;
       case "selEnd": st.sel = null; render(); break;
-      case "selQueue": st.dock.manual += st.sel.size; toast(`${st.sel.size}曲を再生待ちに追加しました。`); render(); break;
+      case "selQueue": { const n0 = st.dock.manual; st.dock.manual += st.sel.size; feedback({ at: "sel", msg: `${st.sel.size}曲を再生待ちの${n0 + 1}〜${st.dock.manual}曲目（自動選曲の前）に追加しました。` }); $("selbar").querySelector("[data-act=selQueue]")?.focus(); break; }
       case "batch": {
         const visible = new Set(results);
         const ids = [...st.sel].filter((i) => visible.has(i));
@@ -894,13 +1011,22 @@
         openEditor(ids.filter((i) => D.tracks[i].content_hash), { batch: true, excluded, originId: ids[0], from: "list" });
         break;
       }
-      case "addQueue": { closeRowMenu(); st.dock.manual++; const r = D.tracks[id]; toast(`「${titleOf(r)}」を再生待ちの${st.dock.manual + st.dock.auto - st.dock.auto}曲目（自動選曲の前）に追加しました。`); render(); break; }
+      case "addQueue": {
+        const fromMenu = !!closeRowMenu();
+        st.dock.manual++;
+        const r = D.tracks[id];
+        const where = a.dataset.from === "detail" ? "detail" : "row";
+        feedback({ at: where, id: where === "row" ? id : undefined, msg: `「${titleOf(r)}」を再生待ちの${st.dock.manual}曲目（自動選曲の前）に追加しました。` });
+        if (where === "detail") $("side").querySelector("[data-act=addQueue]")?.focus();
+        else if (!fromMenu) $("rows").querySelector(`.r-add[data-id="${id}"]`)?.focus(); else focusRow(id);
+        break;
+      }
       case "more": st.shown += 100; renderResults(); break;
       case "closePanel": closePanel(); break;
       case "showDock": closePanel(); break;
       case "detailTags": st.panel.tagsOpen = !st.panel.tagsOpen; st.panel.tagQ = ""; render(); break;
       case "techToggle": e.preventDefault(); st.panel.techOpen = !st.panel.techOpen; render(); $("side").querySelector(".tech summary")?.focus(); break;
-      case "copyPath": toast("パスをコピーしました。"); break;
+      case "copyPath": feedback({ at: "tech", msg: "ファイルのパスをコピーしました。" }); $("side").querySelector("[data-act=copyPath]")?.focus(); break;
       case "edit": openEditor([st.panel.id], { originId: st.panel.id }); break;
       case "editYear": openEditor([st.panel.id], { originId: st.panel.id, yearOpen: true }); break;
       case "cancel": cancelEditor(); break;
@@ -922,8 +1048,8 @@
   });
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (t.name === "mode") { st.mode = t.value; render(); $("sheet").querySelector(`[name=mode][value=${t.value}]`)?.focus(); announce(`${nf(results.length)}曲。`); }
-    if (t.dataset.act === "unset") { st.yearUnset = t.checked; render(); $("sheet").querySelector("[data-act=unset]")?.focus(); announce(`${nf(results.length)}曲。`); }
+    if (t.name === "mode") { st.mode = t.value; feedback({ at: "sheet", msg: `つなぎ方を「${t.value === "all" ? "すべて満たす" : "どれか1つ"}」にしました。${nf(results.length)}曲。` }); $("sheet").querySelector(`[name=mode][value=${t.value}]`)?.focus(); }
+    if (t.dataset.act === "unset") { st.yearUnset = t.checked; st.paused.delete("unset"); feedback({ at: "sheet", msg: `${t.checked ? "制作年がない曲に絞りました" : "制作年なしの条件を外しました"}。${nf(results.length)}曲。` }); $("sheet").querySelector("[data-act=unset]")?.focus(); }
     if (t.name === "ymode") {
       const ses = st.panel.ses;
       ses.yErr = "";
@@ -937,7 +1063,7 @@
     const t = e.target;
     if (t.id === "tagIn") {
       const ses = st.panel.ses;
-      ses.tagQ = t.value; ses.sug = tagSuggestions(ses, t.value); ses.sugActive = Math.max(0, ses.sug.findIndex((x) => x.state !== "has"));
+      ses.tagQ = t.value; ses.sug = tagSuggestions(ses, t.value); ses.sugActive = defaultTagActive(ses.sug); ses.note = "";
       ses.msg = [...S.clean(t.value)].length > S.MAX_SCALARS ? `タグは${S.MAX_SCALARS}文字までです（いま${[...S.clean(t.value)].length}文字）。` : "";
       const pos = t.selectionStart; render(); const n = $("tagIn"); n.focus(); n.setSelectionRange(pos, pos);
     }
@@ -955,14 +1081,20 @@
     const ses = st.panel?.kind === "edit" ? st.panel.ses : null;
     if (e.target.id === "tagIn" && ses) {
       const n = (ses.sug || []).length;
-      if (e.key === "ArrowDown" && n) { e.preventDefault(); ses.sugActive = ((ses.sugActive || 0) + 1) % n; render(); $("tagIn").focus(); return; }
-      if (e.key === "ArrowUp" && n) { e.preventDefault(); ses.sugActive = ((ses.sugActive || 0) - 1 + n) % n; render(); $("tagIn").focus(); return; }
-      if (e.key === "Enter" && !e.isComposing && !(e.ctrlKey || e.metaKey)) {
+      const act = ses.sugActive ?? -1;
+      if (e.key === "ArrowDown" && n) { e.preventDefault(); ses.sugActive = (act + 1) % n; render(); $("tagIn").focus(); return; }
+      if (e.key === "ArrowUp" && n) { e.preventDefault(); ses.sugActive = act <= 0 ? n - 1 : act - 1; render(); $("tagIn").focus(); return; }
+      if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && !(e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        const it = n ? ses.sug[ses.sugActive || 0] : null;
-        if (it && it.state === "has") { ses.msg = `「${it.value}」はすでに付いています。`; render(); $("tagIn").focus(); return; }
-        if (it && it.state === "added") { ses.tagQ = ""; ses.sug = []; render(); $("tagIn").focus(); return; }
-        addTag(ses, it ? it.value : e.target.value); return;
+        const it = n && act >= 0 ? ses.sug[act] : null;
+        if (!it) {
+          // Nothing chosen: never turn the typed text into a new tag implicitly. Show the choices again.
+          if (!S.clean(e.target.value)) return;
+          ses.sug = tagSuggestions(ses, e.target.value); ses.sugActive = n ? -1 : defaultTagActive(ses.sug);
+          ses.msg = ""; ses.note = ses.sug.some((x) => x.kind === "lib") ? "候補から選んでください。新しいタグにするときは「新しく作る」を選びます。" : "";
+          render(); $("tagIn").focus(); return;
+        }
+        pickTagOption(ses, act); return;
       }
       if (e.key === "Escape" && n) { e.preventDefault(); ses.sug = []; render(); $("tagIn").focus(); return; }
     }
@@ -984,7 +1116,22 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
   });
-  window.addEventListener("resize", () => { renderLine(); });
+  window.addEventListener("resize", () => { renderSplit(); renderLine(); padSheet(); });
+  {
+    const sp = $("split");
+    let drag = null;
+    sp.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, w: clampSide(st.sideW) }; sp.setPointerCapture(e.pointerId); sp.classList.add("is-drag"); e.preventDefault(); });
+    sp.addEventListener("pointermove", (e) => { if (drag) setSide(drag.w + (drag.x - e.clientX)); });
+    const end = () => { if (!drag) return; drag = null; sp.classList.remove("is-drag"); };
+    sp.addEventListener("pointerup", end); sp.addEventListener("pointercancel", end);
+    sp.addEventListener("dblclick", () => setSide(SIDE_DEFAULT));
+    sp.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 64 : 16, w = clampSide(st.sideW);
+      const next = { ArrowLeft: w + step, ArrowRight: w - step, Home: SIDE_MIN, End: sideMax(), Enter: SIDE_DEFAULT }[e.key];
+      if (next === undefined) return;
+      e.preventDefault(); setSide(next);
+    });
+  }
 
   // Secondary row actions live in the right-click / long-press menu (docs/ui-design.md).
   function openRowMenu(id, x, y) {
@@ -1029,8 +1176,15 @@
     "three-sheet": () => { st.keys = [...THREE]; render(); openSheet(); },
     nine: () => { st.keys = ["year:2015", k("日本人トラックメーカー"), k("アニソンremix"), k("Funkot"), k("Pop"), k("ピークタイム"), k("コール"), k("女性ボーカル"), k("真夜中のテレビ放送が終わったあとにだけ流れる幻のファンコット特集")]; st.mode = "any"; render(); },
     "nine-sheet": () => { SCN.nine(); openSheet(); },
-    zero: () => { st.keys = ["year:2014", "year:2015", k("日本人トラックメーカー")]; render(); },
-    "zero-proposal": () => { st.keys = ["year:2014", "year:2015", k("日本人トラックメーカー")]; st.yearOr = true; $("demoProposal").checked = true; render(); },
+    zero: () => { st.keys = ["year:2014", k("neo rave"), k("日本人トラックメーカー")]; render(); },
+    "years-or": () => { st.keys = ["year:2015", "year:2016", k("日本人トラックメーカー"), k("アニソンremix")]; render(); },
+    "years-or-sheet": () => { SCN["years-or"](); openSheet(); },
+    "paused": () => { SCN["years-or"](); st.paused = new Set(["year:2016", k("アニソンremix")]); render(); openSheet(); },
+    "zero-unset": () => { st.keys = ["year:2015", k("日本人トラックメーカー")]; st.yearUnset = true; render(); },
+    "wide-detail": () => { SCN.detail(); setSide(560); },
+    "queued-row": () => { SCN.three(); $("rows").querySelector(".r-add").click(); },
+    "queued-detail": () => { SCN.detail(); $("side").querySelector("[data-act=addQueue]").click(); },
+    "edit-new-tag": () => { SCN.detail(); openEditor([F.signalMp3.id], { originId: F.signalMp3.id }); const i = $("tagIn"); i.value = "コーラス隊"; i.dispatchEvent(new Event("input", { bubbles: true })); },
     unset: () => { st.yearUnset = true; st.keys = [k("Funkot")]; render(); openSheet(); },
     detail: () => { st.keys = [...THREE]; render(); openDetail(F.signalMp3.id); },
     "detail-flac": () => { st.keys = [...THREE]; render(); openDetail(F.signalFlac.id); },
@@ -1060,14 +1214,13 @@
     "saved-out": async () => { SCN.detail(); openEditor([F.signalMp3.id], { originId: F.signalMp3.id }); sesNow().draft.remove.set(k("アニソンremix"), "アニソンremix"); render(); await save(sesNow()); },
     "noop": async () => { SCN.batch(); const s = sesNow(); s.draft.remove.set(k("要確認"), "要確認"); render(); await save(sesNow()); },
   };
-  window.__scn = SCN; window.__st = st; window.__results = () => results; window.__count = (f) => count({ text: "", keys: [], mode: "all", yearUnset: false, yearOr: false, ...f });
+  window.__scn = SCN; window.__st = st; window.__results = () => results; window.__count = (f) => count({ text: "", keys: [], mode: "all", yearUnset: false, ...f });
   window.__idx = () => ({ keysByRow, unsetOk, labelByKey, countByKey });
 
   const sel = $("demoScn");
   sel.innerHTML = Object.keys(SCN).map((s) => `<option value="${s}">${s}</option>`).join("");
   sel.addEventListener("change", () => { location.search = `?s=${sel.value}${new URLSearchParams(location.search).get("theme") ? `&theme=${new URLSearchParams(location.search).get("theme")}` : ""}`; });
   $("demoNext").addEventListener("change", (e) => S.setNext(e.target.value));
-  $("demoProposal").addEventListener("change", (e) => { st.yearOr = e.target.checked; render(); });
   $("demoToggle").addEventListener("click", () => { const o = $("demo").classList.toggle("is-open"); $("demoToggle").setAttribute("aria-expanded", String(o)); });
 
   // ---------------------------------------------------------------- boot

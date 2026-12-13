@@ -50,6 +50,7 @@
 
   <!-- right column: the add-to dock (out of scope, static) or, in its place, the track panel -->
   <aside class="side" id="side"></aside>
+  <div class="split" id="split" role="separator" aria-orientation="vertical" aria-controls="side" aria-label="曲の詳細の幅" tabindex="0" hidden><span aria-hidden="true"></span></div>
 
   <footer class="now" aria-label="再生中">
     <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -57,7 +58,6 @@
     <div class="now-bar" aria-hidden="true"><i style="width:32%"></i></div>
   </footer>
 
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <div class="vh" id="live" aria-live="polite"></div>
 </div>
 
@@ -73,7 +73,6 @@
       <option value="identity_changed">ファイル差替</option>
       <option value="store_read_only">読取専用</option>
     </select></label>
-    <label><input type="checkbox" id="demoProposal"> 未決の提案：年は「どれか」</label>
   </div>
 </div>
 

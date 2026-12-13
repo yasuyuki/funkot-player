@@ -1,11 +1,39 @@
 [
  {
+  "file": "desktop-base.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-type-2015.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
   "file": "desktop-three.png",
   "errors": [],
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-three-sheet.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "desktop-nine.png",
@@ -13,7 +41,8 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
  },
  {
   "file": "desktop-nine-sheet.png",
@@ -21,7 +50,386 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-zero.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-years-or.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-years-or-sheet.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-paused.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-zero-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-queued-row.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-queued-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-flac.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-copy.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-tech.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-many-all.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-bare.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-long.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-conflict.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-detail-pending.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit-typing.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit-new-tag.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit-year.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-edit-many-find.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-batch.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-batch-menu.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-batch-changes.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-fail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-busy.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-stale.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-stale-reloaded.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-identity.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-readonly.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-saved.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-saved-out.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-noop.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-type-pop.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-type-similar.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-type-anison.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-wide-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-base.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-type-2015.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "narrow-three.png",
@@ -29,7 +437,17 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-three-sheet.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "narrow-nine.png",
@@ -37,7 +455,8 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
  },
  {
   "file": "narrow-nine-sheet.png",
@@ -45,7 +464,359 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-zero.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-years-or.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-years-or-sheet.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-paused.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-zero-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-queued-row.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-queued-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-flac.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-copy.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-tech.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-many-all.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-bare.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-long.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-conflict.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-detail-pending.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit-typing.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit-new-tag.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit-year.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-edit-many-find.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-batch.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-batch-menu.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-batch-changes.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-fail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-busy.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-stale.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-stale-reloaded.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-identity.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-readonly.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-saved.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-saved-out.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-noop.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-type-pop.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-type-similar.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-type-anison.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "text200-three.png",
@@ -53,7 +824,8 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
  },
  {
   "file": "text200-nine-sheet.png",
@@ -61,7 +833,161 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-paused.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-zero.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-zero-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-detail-long.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-detail-many-all.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-queued-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-edit-typing.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-edit-year.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-edit-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-batch-changes.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-batch-menu.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-fail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-stale-reloaded.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-identity.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "text200-readonly.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "desktop-text200-three.png",
@@ -69,7 +995,206 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-nine-sheet.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-paused.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-zero.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-zero-unset.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-detail-long.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-detail-many-all.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-queued-detail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-edit-typing.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-edit-year.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-edit-many.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-batch-changes.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-batch-menu.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-fail.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-stale-reloaded.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-identity.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-text200-readonly.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-kbd-type-2015.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-kbd-edit-typing.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-kbd-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "narrow-kbd-stale.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  },
  {
   "file": "desktop-dark-three.png",
@@ -77,6 +1202,25 @@
   "overflow": {
    "doc": 0,
    "boxes": []
-  }
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-dark-edit.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
+ },
+ {
+  "file": "desktop-dark-batch-menu.png",
+  "errors": [],
+  "overflow": {
+   "doc": 0,
+   "boxes": []
+  },
+  "clipped": []
  }
 ]
