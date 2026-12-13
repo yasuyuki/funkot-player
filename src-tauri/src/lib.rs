@@ -7690,48 +7690,6 @@ fn spawn_analysis_worker(
         .expect("spawn analysis thread");
 }
 
-/// Publish the Android `Context` to `ndk-context`.
-///
-/// Tauri v2 never does this: it ships its own Kotlin `Activity` instead of going
-/// through `android-activity`, and nothing in tauri/wry/tao touches `ndk-context`.
-/// cpal's AAudio host calls `ndk_context::android_context()` from
-/// `AudioManager::get_mixer_bursts()` while *building* a stream, and that function
-/// **panics** instead of returning an error — so it cannot be tolerated, only
-/// prevented. The AAudio stream itself opens fine without it; only the JNI-backed
-/// buffer sizing needs the context.
-///
-/// `JNI_OnLoad` is the one hook we get for free: the loader calls it on
-/// `System.loadLibrary`, and neither tao, wry nor tauri defines it.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn JNI_OnLoad(
-    vm: *mut std::ffi::c_void,
-    _reserved: *mut std::ffi::c_void,
-) -> jni::sys::jint {
-    use jni::{errors::Result as JResult, Env, JavaVM};
-
-    let java_vm = unsafe { JavaVM::from_raw(vm.cast()) };
-    let result: JResult<()> = java_vm.attach_current_thread(|env: &mut Env<'_>| {
-        let class = env.find_class(jni::jni_str!("android/app/ActivityThread"))?;
-        let app = env
-            .call_static_method(
-                &class,
-                jni::jni_str!("currentApplication"),
-                jni::jni_sig!("()Landroid/app/Application;"),
-                &[],
-            )?
-            .l()?;
-        // Leaked on purpose: the context must outlive every audio stream.
-        let context = env.new_global_ref(&app)?.into_raw();
-        unsafe { ndk_context::initialize_android_context(vm, context.cast()) };
-        Ok(())
-    });
-    if let Err(e) = result {
-        eprintln!("JNI_OnLoad: failed to initialise ndk-context: {e}");
-    }
-    jni::sys::JNI_VERSION_1_6
-}
-
 /// Start or stop the `PlaybackService` foreground service.
 ///
 /// The service plays no audio itself — the cpal stream on the audio thread

@@ -199,7 +199,7 @@ This repo is the player around it.
 ### Layout
 
 ```
-src-tauri/src/lib.rs   audio thread (cpal) + Tauri commands + JNI_OnLoad
+src-tauri/src/lib.rs   audio thread (cpal) + Tauri commands + Android JNI
 src-tauri/build.rs     16 KB page-alignment link flag for Android
 dist/index.html        the whole UI
 Dockerfile             Rust + Android NDK/SDK + Node
@@ -507,7 +507,7 @@ the next `adb install -r` into `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 ### Android notes
 
 These were all found the hard way on a real device. Build/JNI/Proguard/import
-invariants (`minSdk >= 26`, `JNI_OnLoad`, 16 KB alignment in `build.rs`,
+invariants (`minSdk >= 26`, no app-side ndk-context init, 16 KB alignment in `build.rs`,
 dev-profile `opt-level`, `-keep` rules, `LoaderContext` vs `find_class`,
 `MainActivity.onCreate` `savedInstanceState == null` guard, and
 `Import.hasInFlight()` ordering) are enforced by

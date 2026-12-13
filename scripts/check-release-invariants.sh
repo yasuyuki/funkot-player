@@ -72,12 +72,16 @@ check_android_16kb_alignment() {
     return 1
 }
 
-check_android_jni_on_load() {
-    if strip_slash_comments "$LIB" | grep -Eq 'pub[[:space:]]+extern[[:space:]]+"C"[[:space:]]+fn[[:space:]]+JNI_OnLoad[[:space:]]*\('; then
-        return 0
+# tao (0.38+) publishes the application Context to ndk-context in the Activity's
+# onCreate, which cpal's AAudio host reads. ndk-context asserts that it is
+# initialized only once, so a second initializer in the app aborts the process
+# at launch, before tao forwards stderr to logcat (#202).
+check_no_app_ndk_context_init() {
+    if strip_slash_comments "$LIB" | grep -Eq 'initialize_android_context|JNI_OnLoad'; then
+        echo "FAIL: $LIB must not initialize ndk-context or define JNI_OnLoad; tao's onCreate owns that initialization." >&2
+        return 1
     fi
-    echo "FAIL: $LIB must define pub extern \"C\" fn JNI_OnLoad to initialize ndk-context for cpal." >&2
-    return 1
+    return 0
 }
 
 check_no_app_class_find_class() {
@@ -196,7 +200,7 @@ check_load_class_literals            || status=1
 check_android_signed_release_build   || status=1
 check_android_min_sdk                || status=1
 check_android_16kb_alignment         || status=1
-check_android_jni_on_load            || status=1
+check_no_app_ndk_context_init        || status=1
 check_no_app_class_find_class        || status=1
 check_android_dev_profile_opt_level  || status=1
 check_main_activity_import_guard     || status=1
