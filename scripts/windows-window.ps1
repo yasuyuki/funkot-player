@@ -4,10 +4,10 @@
 #   -Out  directory that receives window.png, playlist-picker.png, history.png and result.json
 #
 # It opens the playlist picker by its button's name, keeps a picture of it and records
-# where the panel and its search field sit in the window. It then selects the History
-# tab by its accessible name and checks that the history is shown. Exits 1 when no
-# window appears, the picture stays blank, the picker does not open, or the tab cannot
-# be found and selected by name. It runs on a desktop session such as a GitHub-hosted
+# where the panel and its search field sit in the window. It then opens Play history from
+# the menu by accessible name and checks that the history is shown. Exits 1 when no
+# window appears, the picture stays blank, the picker does not open, or the history cannot
+# be reached by name. It runs on a desktop session such as a GitHub-hosted
 # Windows runner; it does not need a sound device.
 param(
     [Parameter(Mandatory)][string]$Exe,
@@ -127,10 +127,10 @@ try {
     $tab = $null
     while (-not $tab -and $clock.Elapsed.TotalSeconds -lt $TreeSeconds) {
         Start-Sleep -Milliseconds 500
-        $tab = Find-Named $root 'History' ([System.Windows.Automation.ControlType]::TabItem)
+        $tab = Find-Named $root 'Library' ([System.Windows.Automation.ControlType]::TabItem)
     }
     $result.seconds_to_tree = [math]::Round($clock.Elapsed.TotalSeconds, 1)
-    if (-not $tab) { throw "no History tab in the accessibility tree within $TreeSeconds seconds" }
+    if (-not $tab) { throw "no Library tab in the accessibility tree within $TreeSeconds seconds" }
 
     # The playlist picker opens from the button named after what plays next, Queue by default.
     $choose = Find-Named $root 'Queue' ([System.Windows.Automation.ControlType]::Button)
@@ -152,11 +152,18 @@ try {
     $close = Find-Named $picker 'Close' ([System.Windows.Automation.ControlType]::Button)
     if (-not $close) { throw 'the playlist picker has no Close button' }
     Invoke-Element $close
-    $selection = $null
-    if (-not $tab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
-        throw 'the History tab cannot be selected through the accessibility tree'
+    # Play history is a rare screen and opens from the menu (#201).
+    $menu = Find-Named $root 'menu' ([System.Windows.Automation.ControlType]::Button)
+    if (-not $menu) { throw 'no menu button in the accessibility tree' }
+    Invoke-Element $menu
+    $clock.Restart()
+    $history = $null
+    while (-not $history -and $clock.Elapsed.TotalSeconds -lt $TreeSeconds) {
+        Start-Sleep -Milliseconds 500
+        $history = Find-Named $root 'Play history' ([System.Windows.Automation.ControlType]::Button)
     }
-    $selection.Select()
+    if (-not $history) { throw 'opening the menu did not offer Play history' }
+    Invoke-Element $history
     $clock.Restart()
     $empty = $null
     while (-not $empty -and $clock.Elapsed.TotalSeconds -lt $TreeSeconds) {
@@ -165,7 +172,7 @@ try {
     }
     $result.history_shown = [bool]$empty
     Save-Picture $area 'history.png' | Out-Null
-    if (-not $empty) { throw 'selecting the History tab did not show the history' }
+    if (-not $empty) { throw 'choosing Play history did not show the history' }
 } catch {
     $result.error = $_.Exception.Message
     throw

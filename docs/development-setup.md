@@ -140,9 +140,9 @@ Notes:
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,
   `history.png` and `result.json`, so a change can be looked at on Windows without a Windows
   machine. The job opens the playlist picker and records where the panel and its search field
-  sit in the window, then selects the History tab, each by accessible name and role, with no
+  sit in the window, then opens Play history from the menu, each by accessible name and role, with no
   screen position. It fails when no window appears, the picture stays blank, the picker does not
-  open, or the tab cannot be found and selected by name. The runner has no sound device.
+  open, or the history cannot be reached by name. The runner has no sound device.
 
 ## Compare a captured manual Next
 
