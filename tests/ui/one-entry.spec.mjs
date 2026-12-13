@@ -240,9 +240,18 @@ test("track panel: detail, width, feedback near the row, return to the same row"
   await panel.getByRole("button", { name: /^Back to the list of 1 track/ }).click();
   await expect(panel).toHaveCount(0);
   await expect(library.getByRole("button", { name: /^Dawn/ })).toBeFocused();
-  // The add result is drawn next to its row.
-  await library.locator("li.row").first().getByRole("button", { name: /^Add Dawn to Night set/ }).click();
-  await expect(library.locator("li.row").first().locator('[data-feedback="row"]')).toContainText("To Night set");
+  // The add result is drawn next to its row: the + turns into a check and the row says where the track landed.
+  const remaining = await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const playlist = store.queue.playlist;
+    const rows = [...playlist.rows, { entry_id: "added-dawn", path: "/fixture/music/track-3.mp3", title: "Dawn", artist: "A", status: "pending", reason: null }];
+    window.__uiFixture.setReply("queue_state", { ...store.queue, playlist: { ...playlist, rows, total: rows.length } });
+    return playlist.rows.filter((row) => ["pending", "preparing", "prepared"].includes(row.status)).length;
+  });
+  const row = library.locator("li.row").first();
+  await row.getByRole("button", { name: /^Add Dawn to Night set/ }).click();
+  await expect(row.locator('[data-feedback="row"]')).toContainText(`✓ No. ${remaining + 1} in Night set`);
+  await expect(row.locator("button.add path")).toHaveAttribute("d", /^M9\.5 16\.2/);
 });
 
 test("tag editor: existing tags first, explicit new tag, batch diff, frozen targets", async ({ page }, testInfo) => {

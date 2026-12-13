@@ -780,6 +780,15 @@ class PlayerStore {
     return this.favoriteBusy.has(contentHash ?? path);
   }
   get destinationLabel() { return this.destinationName; }
+  /** 1-based place of the last entry for `path` among what is still to play at the add target, or null. */
+  positionInDestination(path: string): number | null {
+    const playlist = this.activePlaylist;
+    const paths = playlist
+      ? playlist.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").map((row) => row.path)
+      : [...(this.queue?.reserved ? [this.queue.reserved] : []), ...(this.queue?.pending ?? [])].map((item) => item.path);
+    const index = paths.lastIndexOf(path);
+    return index < 0 ? null : index + 1;
+  }
   get playlistStoreStatus() { return this.queue?.playlist_store_status ?? this.catalog?.store_status ?? "ready"; }
   get canPlaylistMutate() { return this.playbackRecovery?.kind === "ready" && this.queue?.source !== undefined && ["ready", "missing", "persist_failed"].includes(this.playlistStoreStatus); }
   get canAddToSource() {

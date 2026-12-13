@@ -158,11 +158,14 @@
   async function onAdd(path: string) {
     if (busy[path]) return;
     const destination = store.destinationLabel;
+    const sourceId = store.queue?.source?.playlist_id;
     busy = { ...busy, [path]: true };
     try {
       const result = await store.doEnqueue(path);
+      const landed = result?.added === 1 && result.rejected === 0 && result.skipped === 0 && store.queue?.source?.playlist_id === sourceId;
+      const position = landed ? store.positionInDestination(path) : null;
       libraryView.show(result
-        ? { at: "row", path, tone: "ok", message: t.playlistAddResult(enqueueManyMessage(t, result), destination) }
+        ? { at: "row", path, tone: "ok", message: position ? t.playlistAddedAt(destination, position) : t.playlistAddResult(enqueueManyMessage(t, result), destination) }
         : { at: "row", path, tone: "error", message: t.playlistError(store.lastError ?? "busy") });
     } finally {
       const next = { ...busy };
@@ -348,7 +351,7 @@
               disabled={addDisabled(row)}
               onclick={() => onAdd(row.path)}
               aria-label={t.playlistAddLabel(row.title, store.destinationLabel || t.playlistNormal)}
-            ><svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11.25 4h1.5v7.25H20v1.5h-7.25V20h-1.5v-7.25H4v-1.5h7.25z" fill="currentColor" /></svg></button>
+            >{#if libraryView.feedbackAt("row", row.path)?.tone === "ok"}<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 16.2 5.3 12l-1.1 1.1 5.3 5.3L20 7.9l-1.1-1.1z" fill="currentColor" /></svg>{:else}<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11.25 4h1.5v7.25H20v1.5h-7.25V20h-1.5v-7.25H4v-1.5h7.25z" fill="currentColor" /></svg>{/if}</button>
           {/if}
           <NearFeedback at="row" path={row.path} />
         </li>

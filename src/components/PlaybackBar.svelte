@@ -140,6 +140,7 @@
         </div>
         <div class="line sub">
           <span class="artist">{store.nowArtist}</span>
+          {#if store.nowTitle}<span class="source">{t.playbackFrom(store.destinationName)}</span>{/if}
           <span class="time">{formatTime(elapsed)} / {formatTime(duration)}</span>
           {#if store.labelingMode}<span class="time">{labelProgress.current} / {labelProgress.total}</span>{/if}
         </div>
@@ -190,10 +191,11 @@
   .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .now { flex: 1 1 0; min-width: 0; }
   .line { display: flex; align-items: baseline; gap: var(--space-sm); min-width: 0; line-height: 1.3; }
-  .title, .artist { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title, .artist, .source { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title { font-size: var(--font-size-md); font-weight: 700; }
   .sub { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .artist { flex: 0 1 auto; }
+  .source { flex: 0 2 auto; }
   .time { flex: none; font-variant-numeric: tabular-nums; }
   .badge { flex: none; font-size: var(--font-size-sm); }
   .badge.idle { color: var(--color-status-idle); }

@@ -99,6 +99,9 @@ test("favorites deduplicate by content identity without changing the playback so
     const { store } = await import("/src/lib/state.svelte.ts");
     store.catalog = { ...store.catalog, store_status: "corrupt" };
     store.queue = { ...store.queue, playlist_store_status: "corrupt" };
+    // A refresh still in flight from the favorite command must not bring back a ready store.
+    window.__uiFixture.setReply("playlist_catalog", store.catalog);
+    window.__uiFixture.setReply("queue_state", store.queue);
   });
   await expect(add).toBeDisabled();
   await library.locator("li.row").first().click({ button: "right" });
