@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ui, type PlaySub } from "./lib/ui.svelte";
+  import { ui, isTransitionView, TAB_VIEWS, type View } from "./lib/ui.svelte";
   import { i18n } from "./lib/i18n.svelte";
   import { store } from "./lib/state.svelte";
   import UiBoundary from "./components/UiBoundary.svelte";
@@ -16,12 +16,13 @@
   import FlaggedDetail from "./components/edit/FlaggedDetail.svelte";
   import AllTracks from "./components/edit/AllTracks.svelte";
   import TrackPanel from "./components/TrackPanel.svelte";
+  import Dock from "./components/Dock.svelte";
+  import Playlists from "./components/Playlists.svelte";
   import { tagEditorSession } from "./lib/tag-editor.svelte";
   import { clampPanel, libraryView, panelBounds, PANEL_DEFAULT } from "./lib/library-view.svelte";
 
   let t = $derived(i18n.t);
 
-  let leftSub = $derived(ui.playSub === "history" ? "history" : "library");
   let panelOpen = $derived(!!tagEditorSession.current || !!libraryView.detailPath);
   let panesWidth = $state(0);
   let panelWidth = $derived(clampPanel(libraryView.panelWidth, panesWidth));
@@ -45,8 +46,11 @@
   }
   function splitMove(e: PointerEvent) { if (drag) setPanel(drag.width + drag.x - e.clientX); }
 
-  function onPlaySub(sub: PlaySub) {
-    ui.setPlaySub(sub);
+  const tabLabel = (view: View) => (view === "library" ? t.libraryHeading : view === "queue" ? t.queueHeading : t.playlistsHeading);
+  function openTab(view: View) {
+    // The queue tab is the playing order; a playlist opened for editing belongs to the playlists tab.
+    if (view === "queue") store.closeBrowsedPlaylist();
+    ui.open(view);
   }
 
   $effect(() => {
@@ -54,7 +58,7 @@
   });
 
   $effect(() => {
-    if (ui.mode === "edit" && ui.editSub === "flags") {
+    if (ui.view === "flags") {
       void store.loadFlaggedTracks();
     }
   });
@@ -89,62 +93,36 @@
   });
 </script>
 
-<div class="nav">
+<header class="top">
   <h1 class="sr-only">Funkot</h1>
-  <div class="mode-switch" role="tablist">
-    <button type="button" class="mode" class:active={ui.mode === "play"} role="tab" aria-selected={ui.mode === "play"}
-      aria-label={t.toPlayModeLabel} onclick={() => ui.setMode("play")}>{t.playMode}</button>
-    <button type="button" class="mode" class:active={ui.mode === "edit"} role="tab" aria-selected={ui.mode === "edit"}
-      aria-label={t.toEditModeLabel} onclick={() => ui.setMode("edit")}>{t.editMode}</button>
+  <div class="mark" aria-hidden="true"><span>F</span><span>k</span></div>
+  <div class="tabs" role="tablist" aria-label={t.viewTabsLabel}>
+    {#each TAB_VIEWS as view (view)}
+      <button type="button" class="tab" role="tab" aria-selected={ui.view === view} onclick={() => openTab(view)}>{tabLabel(view)}</button>
+    {/each}
   </div>
-  {#if ui.mode === "play"}
-    <div class="subtabs play" role="tablist" aria-label={t.playTabsLabel}>
-      <button type="button" class="tab queue" class:active={ui.playSub === "queue"} role="tab"
-        aria-selected={ui.playSub === "queue"} onclick={() => onPlaySub("queue")}>{t.queueHeading}</button>
-      <button type="button" class="tab" class:active={ui.playSub === "library"} class:left={leftSub === "library"} role="tab"
-        aria-selected={ui.playSub === "library"} onclick={() => onPlaySub("library")}>{t.libraryHeading}</button>
-      <button type="button" class="tab" class:active={ui.playSub === "history"} role="tab"
-        aria-selected={ui.playSub === "history"} onclick={() => onPlaySub("history")}>{t.historyHeading}</button>
-    </div>
-  {:else}
-    <div class="subtabs" role="tablist" aria-label={t.editTabsLabel}>
-      <button type="button" class="tab" class:active={ui.editSub === "flags"} role="tab"
-        aria-selected={ui.editSub === "flags"} onclick={() => ui.setEditSub("flags")}>{t.tabFlags}</button>
-      <button type="button" class="tab" class:active={ui.editSub === "all"} role="tab"
-        aria-selected={ui.editSub === "all"} onclick={() => ui.setEditSub("all")}>{t.tabAllTracks}</button>
-    </div>
-  {/if}
   <UiBoundary>
     <OverflowMenu />
   </UiBoundary>
-</div>
+</header>
 
-<div class="main" class:play={ui.mode === "play"}>
+<div class="main" class:fill={ui.view === "library"}>
   <UiBoundary>
     <LogView />
   </UiBoundary>
-  {#if ui.mode === "play"}
+  {#if !isTransitionView(ui.view)}
     <UiBoundary>
       <PlaybackRecovery />
     </UiBoundary>
     <UiBoundary>
       <NewArrivalsBanner />
     </UiBoundary>
-    <div class="panes" class:history-left={leftSub === "history"} class:with-panel={panelOpen} bind:clientWidth={panesWidth}
-      style:--panel-w={`${panelWidth}px`}>
-      <div class="pane library" class:active={ui.playSub === "library"}>
+  {/if}
+  <!-- The library stays mounted while another screen shows, so its scroll position and search survive. -->
+  <div class="panes" hidden={ui.view !== "library"} class:with-panel={panelOpen} bind:clientWidth={panesWidth} style:--panel-w={`${panelWidth}px`}>
+      <div class="pane library">
         <UiBoundary>
           <Library />
-        </UiBoundary>
-      </div>
-      <div class="pane history" class:active={ui.playSub === "history"}>
-        <UiBoundary>
-          <History />
-        </UiBoundary>
-      </div>
-      <div class="pane queue" class:active={ui.playSub === "queue"}>
-        <UiBoundary>
-          <Queue />
         </UiBoundary>
       </div>
       {#if panelOpen}
@@ -159,22 +137,51 @@
             <TrackPanel />
           </UiBoundary>
         </div>
+      {:else}
+        <div class="pane dock">
+          <UiBoundary>
+            <Dock />
+          </UiBoundary>
+        </div>
       {/if}
+  </div>
+  {#if ui.view === "queue"}
+    <UiBoundary>
+      <Queue />
+    </UiBoundary>
+  {:else if ui.view === "playlists"}
+    <UiBoundary>
+      <Playlists />
+    </UiBoundary>
+  {:else if ui.view === "history"}
+    <button type="button" class="quiet back" onclick={() => ui.open("library")}>← {t.backToLibrary}</button>
+    <UiBoundary>
+      <History />
+    </UiBoundary>
+  {:else if isTransitionView(ui.view)}
+    <div class="screen-head">
+      <button type="button" class="quiet back" onclick={() => ui.open("library")}>← {t.backToLibrary}</button>
+      <h2 class="screen-title">{t.menuTransitions}</h2>
+      <div class="subtabs" role="tablist" aria-label={t.transitionTabsLabel}>
+        <button type="button" class="tab" role="tab" aria-selected={ui.view === "flags"} onclick={() => ui.open("flags")}>{t.tabFlags}</button>
+        <button type="button" class="tab" role="tab" aria-selected={ui.view === "all"} onclick={() => ui.open("all")}>{t.tabAllTracks}</button>
+      </div>
     </div>
-  {:else if ui.editSub === "flags"}
-    {#if ui.flaggedDetailKey}
-      <UiBoundary>
-        <FlaggedDetail />
-      </UiBoundary>
+    {#if ui.view === "flags"}
+      {#if ui.flaggedDetailKey}
+        <UiBoundary>
+          <FlaggedDetail />
+        </UiBoundary>
+      {:else}
+        <UiBoundary>
+          <FlaggedList />
+        </UiBoundary>
+      {/if}
     {:else}
       <UiBoundary>
-        <FlaggedList />
+        <AllTracks />
       </UiBoundary>
     {/if}
-  {:else}
-    <UiBoundary>
-      <AllTracks />
-    </UiBoundary>
   {/if}
 </div>
 
@@ -188,88 +195,74 @@
 </UiBoundary>
 
 <style>
-  .nav {
+  .top {
     flex: none;
     display: flex;
-    align-items: start;
-    gap: var(--space-sm);
-    padding: 0 var(--shell-pad) var(--space-sm);
-    border-bottom: 1px solid var(--color-border);
+    align-items: center;
+    gap: var(--space-lg);
+    padding: 0 var(--shell-pad) 0 var(--gutter);
+    min-height: 3.5rem;
   }
-
-  .mode-switch { display: flex; flex: none; gap: var(--space-xs); }
-  /* A tab label is never cut short: tabs that do not fit one line move to the next, and a tab wider than the line wraps its text. */
-  .subtabs { display: flex; flex-wrap: wrap; flex: 1 1 0; min-width: 0; gap: var(--space-xs); }
-  .subtabs .tab { flex: 1 1 auto; padding-inline: var(--space-xs); }
-  .mode.active, .subtabs .tab.active {
-    background: var(--color-tab-active-bg);
-    color: var(--color-tab-active-text);
+  .mark { font-family: var(--font-display); font-size: 1.5rem; line-height: 1; letter-spacing: -1px; flex: none; }
+  .mark span:first-child { color: var(--color-ink-pink); }
+  .mark span:last-child { color: var(--color-ink-blue); margin-left: -4px; }
+  .tabs, .subtabs { display: flex; flex-wrap: wrap; gap: var(--space-xs); min-width: 0; }
+  .tabs { flex: 1 1 auto; }
+  .tab {
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0;
+    color: var(--color-text-dim);
+    font-weight: 500;
+    padding-inline: var(--space-lg);
   }
-  .nav > :global(:last-child) { margin-left: auto; }
+  .tab[aria-selected="true"] {
+    background: transparent;
+    color: var(--color-text);
+    font-weight: 700;
+    box-shadow: inset 0 -3px 0 var(--color-ink-pink);
+  }
+  .tab:hover:not(:disabled), .tab[aria-selected="true"]:hover:not(:disabled) { background: var(--color-hover-bg); border-color: transparent; }
+  .top > :global(:last-child) { margin-left: auto; }
 
   .main {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 0 var(--shell-pad);
+    padding: 0 var(--gutter);
   }
-  .main.play { display: flex; flex-direction: column; overflow: hidden; }
+  .main.fill { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
 
-  .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--browse-gutter); }
+  @container shell not (min-width: 48rem) {
+    .top, .main { --gutter: 1rem; }
+  }
+  .back { align-self: start; margin-top: var(--space-sm); }
+  .screen-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-sm); }
+  .screen-title { margin: 0; font-family: var(--font-display); font-size: var(--font-size-lg); font-weight: 400; }
+
+  .panes[hidden] { display: none; }
+  .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); position: relative; }
   .pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .panes > .pane:not(.active) { display: none; }
-
-  /* Below two panes the selected mode names itself through its tabs, so only the way out is shown. */
-  @container shell not (min-width: 48rem) {
-    .mode.active { display: none; }
-  }
-
-  @container shell (min-width: 48rem) {
-    .panes { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-    .panes > .pane.queue, .panes > .pane.library { display: block; }
-    .panes > .pane.history { display: none; }
-    .panes.history-left > .pane.library { display: none; }
-    .panes.history-left > .pane.history { display: block; }
-  }
-
-  @container shell (min-width: 72rem) {
-    .panes { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); }
-    .panes > .pane.queue,
-    .panes > .pane.library,
-    .panes > .pane.history,
-    .panes.history-left > .pane.library,
-    .panes.history-left > .pane.history { display: block; }
-  }
-
-  /* The track panel: over the list on narrow screens, which keeps its place underneath. */
-  .panes { position: relative; }
+  .pane.library { padding-right: var(--gutter); }
+  .pane.dock { display: none; }
   .split { display: none; }
-  .panes.with-panel > .pane.panel { position: absolute; inset: 0; display: block; overflow: clip; z-index: 6; }
+
+  /* The track panel covers the list on narrow screens, which keeps its place underneath. */
+  .panes.with-panel > .pane.panel { position: absolute; inset: 0; display: block; overflow: clip; z-index: 6; background: var(--color-bg); }
   @container shell not (min-width: 48rem) {
-    .panes.with-panel > .pane.active:not(.panel) { visibility: hidden; }
+    .panes.with-panel > .pane.library { visibility: hidden; }
   }
+
   @container shell (min-width: 48rem) {
-    .panes.with-panel { grid-template-columns: minmax(0, 1fr) var(--space-sm) var(--panel-w); gap: 0; }
-    .panes.with-panel > .pane { display: none; visibility: visible; }
-    .panes.with-panel > .pane.library { display: block; }
-    .panes.with-panel.history-left > .pane.library { display: none; }
-    .panes.with-panel.history-left > .pane.history { display: block; }
-    .panes.with-panel > .pane.panel { position: static; display: block; }
+    .panes { grid-template-columns: minmax(0, 1fr) var(--dock-width); }
+    .pane.dock { display: block; border-left: 1px solid var(--color-border); background: var(--color-side-bg); }
+    .panes.with-panel { grid-template-columns: minmax(0, 1fr) var(--space-sm) var(--panel-w); }
+    .panes.with-panel > .pane.panel { position: static; background: var(--color-side-bg); }
     .panes.with-panel > .split {
       display: block; cursor: col-resize; touch-action: none; position: relative;
       min-height: 100%;
     }
     .split::after { content: ""; position: absolute; inset: 0 calc(50% - 1px); background: var(--color-border); }
-    .split:hover::after, .split:focus-visible::after { inset: 0 calc(50% - 2px); background: var(--color-accent-text); }
-  }
-
-  @container shell (min-width: 48rem) {
-    .subtabs.play .tab.queue { display: none; }
-    .subtabs.play .tab.left { background: var(--color-tab-active-bg); color: var(--color-tab-active-text); }
-    .subtabs { flex: 0 1 auto; }
-    .subtabs .tab { flex: 0 1 auto; padding-inline: var(--control-pad-inline); }
-  }
-  @container shell (min-width: 72rem) {
-    .subtabs.play { display: none; }
+    .split:hover::after, .split:focus-visible::after { inset: 0 calc(50% - 2px); background: var(--color-text); }
   }
 </style>

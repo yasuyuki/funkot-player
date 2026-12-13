@@ -4,6 +4,7 @@
   import { toast } from "../lib/toast.svelte";
   import { ui } from "../lib/ui.svelte";
   import type { PlaylistSummary } from "../lib/tauri";
+  import { playlistDuration } from "../lib/playlist-duration";
   let { compact = false }: { compact?: boolean } = $props();
   let t = $derived(i18n.t);
   let open = $state(false), query = $state(""), createName = $state(""), busy = $state(false);
@@ -13,17 +14,7 @@
   let source = $derived(store.queue?.source ?? null);
   let current = $derived(store.destinationName ?? t.playlistNormal);
   let currentList = $derived(source?.playlist_id ? store.catalog?.lists.find((list) => list.id === source.playlist_id) ?? null : null);
-  function clock(secs: number): string {
-    const total = Math.max(0, Math.round(secs));
-    const hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60, seconds = total % 60;
-    const tail = `${String(minutes).padStart(hours ? 2 : 1, "0")}:${String(seconds).padStart(2, "0")}`;
-    return hours ? `${hours}:${tail}` : tail;
-  }
-  function duration(list: PlaylistSummary | null): { text: string; label: string } | null {
-    if (!list?.duration || list.total === 0) return null;
-    const time = clock(list.duration.secs);
-    return { text: t.playlistDuration(time, list.duration.unanalyzed), label: t.playlistDurationLabel(time, list.duration.unanalyzed) };
-  }
+  const duration = (list: PlaylistSummary | null) => playlistDuration(t, list);
   let lists = $derived((store.catalog?.lists ?? []).filter((list) => store.playlistName(list.id, list.name).toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   async function run(action: Parameters<typeof store.doPlaylist>[0]) { if (busy) return; busy = true; const result = await store.doPlaylist(action); if (!result) toast.notify(t.playlistError(store.lastError ?? "busy")); busy = false; return result; }
   async function select(id: string | null) { const result = await run({ kind: "select", id }); if (result) closePicker(); }
@@ -60,7 +51,7 @@
       <input aria-label={t.playlistSearch} bind:this={searchInput} bind:value={query} placeholder={t.playlistSearch} />
       <button type="button" class="quiet" class:active={source?.playlist_id === null} disabled={!store.canPlaylistMutate || busy} onclick={() => select(null)}>{t.playlistNormal}</button>
       {#each lists as list (list.id)}
-        <div class="list-row"><button type="button" class="quiet" class:active={source?.playlist_id === list.id} disabled={!store.canPlaylistMutate || busy} onclick={() => select(list.id)} title={store.playlistName(list.id, list.name)}><span class="list-name">{store.playlistName(list.id, list.name)}</span><small>{t.playlistCount(list.remaining, list.total)}{#if duration(list)}{@const d = duration(list)!}{" · "}<span title={d.label}>{d.text}</span>{/if}</small></button><button type="button" class="quiet view" onclick={() => { void store.browsePlaylist(list.id); if (compact) { open = false; ui.setPlaySub("queue"); window.scrollTo(0, 0); } else closePicker(); }} aria-label={t.playlistBrowseLabel(store.playlistName(list.id, list.name))}>{t.playlistBrowse}</button></div>
+        <div class="list-row"><button type="button" class="quiet" class:active={source?.playlist_id === list.id} disabled={!store.canPlaylistMutate || busy} onclick={() => select(list.id)} title={store.playlistName(list.id, list.name)}><span class="list-name">{store.playlistName(list.id, list.name)}</span><small>{t.playlistCount(list.remaining, list.total)}{#if duration(list)}{@const d = duration(list)!}{" · "}<span title={d.label}>{d.text}</span>{/if}</small></button><button type="button" class="quiet view" onclick={() => { void store.browsePlaylist(list.id); open = false; ui.open("playlists"); }} aria-label={t.playlistBrowseLabel(store.playlistName(list.id, list.name))}>{t.playlistBrowse}</button></div>
       {/each}
       <form onsubmit={(event) => { event.preventDefault(); void create(); }}>
         <input aria-label={t.playlistNewName} bind:value={createName} />

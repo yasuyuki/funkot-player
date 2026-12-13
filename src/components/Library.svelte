@@ -23,17 +23,14 @@
   import { tagTargets, tagEditSelection, enqueueSelection } from "../lib/tag-edit";
   import { tagEditorSession } from "../lib/tag-editor.svelte";
   import { buildTagIndex } from "../lib/tag-filter";
-  import { active, counter, matches, textHaystack, type Searchable } from "../lib/search-query";
+  import { active, counter, hasActive, matches, textHaystack, type Searchable } from "../lib/search-query";
   import { libraryView } from "../lib/library-view.svelte";
   import SearchEntry from "./SearchEntry.svelte";
   import SearchConditions from "./SearchConditions.svelte";
   import NearFeedback from "./NearFeedback.svelte";
-  import TagChips from "./TagChips.svelte";
-  import FavoriteButton from "./FavoriteButton.svelte";
 
   let t = $derived(i18n.t);
 
-  let viewOpen = $state(false);
   let toolbar = $state<HTMLElement | null>(null);
   let toolbarHeight = $state(0);
   let paneHeight = $state(0);
@@ -94,6 +91,10 @@
     return sortLibraryRows(shownBase.filter((s) => matches(tagIndex, s, a)).map((s) => s.row), sortKey);
   });
   $effect(() => { libraryView.resultCount = rows.length; });
+  let filtered = $derived(newOnly || hasActive(active(libraryView.query)));
+  function yearOf(path: string): string | null {
+    return tagIndex.tracks.get(path)?.state?.effective.find((tag) => tag.kind === "year")?.value ?? null;
+  }
 
   function focusFirstRow() {
     (document.querySelector<HTMLElement>(".library .row-open") ?? document.querySelector<HTMLElement>(".library .search"))?.focus();
@@ -217,30 +218,16 @@
 
 <section class="library">
   <div class="toolbar" class:sticky bind:this={toolbar} bind:clientHeight={toolbarHeight}>
-    <h2 class="heading">{t.libraryHeading}</h2>
+    <h2 class="sr-only">{t.libraryHeading}</h2>
     <SearchEntry index={tagIndex} {countAll} {countShown} />
-    <button type="button" class="filter view-toggle" class:on={newOnly} aria-expanded={viewOpen || libraryView.sheetOpen}
-      aria-controls="library-view-options" onclick={() => (viewOpen = !viewOpen)}>{t.viewOptions}</button>
-    <div class="secondary" id="library-view-options" class:on={newOnly} class:shown={viewOpen || libraryView.sheetOpen}>
-    <button
-      type="button"
-      class="filter"
-      class:on={newOnly}
-      aria-pressed={newOnly}
-      onclick={toggleNewOnly}
-    >{t.newOnly}</button>
-    <button type="button" class="sort" onclick={toggleSort}>
-      {sortKey === "recent" ? t.sortRecent : sortKey === "title" ? t.sortTitle : t.sortArtist}
-    </button>
+    <div class="count-line">
+      <p class="count" aria-live="off"><span class="count-num" data-n={rows.length.toLocaleString(i18n.locale)}>{rows.length.toLocaleString(i18n.locale)}</span><span class="count-unit">{t.countUnit}</span><span class="count-scope">{filtered ? t.countScopeFiltered : t.countScopeAll}</span></p>
+      <div class="views">
+        <button type="button" class="quiet filter" aria-pressed={newOnly} onclick={toggleNewOnly}>{t.newOnly}</button>
+        <button type="button" class="quiet sort" onclick={toggleSort}>{sortKey === "recent" ? t.sortRecent : sortKey === "title" ? t.sortTitle : t.sortArtist}</button>
+        <button type="button" class="quiet filter select" aria-pressed={selectMode} aria-label={t.selectModeLabel} onclick={toggleSelectMode}>{t.selectMode}</button>
+      </div>
     </div>
-    <button
-      type="button"
-      class="filter"
-      class:on={selectMode}
-      aria-pressed={selectMode}
-      aria-label={t.selectModeLabel}
-      onclick={toggleSelectMode}
-    >{t.selectMode}</button>
     <div class="dest"><PlaylistSource compact /></div>
     {#if selectMode}
       <SelectionBar
@@ -350,19 +337,18 @@
             {/if}
             <div class="sub">
               <span class="artist">{row.artist || t.noLabel}</span>
-              <TagChips state={tagIndex.tracks.get(row.path)?.state ?? null} />
-              <span class="dur">{formatDuration(row.duration_secs)}</span>
             </div>
           </button>
+          <span class="year" aria-label={yearOf(row.path) ? undefined : t.tagUnset}>{yearOf(row.path) ?? "—"}</span>
+          <span class="dur">{formatDuration(row.duration_secs)}</span>
           {#if !selectMode}
-            <FavoriteButton path={row.path} contentHash={row.content_hash} title={row.title} />
             <button
               type="button"
-              class="add primary icon-button"
+              class="add quiet icon-button"
               disabled={addDisabled(row)}
               onclick={() => onAdd(row.path)}
               aria-label={t.playlistAddLabel(row.title, store.destinationLabel || t.playlistNormal)}
-            >+</button>
+            ><svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11.25 4h1.5v7.25H20v1.5h-7.25V20h-1.5v-7.25H4v-1.5h7.25z" fill="currentColor" /></svg></button>
           {/if}
           <NearFeedback at="row" path={row.path} />
         </li>
@@ -376,13 +362,6 @@
 </section>
 
 <style>
-  .heading {
-    margin: 0;
-    font-size: var(--font-size-md);
-    font-weight: 600;
-    color: var(--color-text);
-  }
-
   .toolbar {
     position: static;
     top: 0;
@@ -391,24 +370,33 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-sm);
-    padding: var(--space-sm) 0;
+    padding: var(--space-md) 0 0;
     background: var(--color-bg);
   }
   .toolbar.sticky { position: sticky; }
-  .secondary { display: flex; gap: var(--space-sm); }
-  .view-toggle { display: none; }
+  .toolbar > :global(.entry) { flex: 1 1 100%; }
   .toolbar :global(.bar) { order: 6; }
-  .dest { display: none; flex: 0 1 9rem; min-width: 0; }
+
+  /* The count is the one big number on the screen, printed in the display face. */
+  .count-line { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md); border-bottom: 2px solid var(--color-text); padding-bottom: var(--space-xs); }
+  .count { margin: 0; display: flex; align-items: baseline; gap: var(--space-xs); min-width: 0; }
+  .count-num { position: relative; isolation: isolate; font-family: var(--font-display); font-size: 2rem; line-height: 1.1; color: var(--color-text); font-variant-numeric: tabular-nums; }
+  /* The pink second impression, printed slightly off register behind the ink. */
+  .count-num::before { content: attr(data-n); position: absolute; inset: 0; translate: 2px 2px; color: var(--color-ink-pink); z-index: -1; }
+  .count-unit { font-size: var(--font-size-sm); font-weight: 700; }
+  .count-scope { font-size: var(--font-size-sm); color: var(--color-text-dim); }
+  .views { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+  .views button { font-weight: 500; color: var(--color-text-dim); }
+  .views button[aria-pressed="true"] { background: transparent; color: var(--color-text); font-weight: 700; box-shadow: inset 0 -2px 0 var(--color-ink-pink); border-radius: 0; }
+
+  .dest { display: none; flex: 1 1 100%; min-width: 0; }
   .dest :global(.compact) { max-width: 100%; }
   .dest :global(.destination) { display: none; }
   .dest :global(.choose)::before { content: "+ → "; color: var(--color-text-dim); }
 
   @container shell not (min-width: 48rem) {
-    .heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .dest { display: block; }
-    .secondary { display: none; order: 4; flex-basis: 100%; }
-    .secondary.shown { display: flex; }
-    .view-toggle { display: block; }
+    .count-num { font-size: 1.6rem; }
   }
 
   .pick {
@@ -421,82 +409,42 @@
 
   .identity-unavailable { font-size: var(--font-size-sm); color: var(--color-text-dim); overflow-wrap: anywhere; }
 
-  .filter,
-  .sort {
-    width: auto;
-    flex: 0 0 auto;
-  }
-
-  .filter.on {
-    outline: 2px solid var(--color-accent-text);
-    outline-offset: -2px;
-  }
-
   .progress {
-    margin: 0 0 var(--space-sm);
+    margin: var(--space-sm) 0;
     font-size: var(--font-size-sm);
     color: var(--color-status-starting);
   }
 
   .empty {
-    margin: 0;
+    margin: var(--space-md) 0 0;
     padding: var(--space-md);
     color: var(--color-text-dim);
     font-size: var(--font-size-sm);
     border: 1px dashed var(--color-border);
     border-radius: var(--radius-sm);
   }
+  .empty-title { margin: 0 0 var(--space-sm); font-size: var(--font-size-md); font-weight: 700; color: var(--color-text); }
+  .empty-hint { margin: 0 0 var(--space-md); line-height: 1.4; }
+  .empty-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+  .set-music, .open-music { width: auto; }
 
-  .empty-title {
-    margin: 0 0 var(--space-sm);
-    font-size: var(--font-size-md);
-    font-weight: 600;
-    color: var(--color-text);
-  }
+  .list { list-style: none; margin: 0; padding: 0; }
 
-  .empty-hint {
-    margin: 0 0 var(--space-md);
-    line-height: 1.4;
-  }
-
-  .empty-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-sm);
-  }
-
-  .set-music,
-  .open-music {
-    width: auto;
-  }
-
-  .open-music:disabled {
-    background: var(--color-transport-disabled-bg);
-    color: var(--color-transport-disabled-text);
-  }
-
-  .list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
+  /* Two lines: the title is the largest type in the row, then artist; year, length and + sit at the end. */
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-md);
-    min-height: var(--row-min);
+    gap: var(--space-xs) var(--space-md);
+    min-height: calc(var(--row-min) * 1.6);
     box-sizing: border-box;
     padding: 1px 0;
     border-bottom: 1px solid var(--color-border);
     user-select: none;
     -webkit-user-select: none;
   }
-
-  .row.non-funkot {
-    color: var(--color-text-dim);
-  }
+  .row.non-funkot { color: var(--color-text-dim); }
+  .row.current { background: var(--color-panel-bg); box-shadow: inset 3px 0 0 var(--color-ink-pink); }
 
   .text {
     display: block;
@@ -504,71 +452,40 @@
     flex: 1 1 0;
     width: auto;
     /* The row keeps its height: its own 1px padding and border are outside the button. */
-    min-height: calc(var(--row-min) - 3px);
-    padding: 0;
+    min-height: calc(var(--row-min) * 1.6 - 3px);
+    padding: var(--space-xs) var(--space-sm);
     border-block-width: 0;
+    border-radius: 0;
     text-align: start;
     color: inherit;
+    font-weight: 400;
   }
-  .row.current { background: var(--color-hover-bg); box-shadow: inset 3px 0 0 var(--color-accent-text); }
+  .text:hover:not(:disabled) { background: var(--color-hover-bg); border-color: transparent; }
 
-  .title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    font-size: var(--font-size-md);
-    line-height: 1.25;
-    min-width: 0;
-  }
-
-  .title-text {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .title { display: flex; align-items: center; gap: var(--space-sm); font-size: 1.15rem; font-weight: 700; line-height: 1.3; min-width: 0; }
+  .title-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .new-badge {
     flex: 0 0 auto;
     font-size: 0.7rem;
     font-weight: 700;
     letter-spacing: 0.04em;
-    padding: 0.1rem 0.35rem;
-    border-radius: var(--radius-sm);
-    background: var(--color-new-arrival-badge-bg);
-    color: var(--color-new-arrival-badge-text);
+    padding: 0.1rem 0.4rem;
+    border-radius: var(--radius-pill);
+    background: var(--color-mark);
+    color: #1d1b4b;
   }
 
-  .sub {
-    display: flex;
-    gap: var(--space-md);
-    font-size: var(--font-size-sm);
-    color: var(--color-text-dim);
-    line-height: 1.25;
-  }
-  .sub :global(.tag-summary) { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 55%; }
+  .sub { display: flex; gap: var(--space-md); font-size: var(--font-size-sm); color: var(--color-text-dim); line-height: 1.3; }
+  .artist { min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  .artist {
-    min-width: 0;
-    flex: 1 1 45%;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .year, .dur { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-dim); font-variant-numeric: tabular-nums; text-align: end; }
+  .year { min-width: 2.75rem; }
+  .dur { min-width: 3.25rem; }
 
-  .dur {
-    flex: 0 0 auto;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .add {
-    width: auto;
-    flex: 0 0 auto;
-  }
-
-  .add:disabled {
-    background: var(--color-transport-disabled-bg);
-    color: var(--color-transport-disabled-text);
-  }
-
+  /* A thin + in the add-target colour; the circle appears on hover and focus. */
+  .add { flex: 0 0 auto; display: grid; place-items: center; padding: 0; background: transparent; border-color: transparent; color: var(--color-ink-blue); }
+  .plus { width: 1.15rem; height: 1.15rem; }
+  .add:hover:not(:disabled) { background: transparent; border-color: var(--color-ink-blue); }
+  .add:disabled { background: transparent; color: var(--color-disabled-text); }
 </style>

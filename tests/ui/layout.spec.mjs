@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openView } from "./nav.mjs";
 
 async function controlIssues(page, scope = "body") {
   return page.locator(scope).evaluate(root => {
@@ -51,7 +52,7 @@ test("shared controls, dense browsing, history and playback retain readable targ
   expect((await controlIssues(page)).some(issue => issue.failures.includes("font=30px"))).toBe(true);
   await add.evaluate(el => el.style.removeProperty("font-size"));
 
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "History", exact: true }).click();
+  await openView(page, "history");
   await expect(page.locator("section.history li.row")).toHaveCount(24);
   expect(await controlIssues(page)).toEqual([]);
   await capture(page, testInfo, "dense-history");
@@ -69,7 +70,7 @@ test("shared controls, dense browsing, history and playback retain readable targ
   await capture(page, testInfo, "text-enlarged");
   await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
 
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next", exact: true }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await expect(queue).toBeVisible();
   const footer = queue.locator(".edit-footer");
@@ -181,10 +182,9 @@ test("admission toggle reports a failed save and keeps the visible setting", asy
 test("editor controls preserve shared geometry with translated and enlarged labels", async ({ page }, testInfo) => {
   await page.goto("/tests/ui/");
   await expect(page.locator("section.library li.row")).toHaveCount(6);
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
-  await page.getByRole("tab", { name: "All tracks", exact: true }).click();
+  await openView(page, "all");
   expect(await controlIssues(page, ".wrap")).toEqual([]);
-  await page.getByRole("tab", { name: "Transitions to fix" }).click();
+  await openView(page, "flags");
   await page.locator(".list .row").filter({ hasText: "Pulse" }).getByRole("button").first().click();
   await page.getByRole("combobox").selectOption("partner-missing");
   await expect(page.locator(".selected-partner button")).toBeDisabled();
@@ -202,17 +202,16 @@ test("editor controls preserve shared geometry with translated and enlarged labe
   await capture(page, testInfo, "flagged-enlarged");
 });
 
-test("the WebView's own context menu is suppressed except in text fields", async ({ page }, testInfo) => {
+test("the WebView's own context menu is suppressed except in text fields", async ({ page }) => {
   await page.goto("/tests/ui/");
-  await expect(page.locator("section.queue, section.library").first()).toBeAttached();
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await expect(page.locator("section.library")).toBeAttached();
   const prevented = (selector) => page.evaluate((selector) => {
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
     document.querySelector(selector).dispatchEvent(event);
     return event.defaultPrevented;
   }, selector);
   expect(await prevented("body")).toBe(true);
-  expect(await prevented(".nav")).toBe(true);
+  expect(await prevented(".top")).toBe(true);
   expect(await prevented("section.library input[type=search], section.library input:not([type=checkbox])")).toBe(false);
   await page.locator("section.library li.row").first().click({ button: "right" });
   await expect(page.getByRole("menu")).toBeVisible();

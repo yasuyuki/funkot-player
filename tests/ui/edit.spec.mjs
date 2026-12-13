@@ -1,10 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import { openView } from "./nav.mjs";
 
 async function openEdit(page) {
   await page.goto("/tests/ui/");
   await expect(page.locator(".library li.row")).toHaveCount(6, { timeout: 15000 });
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
+  await openView(page, "flags");
 }
 
 function allTracksTarget(page, project, title) {
@@ -394,18 +395,18 @@ test("flagged detail selects one partner and distinguishes back, cancel, and con
   const cancelWrite = await page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "set_bars").at(-1).args);
   expect(cancelWrite).toMatchObject({ path: "/fixture/music/track-1.mp3", outroStructureBars: 32, markManual: false });
 
-  await expect(page.locator(".list")).toBeVisible();
+  await expect(page.locator(".flagged-list")).toBeVisible();
   await row.getByRole("button").first().click();
   await page.getByRole("button", { name: "48" }).click();
   await expect(page.getByRole("button", { name: "48*", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "← Back to list" }).click();
-  await expect(page.locator(".list")).toBeVisible();
+  await expect(page.locator(".flagged-list")).toBeVisible();
   await row.getByRole("button").first().click();
   await expect(page.getByRole("button", { name: "48*", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "〔Confirm〕" })).toBeEnabled();
   await page.getByRole("button", { name: "〔Confirm〕" }).click();
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "dismiss_flags").length)).toBe(1);
-  await expect(page.locator(".list")).toBeVisible();
+  await expect(page.locator(".flagged-list")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("flagged-list-viewport.png"), fullPage: false });
 });
 
@@ -421,7 +422,7 @@ test("cancel without a local edit preserves a refreshed value", async ({ page })
   });
   await expect(page.getByRole("button", { name: "64*", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "〔Cancel〕" }).click();
-  await expect(page.locator(".list")).toBeVisible();
+  await expect(page.locator(".flagged-list")).toBeVisible();
   expect(await page.evaluate(() => window.__uiFixture.calls.filter(call => call.command === "set_bars"))).toEqual([]);
 });
 

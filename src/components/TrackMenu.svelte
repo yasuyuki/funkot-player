@@ -275,7 +275,7 @@
   .tick {
     flex: 0 0 auto;
     width: 1rem;
-    color: var(--color-accent-text);
+    color: var(--color-ink-pink-text);
   }
 
   .divider {

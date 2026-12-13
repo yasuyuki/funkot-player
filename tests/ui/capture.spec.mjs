@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openView } from "./nav.mjs";
 
 test("Library and tag review states", async ({ page }, testInfo) => {
   const errors = [];
@@ -8,8 +9,9 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await page.goto("/tests/ui/");
   const library = page.locator("section.library");
   await expect(library.locator("li.row")).toHaveCount(6, { timeout: 15000 });
-  await expect(library.locator(".tag-summary")).toHaveCount(5);
-  await expect(library.locator(".tag-summary button")).toHaveCount(0);
+  // Rows no longer carry a tag summary; the production year column is what remains of it.
+  await expect(library.locator(".year")).toHaveCount(6);
+  await expect(library.locator(".year").filter({ hasText: "2024" })).toHaveCount(2);
   const entry = library.getByRole("combobox", { name: "Search by year, tag or text" });
   await expect(entry).toHaveAttribute("aria-expanded", "false");
   await expect(library.locator("#search-sheet")).toHaveCount(0);
@@ -86,21 +88,26 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await expect(arrivalsBanner).toHaveCount(0);
   await capture("arrivals-added");
   const queue = page.locator("section.queue");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   await expect(queue).toBeVisible();
+  await expect(library).toBeHidden();
   await capture("playlist-active");
+  await openView(page, "library");
   if (testInfo.project.name === "desktop") {
     await page.setViewportSize({ width: 1024, height: 900 });
+    // Two columns: the library with the "Adding to" dock beside it.
+    const dock = page.locator("aside.dock");
     await expect(library).toBeVisible();
-    await expect(queue).toBeVisible();
-    const left = await library.boundingBox(), right = await queue.boundingBox();
+    await expect(dock).toBeVisible();
+    const left = await library.boundingBox(), right = await dock.boundingBox();
     expect(left && right && left.x + left.width <= right.x).toBeTruthy();
     await capture("playlist-two-column");
-    await page.getByRole("tab", { name: "History" }).click();
+    await openView(page, "history");
     await expect(page.locator("section.history")).toBeVisible();
-    await page.getByRole("tab", { name: "Library" }).click();
+    await openView(page, "library");
     await page.setViewportSize({ width: 1280, height: 900 });
   }
+  await openView(page, "queue");
   await queue.getByRole("button", { name: "Playlist actions" }).click();
   await queue.getByRole("button", { name: "Show and edit all tracks" }).click();
   await expect(queue.getByText(/Played/)).toBeVisible();
@@ -109,9 +116,11 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await queue.getByRole("button", { name: "Close" }).click();
   await queue.locator(".source .choose").click();
   await queue.getByRole("button", { name: "Browse Empty list" }).click();
+  await expect(page.getByRole("tab", { name: "Playlists", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(queue.getByText("Editing playlist: Empty list")).toBeVisible();
   await capture("playlist-inactive-edit");
   await queue.getByRole("button", { name: "Close" }).click();
+  await openView(page, "queue");
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     store.queue = { ...store.queue, playlist: { ...store.queue.playlist, rows: [], ended: true, skipped: 2 } };
@@ -136,12 +145,12 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   await capture("playlist-normal-save");
   await page.keyboard.press("Escape");
   if (testInfo.project.name === "narrow") {
-    await page.getByRole("tab", { name: "Library" }).click();
+    await openView(page, "library");
     await library.locator(".source .choose").click();
     await expect(page.getByRole("dialog", { name: "Choose what plays next" })).toBeVisible();
     await capture("playlist-selector");
     await page.keyboard.press("Escape");
-    await page.getByRole("tab", { name: "Up next" }).click();
+    await openView(page, "queue");
   }
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
@@ -152,7 +161,7 @@ test("Library and tag review states", async ({ page }, testInfo) => {
   });
   await expect(queue.getByRole("alert")).toContainText("read-only");
   await capture("playlist-save-error");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await openView(page, "library");
   // One entry: typing offers the tag and the text as separate options; Enter takes the tag.
   await entry.fill("funk");
   const options = library.getByRole("listbox", { name: "Search options" });

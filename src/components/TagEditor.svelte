@@ -298,7 +298,7 @@
   p { margin: 0; overflow-wrap: anywhere; }
   small, .hint { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .warn { color: var(--color-status-failed); }
-  .frozen { padding: var(--space-xs) var(--space-sm); border-inline-start: 3px solid var(--color-accent-text); background: var(--color-panel-bg); }
+  .frozen { padding: var(--space-xs) var(--space-sm); border-inline-start: 3px solid var(--color-ink-pink); background: var(--color-panel-bg); }
   fieldset { display: grid; gap: var(--space-sm); min-width: 0; margin: 0; padding: var(--space-sm); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
   legend { padding: 0 var(--space-xs); overflow-wrap: anywhere; }
   .year-modes { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); }
@@ -311,14 +311,14 @@
   .chip-value { min-width: 0; overflow-wrap: anywhere; }
   .chip-value small { display: block; }
   .chip.removing .chip-value { text-decoration: line-through; color: var(--color-text-dim); }
-  .chip.adding { border-style: dashed; border-color: var(--color-accent-text); }
+  .chip.adding { border-style: dashed; border-color: var(--color-ink-pink); }
   .chip button { width: auto; }
   .entry { position: relative; display: grid; gap: var(--space-xs); }
   .entry input { box-sizing: border-box; width: 100%; min-width: 0; }
   .options { display: grid; max-height: 40vh; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-menu-bg); }
   .option { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-sm); min-height: var(--control-target); box-sizing: border-box; padding: var(--space-xs) var(--space-sm); cursor: pointer; }
   .option .value { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
-  .option.active { background: var(--color-hover-bg); outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
+  .option.active { background: var(--color-hover-bg); outline: 2px solid var(--color-focus); outline-offset: -2px; }
   .option.new { border-top: 1px solid var(--color-border); font-weight: 600; }
   .option.off { color: var(--color-text-dim); cursor: default; }
   .diff ul { margin: 0; padding-inline-start: 1.2em; max-height: 24vh; overflow-y: auto; }

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import { openView } from "./nav.mjs";
 
 async function dense(page) {
   await page.goto("/tests/ui/");
@@ -40,28 +41,33 @@ test("lists start near the top and controls match the input kind", async ({ page
   await dense(page);
   await page.mouse.move(0, 0);
   const out = { library: await measure(page, "section.library li.row") };
-  if (narrow) await tab(page, "History").click();
+  await openView(page, "history");
   out.history = await measure(page, "section.history li.row");
-  if (narrow) await tab(page, "Up next").click();
+  await openView(page, "queue");
   out.upNext = await measure(page, "section.queue li");
-  await tab(page, "Go to edit mode").click();
-  await tab(page, "All tracks").click();
+  await openView(page, "all");
   out.allTracks = await measure(page, narrow ? ".wrap .card" : ".wrap tbody tr");
   const file = testInfo.outputPath("density.json");
   await writeFile(file, JSON.stringify(out, null, 2));
   await testInfo.attach("density", { path: file, contentType: "application/json" });
 
-  for (const list of [out.library, out.history]) {
-    expect(list.listTop).toBeLessThanOrEqual(narrow ? 116 : 88);
-    expect(list.rowsFullyVisible).toBeGreaterThanOrEqual(narrow ? 14 : 19);
+  // Liner rows are two-line and the toolbar carries the big count, so the Library budget is
+  // looser than the old one-line list (was top <= 116/88, rows >= 14/19). History and Up next
+  // each sit under a back button / heading and keep the old rows.
+  const budget = narrow
+    ? { library: [270, 7], history: [176, 13] }
+    : { library: [185, 10], history: [150, 17] };
+  for (const [name, [top, rows]] of Object.entries(budget)) {
+    expect(out[name].listTop, `${name} top`).toBeLessThanOrEqual(top);
+    expect(out[name].rowsFullyVisible, `${name} rows`).toBeGreaterThanOrEqual(rows);
   }
-  expect(out.upNext.listTop).toBeLessThanOrEqual(narrow ? 138 : 110);
+  expect(out.upNext.listTop).toBeLessThanOrEqual(narrow ? 148 : 136);
   for (const list of Object.values(out)) expect(list.controlHeightMin).toBe(narrow ? 44 : 28);
 });
 
 test("the control size override replaces the pointer default and persists", async ({ page }) => {
   await dense(page);
-  const add = page.locator("section.library .add").first();
+  const add = page.locator("section.library .views .sort");
   const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
   const [auto, other, choice] = coarse ? [44, 28, "mouse"] : [28, 44, "touch"];
   expect((await add.boundingBox()).height).toBe(auto);
@@ -87,15 +93,18 @@ test("every pane and the add target stay reachable across the column boundaries"
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return !!top && (node.contains(top) || top.contains(node));
   }));
-  for (const [width, columns] of [[767, 1], [768, 2], [1151, 2], [1152, 3]]) {
+  for (const [width, columns] of [[767, 1], [768, 2], [1151, 2], [1152, 2]]) {
     await page.setViewportSize({ width, height: 900 });
     await dense(page);
     expect((await page.locator(".panes").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" "))).length, `${width}px columns`).toBe(columns);
-    for (const [name, pane] of [["Library", "section.library"], ["History", "section.history"], ["Up next", "section.queue"]]) {
-      if (await tab(page, name).isVisible()) await tab(page, name).click();
+    for (const [name, view, pane] of [["Library", "library", "section.library"], ["History", "history", "section.history"], ["Up next", "queue", "section.queue"]]) {
+      await openView(page, view);
       expect(await reachable(page.locator(`${pane} li`)), `${width}px ${name}`).toBe(true);
+      // Wide History shows no destination picker (the Library has the dock, Up next its own picker).
+      if (view === "history" && width >= 768) continue;
       expect(await reachable(page.locator(".choose")), `${width}px add target on ${name}`).toBe(true);
     }
+    await openView(page, "library");
     const bar = page.getByRole("toolbar", { name: "Playback controls" });
     for (const name of [/Pause/, "Next track", /This transition is wrong/]) {
       expect(await reachable(bar.getByRole("button", { name })), `${width}px ${name}`).toBe(true);
@@ -103,24 +112,22 @@ test("every pane and the add target stay reachable across the column boundaries"
   }
 });
 
-test("a fractional width just below the two-column boundary is still one column with every tab", async ({ page }, testInfo) => {
+test("a fractional width just below the two-column boundary is still one column with every screen tab", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Widths are set explicitly");
   await page.setViewportSize({ width: 768, height: 900 });
   await dense(page);
   await page.locator("#app").evaluate(el => el.style.width = "767.9px");
   expect((await page.locator(".panes").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" "))).length).toBe(1);
   await expect(tab(page, "Up next")).toBeVisible();
-  await expect(tab(page, "Go to playback mode")).toBeHidden();
   await expect(page.locator("section.library .choose")).toBeVisible();
 });
 
-test("a pane keeps its scroll position while another tab is shown", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "narrow", "Tabs replace panes only below two columns");
+test("a pane keeps its scroll position while another tab is shown", async ({ page }) => {
   await dense(page);
   const pane = page.locator(".pane.library");
   await pane.evaluate(el => el.scrollTop = 300);
-  await tab(page, "History").click();
-  await tab(page, "Library").click();
+  await openView(page, "history");
+  await openView(page, "library");
   expect(await pane.evaluate(el => el.scrollTop)).toBe(300);
 });
 
@@ -133,8 +140,8 @@ test("the new-arrivals action is offered on every playback tab", async ({ page }
     window.__uiFixture.setReply("list_new_arrivals", store.arrivals);
   });
   const banner = page.locator(".banner").getByRole("button");
-  for (const name of ["Library", "History", "Up next"]) {
-    await tab(page, name).click();
+  for (const view of ["library", "history", "queue"]) {
+    await openView(page, view);
     await expect(banner).toBeInViewport({ ratio: 1 });
   }
 });

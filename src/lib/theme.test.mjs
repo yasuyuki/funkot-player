@@ -52,18 +52,18 @@ function createMedia(matches) {
   };
 }
 
-test("theme preferences validate and resolve with dark as the fallback", () => {
-  assert.equal(parseThemePreference("light"), "light");
-  assert.equal(parseThemePreference("unknown"), "dark");
-  assert.equal(parseThemePreference(null), "dark");
+test("theme preferences validate and resolve with light as the fallback", () => {
+  assert.equal(parseThemePreference("dark"), "dark");
+  assert.equal(parseThemePreference("unknown"), "light");
+  assert.equal(parseThemePreference(null), "light");
   assert.equal(resolveTheme("system", true), "dark");
   assert.equal(resolveTheme("system", false), "light");
   assert.equal(resolveTheme("light", true), "light");
 });
 
-test("unreadable storage falls back to dark", () => {
-  assert.equal(readThemePreference({ getItem: () => "unknown" }), "dark");
-  assert.equal(readThemePreference({ getItem: () => { throw new Error("blocked"); } }), "dark");
+test("unreadable storage falls back to light", () => {
+  assert.equal(readThemePreference({ getItem: () => "unknown" }), "light");
+  assert.equal(readThemePreference({ getItem: () => { throw new Error("blocked"); } }), "light");
 });
 
 test("system changes apply only while system is selected", () => {

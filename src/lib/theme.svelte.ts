@@ -37,7 +37,7 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 }
 
 export function parseThemePreference(value: unknown): ThemePreference {
-  return isThemePreference(value) ? value : "dark";
+  return isThemePreference(value) ? value : "light";
 }
 
 export function resolveTheme(preference: ThemePreference, systemIsDark: boolean): ResolvedTheme {
@@ -48,7 +48,7 @@ export function readThemePreference(storage: Pick<ThemeStorage, "getItem"> | nul
   try {
     return parseThemePreference(storage?.getItem(THEME_STORAGE_KEY));
   } catch {
-    return "dark";
+    return "light";
   }
 }
 

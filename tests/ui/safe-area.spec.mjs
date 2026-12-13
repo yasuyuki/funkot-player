@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openView } from "./nav.mjs";
 
 // Tauri on Android draws edge-to-edge: the status bar and the navigation bar
 // cover the page, and a touch on them goes to the system. Chromium reports
@@ -29,7 +30,7 @@ async function expectPressable(locator) {
 
 test("the playlist picker stays below the status bar and above the navigation bar", async ({ page }, testInfo) => {
   const pickerHost = testInfo.project.name === "narrow" ? page.locator("section.library") : page.locator("section.queue");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await openView(page, testInfo.project.name === "narrow" ? "library" : "queue");
   await pickerHost.locator(".source .choose").click();
   const picker = page.getByRole("dialog", { name: "Choose what plays next" });
   await expect(picker).toBeVisible();
@@ -46,7 +47,7 @@ test("the playlist picker stays below the status bar and above the navigation ba
 });
 
 test("a modal dialog is centred inside the safe area", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await queue.locator(".source .choose").click();
   await queue.getByRole("button", { name: "Browse Empty list" }).click();
@@ -60,8 +61,7 @@ test("a modal dialog is centred inside the safe area", async ({ page }, testInfo
   expect(await dialog.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
 });
 
-test("the track menu opened near the top edge stays below the status bar", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+test("the track menu opened near the top edge stays below the status bar", async ({ page }) => {
   const row = page.locator("section.library li.row").first();
   const box = await row.boundingBox();
   await page.evaluate(({ x }) => {

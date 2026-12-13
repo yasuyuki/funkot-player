@@ -320,8 +320,9 @@
 <style>
   .heading {
     margin: 0;
-    font-size: var(--font-size-md);
-    font-weight: 600;
+    font-family: var(--font-display);
+    font-size: var(--font-size-lg);
+    font-weight: 400;
     color: var(--color-text);
   }
 
@@ -341,7 +342,6 @@
   .dest :global(.destination) { display: none; }
   .dest :global(.choose)::before { content: "+ → "; color: var(--color-text-dim); }
   @container shell not (min-width: 48rem) {
-    .heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .dest { display: block; }
   }
 
@@ -358,25 +358,27 @@
   }
 
   .view {
-    flex: 1 1 0;
-    min-width: 0;
-    padding-inline: var(--space-xs);
+    flex: 0 1 auto;
+    min-width: var(--control-target);
+    padding-inline: var(--space-md);
     white-space: nowrap;
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0;
+    color: var(--color-text-dim);
   }
 
   .view.active {
-    background: var(--color-tab-active-bg);
-    color: var(--color-tab-active-text);
+    color: var(--color-text);
+    font-weight: 700;
+    box-shadow: inset 0 -2px 0 var(--color-ink-pink);
   }
 
   .filter {
     flex: 0 0 auto;
   }
 
-  .filter.on {
-    outline: 2px solid var(--color-accent-text);
-    outline-offset: -2px;
-  }
+  .filter { background: transparent; border-color: transparent; }
 
   .day {
     margin: var(--space-md) 0 var(--space-xs);

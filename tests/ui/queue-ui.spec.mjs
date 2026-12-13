@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { openView } from "./nav.mjs";
 
-test.beforeEach(async ({ page }, testInfo) => {
+test.beforeEach(async ({ page }) => {
   await page.goto("/tests/ui/");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   await expect(page.locator("section.queue")).toBeVisible();
 });
 

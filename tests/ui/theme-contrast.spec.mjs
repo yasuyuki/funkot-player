@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { openView } from "./nav.mjs";
 
 const themeKey = "funkot-player:theme-preference";
 
@@ -32,14 +33,20 @@ test("short library pages paint the full viewport without padding overflow", asy
   }
 });
 
+// Glyphs axe cannot measure (it reports them as incomplete) are told apart by what they draw:
+// the ⋯ menu buttons and the ▾ of a picker button are measured separately below; the brand
+// mark is a decorative logotype (aria-hidden).
+const glyphKind = (node) => node.html.includes("⋯") ? "menu" : node.html.includes("▾") ? "caret" : node.target[0]?.startsWith(".mark") ? "mark" : `unknown ${node.html}`;
+const incompleteGlyphs = (items) => items.filter((item) => item.id === "color-contrast").flatMap((item) => item.nodes.map(glyphKind));
+
 function assertContrast(value, label, minimum) {
   expect(value.ratio, `${label} ${JSON.stringify(value)}`).toBeGreaterThanOrEqual(minimum);
 }
 
-test("selected queue titles remain readable while hovered", async ({ page }, testInfo) => {
+test("selected queue titles remain readable while hovered", async ({ page }) => {
   await page.goto("/tests/ui/");
   await page.getByRole("button", { name: "menu", exact: true }).waitFor({ state: "visible" });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next", exact: true }).click();
+  await openView(page, "queue");
   const selected = page.locator("section.queue .row-select").first();
   await selected.click();
   for (const preference of ["light", "dark"]) {
@@ -78,11 +85,13 @@ async function measureNormalThemeSurfaces(page) {
       const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
       return { foreground, background, ratio: (lighter + 0.05) / (darker + 0.05) };
     };
+    // One screen shows at a time: a field is null when its element is not on the current screen.
     const style = (selector) => getComputedStyle(document.querySelector(selector));
+    const has = (selector) => document.querySelector(selector) !== null;
     const body = style("body");
-    const menu = style(".overflow > .menu");
-    const input = style("input.search");
-    const selected = style("section.queue .row.selected");
+    const menu = has(".overflow > .menu") ? style(".overflow > .menu") : null;
+    const input = has("input.search") ? style("input.search") : null;
+    const selected = has("section.queue .row.selected") ? style("section.queue .row.selected") : null;
     const root = getComputedStyle(document.documentElement);
     return {
       root: {
@@ -95,15 +104,15 @@ async function measureNormalThemeSurfaces(page) {
         gray12: root.getPropertyValue("--gray-12").trim(),
       },
       body: contrast(body.color, body.backgroundColor),
-      title: contrast(style("section.library .title-text").color, body.backgroundColor),
-      heading: contrast(style("section.library .heading").color, body.backgroundColor),
-      menu: contrast(style(".overflow > .menu .theme-control").color, menu.backgroundColor),
-      input: {
+      title: has("section.library .title-text") ? contrast(style("section.library .title-text").color, body.backgroundColor) : null,
+      heading: has("section.queue .heading") ? contrast(style("section.queue .heading").color, body.backgroundColor) : null,
+      menu: menu ? contrast(style(".overflow > .menu .theme-control").color, menu.backgroundColor) : null,
+      input: input ? {
         text: contrast(input.color, input.backgroundColor),
         border: contrast(input.borderColor, body.backgroundColor),
-      },
-      selection: contrast(selected.outlineColor, body.backgroundColor),
-      status: contrast(style("section.queue .badge").color, body.backgroundColor),
+      } : null,
+      selection: selected ? contrast(selected.outlineColor, body.backgroundColor) : null,
+      status: has("section.queue .badge") ? contrast(style("section.queue .badge").color, body.backgroundColor) : null,
     };
   });
 }
@@ -181,16 +190,17 @@ async function normalAndReleasedBodyCanvases(page) {
 
 test("theme choice persists, system follows the OS, and manual choice wins", async ({ page }) => {
   await page.goto("/tests/ui/");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  expect(await page.locator("html").evaluate((element) => getComputedStyle(element).colorScheme)).toBe("dark");
-  const trigger = await chooseTheme(page, "light");
+  // The default is light even though the browser here prefers dark.
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  expect(await page.evaluate((key) => localStorage.getItem(key), themeKey)).toBe("light");
   expect(await page.locator("html").evaluate((element) => getComputedStyle(element).colorScheme)).toBe("light");
+  const trigger = await chooseTheme(page, "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate((key) => localStorage.getItem(key), themeKey)).toBe("dark");
+  expect(await page.locator("html").evaluate((element) => getComputedStyle(element).colorScheme)).toBe("dark");
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   await chooseTheme(page, "system");
   await page.emulateMedia({ colorScheme: "light" });
@@ -203,17 +213,18 @@ test("theme choice persists, system follows the OS, and manual choice wins", asy
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.evaluate((key) => localStorage.setItem(key, "unexpected"), themeKey);
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // An unreadable stored value falls back to the default, which is light whatever the OS prefers.
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
   await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.localeReady)).toBe(true);
   await page.evaluate(async () => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale("ja"));
-  await expect(page.getByRole("tab", { name: "編集モードへ" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "画面" }).getByRole("tab", { name: "プレイリスト", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "menu" }).click();
   await expect(page.getByLabel("テーマ")).toBeVisible();
   await expect(page.getByRole("option", { name: "システム" })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await page.evaluate(async () => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale("id"));
-  await expect(page.getByRole("tab", { name: "Ke mode penyuntingan" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Layar" }).getByRole("tab", { name: "Pustaka", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "menu" }).click();
   await expect(page.getByLabel("Tema")).toBeVisible();
   await expect(page.getByRole("option", { name: "Sistem" })).toHaveCount(1);
@@ -230,16 +241,17 @@ test("visible library, queue, and theme menu have no axe contrast violations", a
     await page.screenshot({ path, quality: 80, animations: "disabled" });
     await testInfo.attach(`${preference}-theme-menu`, { path, contentType: "image/jpeg" });
     await page.getByRole("button", { name: "menu" }).click();
+    await openView(page, "library");
     const library = await new AxeBuilder({ page }).include("section.library").withRules(["color-contrast"]).analyze();
     expect(library.violations, `${preference} library`).toEqual([]);
     expect(library.incomplete, `${preference} library incomplete`).toEqual([]);
-    if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+    await openView(page, "queue");
     const queue = await new AxeBuilder({ page }).include("section.queue").withRules(["color-contrast"]).analyze();
     expect(queue.violations, `${preference} queue`).toEqual([]);
-    const queueIncomplete = queue.incomplete.filter((item) => item.id === "color-contrast");
-    expect(queueIncomplete, `${preference} queue incomplete`).toHaveLength(1);
-    expect(queueIncomplete[0].nodes.map((node) => node.target)).toEqual([[".menu"]]);
-    expect(queueIncomplete[0].nodes[0].any[0].data.messageKey).toBe("nonBmp");
+    const queueGlyphs = incompleteGlyphs(queue.incomplete);
+    expect(queueGlyphs.filter((kind) => kind === "menu"), `${preference} queue incomplete ${queueGlyphs}`).toHaveLength(1);
+    expect(queueGlyphs.filter((kind) => kind !== "menu" && kind !== "caret"), `${preference} queue incomplete ${queueGlyphs}`).toEqual([]);
+    for (const node of queue.incomplete.filter((item) => item.id === "color-contrast").flatMap((item) => item.nodes)) expect(node.any[0].data.messageKey).toBe("nonBmp");
     const iconContrast = await page.locator("section.queue button.menu").evaluate((element) => {
       const color = getComputedStyle(element).color;
       const background = getComputedStyle(element).backgroundColor;
@@ -283,7 +295,7 @@ test("visible library, queue, and theme menu have no axe contrast violations", a
       return { color: style.color, background: style.backgroundColor, ratio: (a + 0.05) / (b + 0.05) };
     });
     expect(disabled.ratio, `${preference} disabled next ${JSON.stringify(disabled)}`).toBeGreaterThanOrEqual(3);
-    if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+    await openView(page, "library");
   }
 });
 
@@ -384,7 +396,7 @@ test("hover, pressed, focus, and Windows high contrast keep visible states", asy
   expect(stronger.enabled).toBe(true);
   expect(stronger.border).not.toBe(normalBorder);
   await page.emulateMedia({ forcedColors: "active", contrast: "more" });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await queue.getByRole("button", { name: "Select Pulse" }).first().click();
   const selected = queue.locator(".row.selected");
@@ -447,10 +459,15 @@ test("forced colors release restores readable dark, light, and system surfaces",
     await expect(page.locator("html")).toHaveAttribute("data-theme", expectedTheme);
     await page.keyboard.press("Escape");
     await expect(page.locator(".overflow > .menu")).toHaveCount(0);
-    if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
-    await queue.getByRole("button", { name: "Select Pulse" }).click();
+    await openView(page, "library");
     await page.getByRole("button", { name: "menu" }).click();
-    const surfaces = await measureNormalThemeSurfaces(page);
+    const librarySurfaces = await measureNormalThemeSurfaces(page);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".overflow > .menu")).toHaveCount(0);
+    await openView(page, "queue");
+    await queue.getByRole("button", { name: "Select Pulse" }).click();
+    const queueSurfaces = await measureNormalThemeSurfaces(page);
+    const surfaces = { ...queueSurfaces, ...Object.fromEntries(Object.entries(librarySurfaces).filter(([, value]) => value !== null)) };
     expect(surfaces.root).toMatchObject({
       theme: expectedTheme,
       dark: expectedTheme === "dark",
@@ -460,7 +477,7 @@ test("forced colors release restores readable dark, light, and system surfaces",
     });
     assertContrast(surfaces.body, `${expectedTheme} body`, 7);
     assertContrast(surfaces.title, `${expectedTheme} library title`, 7);
-    assertContrast(surfaces.heading, `${expectedTheme} library heading`, 7);
+    assertContrast(surfaces.heading, `${expectedTheme} Up next heading`, 7);
     assertContrast(surfaces.menu, `${expectedTheme} theme menu`, 7);
     assertContrast(surfaces.input.text, `${expectedTheme} search input`, 7);
     assertContrast(surfaces.input.border, `${expectedTheme} search border`, 3);
@@ -506,11 +523,24 @@ test("the whole visible player meets axe color contrast", async ({ page }, testI
       contentType: "application/json",
     });
     expect(result.violations, `${preference} player contrast`).toEqual([]);
-    const incomplete = result.incomplete.filter((item) => item.id === "color-contrast");
-    expect(incomplete, `${preference} unmeasured icons`).toHaveLength(1);
-    const expectedIcons = [{ target: [".menu-btn"], reason: "nonBmp" }];
-    if (testInfo.project.name === "desktop") expectedIcons.push({ target: [".menu"], reason: "nonBmp" });
-    expect(incomplete[0].nodes.map((node) => ({ target: node.target, reason: node.any[0]?.data?.messageKey }))).toEqual(expectedIcons);
+    const glyphs = incompleteGlyphs(result.incomplete);
+    expect(glyphs.filter((kind) => kind === "menu"), `${preference} unmeasured icons ${glyphs}`).toHaveLength(1);
+    expect(glyphs.filter((kind) => kind !== "menu" && kind !== "caret" && kind !== "mark"), `${preference} unmeasured icons ${glyphs}`).toEqual([]);
+    const caretRatios = await page.locator("button.choose > [aria-hidden=true]").evaluateAll((nodes) => {
+      const luminance = (value) => {
+        const linear = value.match(/[\d.]+/g).slice(0, 3).map(Number).map((v) => {
+          const channel = v / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      };
+      const background = getComputedStyle(document.body).backgroundColor;
+      return nodes.map((node) => {
+        const [a, b] = [luminance(getComputedStyle(node).color), luminance(background)].sort((x, y) => y - x);
+        return (a + 0.05) / (b + 0.05);
+      });
+    });
+    for (const ratio of caretRatios) expect(ratio, `${preference} picker caret`).toBeGreaterThanOrEqual(3);
     const menuIcon = await page.locator(".overflow .menu-btn").evaluate((element) => {
       const color = getComputedStyle(element).color;
       const background = getComputedStyle(document.body).backgroundColor;

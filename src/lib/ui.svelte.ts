@@ -1,34 +1,29 @@
-export type PlaySub = "queue" | "library" | "history";
+/// One screen at a time. The three tabs are the everyday screens; the play history and
+/// the transition editor (flagged transitions, all tracks) open from the ⋯ menu.
+export type View = "library" | "queue" | "playlists" | "history" | "flags" | "all";
+export type TabView = "library" | "queue" | "playlists";
+export const TAB_VIEWS: readonly TabView[] = ["library", "queue", "playlists"];
+
+/// The transition editor is the two views that change labels and bars.
+export function isTransitionView(view: View): view is "flags" | "all" {
+  return view === "flags" || view === "all";
+}
 
 class UiStore {
   menuOpen = $state(false);
   logOpen = $state(false);
-  mode = $state<"play" | "edit">("play");
-  playSub = $state<PlaySub>("library");
-  editSub = $state<"flags" | "all">("flags");
+  view = $state<View>("library");
   flaggedDetailKey = $state<{ trackHash: string; role: string } | null>(null);
-  /// A track whose intro/outro editor the All tracks tab opens on arrival.
+  /// A track whose intro/outro editor the All tracks view opens on arrival.
   barsEditPath = $state<string | null>(null);
 
-  setMode(mode: "play" | "edit"): void {
-    this.mode = mode;
-    if (mode === "play") {
-      this.flaggedDetailKey = null;
-    }
-  }
-
-  setPlaySub(sub: PlaySub): void {
-    this.playSub = sub;
-  }
-
-  setEditSub(sub: "flags" | "all"): void {
-    this.editSub = sub;
+  open(view: View): void {
+    this.view = view;
     this.flaggedDetailKey = null;
   }
 
   openBarsEditor(path: string): void {
-    this.mode = "edit";
-    this.setEditSub("all");
+    this.open("all");
     this.barsEditPath = path;
   }
 

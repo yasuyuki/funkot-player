@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openView } from "./nav.mjs";
 
 const conflict = {
   kind: "legacy_normal_conflict",
@@ -29,7 +30,6 @@ test("legacy queue recovery requires an explicit choice and refreshes playback s
   await expect(start).toBeDisabled();
   await expect(add).toBeDisabled();
   await expect(page.locator("section.library li.row")).toHaveCount(6);
-  await expect(page.locator("section.library .tag-summary")).toHaveCount(5);
   await capture(page, testInfo, "conflict-card");
 
   const review = recovery.getByRole("button", { name: "Review saved queues" });
@@ -75,7 +75,7 @@ test("transition audition waits for playback recovery", async ({ page }) => {
     const { store } = await import("/src/lib/state.svelte.ts");
     store.playbackRecovery = status;
   }, conflict);
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
+  await openView(page, "flags");
   await page.locator(".list .row").filter({ hasText: "Pulse" }).getByRole("button").first().click();
   const listen = page.getByRole("button", { name: /Listen to the transition/ });
   await expect(listen).toBeDisabled();

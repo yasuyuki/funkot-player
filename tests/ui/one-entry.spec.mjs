@@ -216,7 +216,8 @@ test("track panel: detail, width, feedback near the row, return to the same row"
     await page.keyboard.press("End");
     const max = Number(await split.getAttribute("aria-valuemax"));
     await expect(split).toHaveAttribute("aria-valuenow", String(max));
-    expect((await library.boundingBox()).width).toBeGreaterThanOrEqual(640 - 24);
+    // The list column keeps its 640px minimum, less the split gap and the library's right gutter.
+    expect((await library.boundingBox()).width).toBeGreaterThanOrEqual(640 - 40);
     const box = await split.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + 200);
     await page.mouse.down();

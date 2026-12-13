@@ -169,7 +169,7 @@
   .hidden { display: none; }
   .narrow-only { display: none; }
   .logic { width: auto; flex: 0 1 auto; }
-  .logic.marked { outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
+  .logic.marked { outline: 2px solid var(--color-focus); outline-offset: -2px; }
   @container shell not (min-width: 48rem) {
     .wide-only { display: none; }
     .narrow-only { display: inline; }
@@ -189,7 +189,7 @@
   .effect { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-dim); font-variant-numeric: tabular-nums; }
   .actions { display: flex; gap: var(--space-xs); margin-inline-start: auto; }
   .pause { width: auto; }
-  .pause[aria-pressed="true"] { outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
+  .pause[aria-pressed="true"] { outline: 2px solid var(--color-focus); outline-offset: -2px; }
   .mode { display: grid; gap: var(--space-xs); margin: 0; border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-sm); }
   .mode label, .unset { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-sm); min-height: var(--control-target); }
   .mode input, .unset input { flex: none; width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--color-accent-bg); }

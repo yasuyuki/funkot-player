@@ -1,77 +1,96 @@
-@import "@radix-ui/colors/gray.css";
-@import "@radix-ui/colors/gray-dark.css";
-@import "@radix-ui/colors/indigo.css";
-@import "@radix-ui/colors/indigo-dark.css";
-@import "@radix-ui/colors/green.css";
-@import "@radix-ui/colors/green-dark.css";
-@import "@radix-ui/colors/amber.css";
-@import "@radix-ui/colors/amber-dark.css";
-@import "@radix-ui/colors/red.css";
-@import "@radix-ui/colors/red-dark.css";
-
+/* Liner (#201): the One Entry Liner / Overprint Liner palette. Two inks on paper:
+   pink marks small things (the selected tab, a condition, what is playing), blue is focus and links,
+   and the title type carries the screen. Light is the default; dark keeps the same roles. */
 :root {
+  color-scheme: light;
+  --liner-paper: #f1f2f6; --liner-paper-2: #e5e7f0; --liner-paper-3: #d9dce8; --liner-card: #fbfbfd;
+  --liner-ink: #1d1b4b; --liner-ink-2: #45436e; --liner-ink-3: #5f5d86; --liner-rule: #cfd1df;
+  --liner-pink: #ff3ea5; --liner-pink-soft: #ffd3ea; --liner-pink-text: #b5005f;
+  --liner-blue: #1f5fd6; --liner-blue-soft: #d6e2fa; --liner-mark: #ffe14d; --liner-mark-soft: #fff4b8;
+  --liner-warn: #7a4f00; --liner-danger: #b3122b; --liner-ok: #006e60; --liner-focus: #1f5fd6;
+
+  --font-text: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
+  --font-display: "Dela Gothic One", var(--font-text);
+  --gutter: 1.75rem;
+  --dock-width: 19.5rem;
+  --radius-pill: 999px;
+  --radius-field: 0.75rem;
+}
+:root[data-theme="dark"] {
   color-scheme: dark;
-  --color-bg: var(--gray-1);
-  --color-panel-bg: var(--gray-3);
-  --color-input-bg: var(--gray-1);
-  --color-hover-bg: var(--gray-4);
-  --color-pressed-bg: var(--gray-5);
-  --color-selected-bg: var(--indigo-3);
-  --color-text: var(--gray-12);
-  --color-text-dim: var(--gray-11);
-  --color-text-dimmer: var(--gray-11);
-  --color-placeholder: var(--gray-11);
-  --color-disabled-text: var(--gray-10);
-  --color-border: var(--gray-6);
-  --color-input-border: var(--gray-10);
-  --color-selected-border: var(--indigo-11);
-  --color-focus: var(--gray-12);
-  --color-backdrop: rgba(0, 0, 0, 0.6);
-  --color-popup-shadow: rgba(0, 0, 0, 0.35);
-  --color-tap-highlight: rgba(158, 177, 255, 0.25);
+  --liner-paper: #17163a; --liner-paper-2: #211f4a; --liner-paper-3: #2c2a5c; --liner-card: #1c1b44;
+  --liner-ink: #efeefa; --liner-ink-2: #c3c1e2; --liner-ink-3: #a3a1c9; --liner-rule: #3a3870;
+  --liner-pink: #ff4fae; --liner-pink-soft: #4a2152; --liner-pink-text: #ff8ac8;
+  --liner-blue: #7aa2ff; --liner-blue-soft: #26305e; --liner-mark: #ffe14d; --liner-mark-soft: #4a4220;
+  --liner-warn: #ffc861; --liner-danger: #ff7a8a; --liner-ok: #3fd2bd; --liner-focus: #9cbaff;
+}
+:root {
+  --color-bg: var(--liner-paper);
+  --color-panel-bg: var(--liner-card);
+  --color-side-bg: var(--liner-card);
+  --color-input-bg: var(--liner-card);
+  --color-hover-bg: var(--liner-paper-2);
+  --color-pressed-bg: var(--liner-paper-3);
+  --color-selected-bg: var(--liner-blue-soft);
+  --color-text: var(--liner-ink);
+  --color-text-dim: var(--liner-ink-2);
+  --color-text-dimmer: var(--liner-ink-3);
+  --color-placeholder: var(--liner-ink-3);
+  --color-disabled-text: var(--liner-ink-3);
+  --color-border: var(--liner-rule);
+  --color-input-border: var(--liner-ink-3);
+  --color-selected-border: var(--liner-blue);
+  --color-focus: var(--liner-focus);
+  --color-backdrop: rgba(13, 12, 40, 0.45);
+  --color-popup-shadow: rgba(29, 27, 75, 0.22);
+  --color-tap-highlight: rgba(31, 95, 214, 0.2);
+  --color-ink-pink: var(--liner-pink);
+  --color-ink-pink-text: var(--liner-pink-text);
+  --color-ink-blue: var(--liner-blue);
+  --color-mark: var(--liner-mark);
 
-  --color-accent-bg: var(--indigo-9);
-  --color-accent-hover-bg: var(--indigo-8);
-  --color-accent-pressed-bg: var(--indigo-7);
-  --color-accent-text: #fff;
-  --color-danger-bg: var(--red-8);
-  --color-danger-hover-bg: var(--red-7);
-  --color-danger-text: #fff;
+  --color-accent-bg: var(--liner-ink);
+  --color-accent-hover-bg: var(--liner-ink-2);
+  --color-accent-pressed-bg: var(--liner-ink-3);
+  --color-accent-text: var(--liner-paper);
+  --color-danger-bg: var(--liner-danger);
+  --color-danger-hover-bg: var(--liner-danger);
+  --color-danger-text: var(--liner-paper);
 
-  --color-status-idle: var(--gray-11);
-  --color-status-starting: var(--amber-11);
-  --color-status-paused: var(--amber-11);
-  --color-status-stalled: var(--amber-11);
-  --color-status-playing: var(--green-11);
-  --color-status-failed: var(--red-11);
-  --color-status-disconnected: var(--red-11);
+  --color-status-idle: var(--liner-ink-3);
+  --color-status-starting: var(--liner-warn);
+  --color-status-paused: var(--liner-warn);
+  --color-status-stalled: var(--liner-warn);
+  --color-status-playing: var(--liner-ok);
+  --color-status-failed: var(--liner-danger);
+  --color-status-disconnected: var(--liner-danger);
 
-  --color-transport-primary-bg: var(--green-9);
-  --color-transport-primary-text: var(--gray-1);
-  --color-transport-paused-bg: var(--amber-9);
-  --color-transport-paused-text: var(--gray-1);
+  --color-transport-primary-bg: var(--liner-ink);
+  --color-transport-primary-text: var(--liner-paper);
+  --color-transport-paused-bg: var(--liner-mark);
+  --color-transport-paused-text: #1d1b4b;
   --color-transport-secondary-bg: var(--color-accent-bg);
   --color-transport-secondary-text: var(--color-accent-text);
-  --color-transport-disabled-bg: var(--gray-4);
+  --color-transport-disabled-bg: var(--liner-paper-2);
   --color-transport-disabled-text: var(--color-disabled-text);
 
-  --color-flag-amber: var(--amber-11);
-  --color-menu-bg: var(--color-panel-bg);
-  --color-menu-border: var(--color-input-border);
-  --color-link: var(--indigo-11);
-  --color-queue-reserved-bg: var(--green-3);
-  --color-playback-bar-bg: var(--gray-2);
-  --color-tab-bg: var(--gray-3);
-  --color-tab-text: var(--gray-11);
-  --color-tab-active-bg: var(--color-accent-bg);
-  --color-tab-active-text: var(--color-accent-text);
-  --color-audition-banner-bg: var(--amber-3);
-  --color-new-arrival-badge-bg: var(--color-accent-bg);
-  --color-new-arrival-badge-text: var(--color-accent-text);
-  --color-chip-current-bg: var(--color-accent-bg);
-  --color-chip-current-text: var(--color-accent-text);
-  --color-flagged-warn: var(--amber-11);
-  --color-log-bg: var(--gray-1);
+  --color-flag-amber: var(--liner-warn);
+  --color-menu-bg: var(--liner-card);
+  --color-menu-border: var(--liner-ink);
+  --color-link: var(--liner-blue);
+  --color-queue-reserved-bg: var(--liner-blue-soft);
+  --color-playback-bar-bg: var(--liner-card);
+  --color-tab-bg: transparent;
+  --color-tab-text: var(--liner-ink-2);
+  --color-tab-active-bg: var(--liner-ink);
+  --color-tab-active-text: var(--liner-paper);
+  --color-audition-banner-bg: var(--liner-mark-soft);
+  --color-new-arrival-badge-bg: var(--liner-pink);
+  --color-new-arrival-badge-text: #1d1b4b;
+  --color-chip-current-bg: var(--liner-ink);
+  --color-chip-current-text: var(--liner-paper);
+  --color-flagged-warn: var(--liner-warn);
+  --color-log-bg: var(--liner-card);
   --browse-gutter: 1.5rem;
 
   --space-xs: 0.3rem;
@@ -81,7 +100,7 @@
   --space-xl: 1rem;
 
   --radius-sm: 0.3rem;
-  --radius-md: 0.4rem;
+  --radius-md: 0.5rem;
 
   --font-size-sm: 0.85rem;
   --font-size-md: 0.95rem;
@@ -90,7 +109,7 @@
   --control-target: max(28px, 1.75rem);
   --control-font: var(--font-size-sm);
   --control-pad-block: 0.15rem;
-  --control-pad-inline: 0.5rem;
+  --control-pad-inline: 0.75rem;
   --control-line-height: 1.5;
   --row-min: 2.5rem;
   --shell-pad: 0.75rem;
@@ -111,27 +130,6 @@
   --overlay-left: calc(var(--safe-left) + var(--overlay-gap));
   --overlay-max-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
   --overlay-max-width: calc(100vw - var(--overlay-left) - var(--overlay-right));
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --color-disabled-text: var(--gray-11);
-  --color-transport-primary-text: var(--gray-12);
-  --color-transport-paused-text: var(--gray-12);
-  --color-focus: var(--indigo-12);
-  --color-accent-hover-bg: var(--indigo-10);
-  --color-accent-pressed-bg: var(--indigo-11);
-  --color-danger-bg: var(--red-11);
-  --color-danger-hover-bg: var(--red-12);
-  --color-status-starting: var(--amber-12);
-  --color-status-paused: var(--amber-12);
-  --color-status-stalled: var(--amber-12);
-  --color-status-playing: var(--green-12);
-  --color-flag-amber: var(--amber-12);
-  --color-flagged-warn: var(--amber-12);
-  --color-backdrop: rgba(0, 0, 0, 0.38);
-  --color-popup-shadow: rgba(0, 0, 0, 0.2);
-  --color-tap-highlight: rgba(62, 99, 221, 0.2);
 }
 
 :root[data-density="touch"] {
@@ -155,10 +153,10 @@
 
 @media (prefers-contrast: more) {
   :root {
-    --color-text-dim: var(--gray-12);
-    --color-text-dimmer: var(--gray-12);
-    --color-placeholder: var(--gray-12);
-    --color-input-border: var(--gray-12);
+    --color-text-dim: var(--liner-ink);
+    --color-text-dimmer: var(--liner-ink);
+    --color-placeholder: var(--liner-ink);
+    --color-input-border: var(--liner-ink);
   }
 }
 html { background: var(--color-bg); }
@@ -168,7 +166,9 @@ body {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  font: 16px/1.5 system-ui, sans-serif;
+  font: 16px/1.5 var(--font-text);
+  font-feature-settings: "palt" 1;
+  -webkit-font-smoothing: antialiased;
   margin: 0;
   /* Tauri on Android draws edge-to-edge: without this the first control sits
      under the status bar / cutout and the system eats the touch. */
@@ -196,7 +196,8 @@ dialog:modal {
   flex-direction: column;
 }
 
-button, input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+/* Element defaults stay at zero specificity so a component class always wins. */
+:where(button, input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   box-sizing: border-box;
   font: inherit;
   font-size: var(--control-font);
@@ -208,10 +209,12 @@ button, input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   background: var(--color-menu-bg);
   color: var(--color-text);
   border: 1px solid var(--color-input-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-field);
 }
 
 button {
+  border-radius: var(--radius-pill);
+  font-weight: 500;
   width: auto;
   overflow-wrap: anywhere;
   touch-action: manipulation;
@@ -226,15 +229,19 @@ button:active:not(:disabled) {
   background: var(--color-pressed-bg);
   transform: scale(0.98);
 }
-button.primary, button[aria-pressed="true"] {
+button.primary {
   background: var(--color-accent-bg);
   color: var(--color-accent-text);
+  font-weight: 700;
 }
-button.primary:hover:not(:disabled), button[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--color-accent-hover-bg);
-}
-button.primary:active:not(:disabled), button[aria-pressed="true"]:active:not(:disabled) {
-  background: var(--color-accent-pressed-bg);
+button.primary:hover:not(:disabled) { background: var(--color-accent-hover-bg); }
+button.primary:active:not(:disabled) { background: var(--color-accent-pressed-bg); }
+/* A pressed toggle or a chosen row is tinted, not inked: ink is for the one primary action. */
+button[aria-pressed="true"] {
+  background: var(--color-selected-bg);
+  color: var(--color-text);
+  border-color: var(--color-selected-border);
+  font-weight: 700;
 }
 button.danger { color: var(--color-status-failed); }
 button.primary.danger { background: var(--color-danger-bg); color: var(--color-danger-text); }
@@ -262,7 +269,7 @@ button:disabled {
   color: var(--color-disabled-text);
   border-color: var(--color-border);
 }
-input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   background: var(--color-input-bg);
   border-color: var(--color-input-border);
 }

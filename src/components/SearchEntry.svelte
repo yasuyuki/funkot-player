@@ -70,6 +70,7 @@
 </script>
 
 <div class="entry">
+  <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z" fill="currentColor" /></svg>
   <input bind:this={field} class="search" type="search" role="combobox" autocomplete="off"
     aria-label={t.searchEntryLabel} placeholder={t.searchEntryPlaceholder}
     aria-expanded={options.length > 0} aria-controls="search-options" aria-autocomplete="list"
@@ -102,19 +103,27 @@
 
 <style>
   .entry { position: relative; flex: 1 1 5rem; min-width: 0; }
-  .search { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--color-border); }
+  /* The one entry: a tall field with the search glyph, the first thing on the screen. */
+  .search {
+    box-sizing: border-box; width: 100%; min-width: 0; min-height: 3rem;
+    padding-inline: 2.75rem var(--space-lg);
+    background: var(--color-input-bg);
+    border: 1.5px solid var(--color-input-border); border-radius: var(--radius-field);
+  }
+  .search:focus { border-color: var(--color-text); }
+  .glyph { position: absolute; left: 1rem; top: 1.5rem; translate: 0 -50%; width: 1.1rem; height: 1.1rem; color: var(--color-text-dimmer); pointer-events: none; }
   .options {
-    position: absolute; z-index: 30; top: calc(100% + 2px); left: 0; right: 0; min-width: min(22rem, 90vw);
+    position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; min-width: min(22rem, 90vw);
     max-height: min(60vh, 28rem); overflow-y: auto; padding: var(--space-xs) 0;
-    background: var(--color-menu-bg); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
-    box-shadow: 0 8px 24px var(--color-popup-shadow);
+    background: var(--color-menu-bg); border: 1.5px solid var(--color-menu-border); border-radius: var(--radius-field);
+    box-shadow: 4px 4px 0 var(--color-ink-pink);
   }
   .columns { display: flex; justify-content: flex-end; gap: var(--space-md); margin: 0; padding: 0 var(--space-sm); font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .option {
     display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-sm);
     min-height: var(--control-target); box-sizing: border-box; padding: var(--space-xs) var(--space-sm); cursor: pointer;
   }
-  .option.active { background: var(--color-hover-bg); outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
+  .option.active { background: var(--color-hover-bg); outline: 2px solid var(--color-focus); outline-offset: -2px; }
   .option.off { cursor: default; color: var(--color-text-dim); }
   .kind { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .value { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }

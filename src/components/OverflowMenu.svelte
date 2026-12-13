@@ -2,7 +2,7 @@
   import { store } from "../lib/state.svelte";
   import { openMusicDir, shareFeedback } from "../lib/tauri";
   import { toast } from "../lib/toast.svelte";
-  import { ui } from "../lib/ui.svelte";
+  import { ui, type View } from "../lib/ui.svelte";
   import { sessionActive } from "../lib/transportMode";
   import { i18n } from "../lib/i18n.svelte";
   import { LOCALE_NAMES, nextLocale } from "../lib/locale";
@@ -53,6 +53,12 @@
   function toggleMenu(event: MouseEvent) {
     event.stopPropagation();
     ui.menuOpen = !ui.menuOpen;
+  }
+
+  function openView(view: View) {
+    ui.open(view);
+    ui.menuOpen = false;
+    queueMicrotask(() => menuButton?.focus());
   }
 
   function onShowLog() {
@@ -236,11 +242,14 @@
 </script>
 
 <div class="overflow">
-  <button type="button" class="menu-btn" bind:this={menuButton} aria-label="menu" aria-expanded={ui.menuOpen} onclick={toggleMenu}>⋮</button>
+  <button type="button" class="menu-btn" bind:this={menuButton} aria-label="menu" aria-expanded={ui.menuOpen} onclick={toggleMenu}>⋯</button>
   {#if ui.menuOpen}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="menu" onclick={(event) => event.stopPropagation()}>
+      <button class="menu-item" type="button" aria-current={ui.view === "history" ? "page" : undefined} onclick={() => openView("history")}>{t.menuHistory}</button>
+      <button class="menu-item" type="button" aria-current={ui.view === "flags" || ui.view === "all" ? "page" : undefined} onclick={() => openView("flags")}>{t.menuTransitions}</button>
+      <hr />
       <label class="theme-control">
         <span>{t.themePreferenceLabel}</span>
         <select value={themePreference} onchange={onThemePreferenceChange}>
@@ -322,6 +331,7 @@
   .theme-control select {
     width: 100%;
   }
+  .menu hr { width: 100%; margin: var(--space-xs) 0; border: 0; border-top: 1px solid var(--color-border); }
   .menu button {
     width: 100%;
     text-align: left;

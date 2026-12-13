@@ -17,7 +17,7 @@
   }
 
   function seeAll() {
-    ui.setEditSub("all");
+    ui.open("all");
   }
 
   async function dismiss(row: FlaggedTrackRow) {
@@ -39,7 +39,7 @@
   <p class="empty">{t.noFlagged}</p>
   <button type="button" class="quiet linkish" onclick={seeAll}>{t.seeAllTracks}</button>
 {:else}
-  <ul class="list">
+  <ul class="list flagged-list">
     {#each rows as row (`${row.track_hash}:${row.role}`)}
       <li class="row">
         {#if row.missing}

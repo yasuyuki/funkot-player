@@ -1,13 +1,13 @@
 (() => {
   const root = document.documentElement;
-  let preference = "dark";
+  let preference = "light";
   try {
     const stored = localStorage.getItem("funkot-player:theme-preference");
-    if (stored === "light" || stored === "system") preference = stored;
+    if (stored === "dark" || stored === "system") preference = stored;
   } catch {
-    // Storage can be unavailable in a WebView; the existing dark default remains usable.
+    // Storage can be unavailable in a WebView; the light default remains usable.
   }
-  let dark = preference !== "light";
+  let dark = preference === "dark";
   if (preference === "system") {
     try {
       dark = matchMedia("(prefers-color-scheme: dark)").matches;

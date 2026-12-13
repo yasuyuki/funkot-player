@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openView } from "./nav.mjs";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/tests/ui/");
@@ -22,11 +23,23 @@ test("favorites deduplicate by content identity without changing the playback so
       ],
     });
   });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   const library = page.locator("section.library");
-  const add = library.locator("li.row").first().getByRole("button", { name: "Add Pulse to Favorites" });
+  // Library rows carry no favorite button: the playback bar's heart toggles the playing track and
+  // the row context menu shows each row's favorite state.
+  const bar = page.getByRole("toolbar", { name: "Playback controls" });
+  const add = bar.getByRole("button", { name: "Add Pulse to Favorites" });
+  const remove = bar.getByRole("button", { name: "Remove Pulse from Favorites" });
+  const rowFavorite = async (title) => {
+    await library.locator("li.row").filter({ has: page.locator(".title-text", { hasText: new RegExp(`^${title}$`) }) }).click({ button: "right" });
+    const item = page.getByRole("menuitemcheckbox", { name: "Favorites" });
+    const checked = await item.getAttribute("aria-checked");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    return checked;
+  };
   await expect(add).toBeEnabled();
-  await expect(page.getByRole("toolbar", { name: "Playback controls" }).getByRole("button", { name: "Add Pulse to Favorites" })).toBeVisible();
+  expect(await rowFavorite("Pulse")).toBe("false");
+  expect(await rowFavorite("Pulse copy")).toBe("false");
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     window.__uiFixture.setReply("playlist_catalog", { ...store.catalog, favorite_hashes: ["1".repeat(64)] });
@@ -36,21 +49,23 @@ test("favorites deduplicate by content identity without changing the playback so
   expect(await page.evaluate(() => window.__uiFixture.calls.find((call) => call.command === "playlist_command").args.request.action)).toEqual({
     kind: "set_favorite", track: { path: "/fixture/music/track-1.mp3", expected_hash: "1".repeat(64) }, favorite: true,
   });
-  await expect(library.getByRole("button", { name: "Remove Pulse from Favorites" })).toHaveCount(1);
-  await expect(library.getByRole("button", { name: "Remove Pulse copy from Favorites" })).toHaveCount(1);
+  await expect(remove).toHaveCount(1);
+  expect(await rowFavorite("Pulse")).toBe("true");
+  expect(await rowFavorite("Pulse copy")).toBe("true");
   const capture = testInfo.outputPath(`${testInfo.project.name}-favorites.jpg`);
   await page.screenshot({ path: capture, quality: 70, fullPage: false, animations: "disabled" });
   await testInfo.attach("favorites", { path: capture, contentType: "image/jpeg" });
   await page.evaluate(() => window.__uiFixture.failNext("playlist_command", { code: "persist_failed", message: "synthetic save failure" }));
-  await library.getByRole("button", { name: "Remove Pulse from Favorites" }).click();
+  await remove.click();
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_command").length)).toBe(2);
-  await expect(library.getByRole("button", { name: "Remove Pulse from Favorites" })).toBeVisible();
+  await expect(remove).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Could not save the playlist.");
   expect(await page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.queue.source.playlist_id)).toBe("night");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   const queue = page.locator("section.queue");
   const pickerHost = testInfo.project.name === "narrow" ? library : queue;
+  await openView(page, testInfo.project.name === "narrow" ? "library" : "queue");
   await pickerHost.locator(".source .choose").click();
   await pickerHost.getByRole("button", { name: "Browse Favorites" }).click();
   await expect(queue.getByText("Editing playlist: Favorites")).toBeVisible();
@@ -64,7 +79,7 @@ test("favorites deduplicate by content identity without changing the playback so
   await expect(queue.getByRole("button", { name: "Rename", exact: true })).toHaveCount(0);
   await expect(queue.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
 
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await openView(page, "library");
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     window.__uiFixture.setReply("playlist_catalog", { ...store.catalog, favorite_hashes: [] });
@@ -72,16 +87,23 @@ test("favorites deduplicate by content identity without changing the playback so
       id: "favorites", name: "Favorites", revision: 3, run_id: 1, total: 0, ended: false, skipped: 0, rows: [],
     });
   });
-  await library.getByRole("button", { name: "Remove Pulse from Favorites" }).click();
+  await remove.click();
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_command").length)).toBe(3);
-  await expect(library.getByRole("button", { name: "Add Pulse to Favorites" })).toBeVisible();
+  await expect(add).toBeVisible();
+  // The browsed Favorites list (still open under the Playlists tab) follows the change.
+  await openView(page, "playlists");
+  await expect(queue.getByText("Editing playlist: Favorites")).toBeVisible();
   await expect(queue.locator(".playlist-row")).toHaveCount(0);
+  await openView(page, "library");
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     store.catalog = { ...store.catalog, store_status: "corrupt" };
     store.queue = { ...store.queue, playlist_store_status: "corrupt" };
   });
-  await expect(library.getByRole("button", { name: "Add Pulse to Favorites" })).toBeDisabled();
+  await expect(add).toBeDisabled();
+  await library.locator("li.row").first().click({ button: "right" });
+  await expect(page.getByRole("menuitemcheckbox", { name: "Favorites" })).toBeDisabled();
+  await page.keyboard.press("Escape");
 });
 
 test("a delayed add keeps its clicked source target across a switch", async ({ page }) => {
@@ -119,7 +141,7 @@ test("a late browse response cannot replace a newer inactive list", async ({ pag
 });
 
 test("creation reports a refused source switch while preserving the created list", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await queue.locator(".source .choose").click();
   await queue.getByRole("textbox", { name: "New playlist name" }).fill("Saved set");
@@ -152,6 +174,7 @@ test("inactive full editor changes its own occurrences without switching the sou
   }));
   const queue = page.locator("section.queue");
   const pickerHost = testInfo.project.name === "narrow" ? page.locator("section.library") : queue;
+  await openView(page, testInfo.project.name === "narrow" ? "library" : "queue");
   await pickerHost.locator(".source .choose").click();
   await pickerHost.getByRole("button", { name: "Browse Empty list" }).click();
   await expect(queue).toBeVisible();
@@ -175,7 +198,7 @@ test("inactive full editor changes its own occurrences without switching the sou
 
 test("the displayed source list is deleted from its menu and the dialog explains the switch and failures", async ({ page }, testInfo) => {
   const queue = page.locator("section.queue");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const name = "Night set with an intentionally very long name";
   await queue.getByRole("button", { name: "Playlist actions" }).click();
   await queue.getByRole("button", { name: "Delete", exact: true }).click();
@@ -207,7 +230,6 @@ test("normal queue stays addable when playlist data is read-only", async ({ page
     window.__uiFixture.setReply("queue_state", store.queue);
     window.__uiFixture.setReply("playlist_catalog", store.catalog);
   });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   await expect(page.locator(".library li.row").first().getByRole("button", { name: "Add Pulse to Queue" })).toBeEnabled();
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
@@ -218,7 +240,7 @@ test("normal queue stays addable when playlist data is read-only", async ({ page
 });
 
 test("rename dialog keeps the list it opened for when browse changes", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await queue.locator(".source .choose").click();
   await queue.getByRole("button", { name: "Browse Empty list" }).click();
@@ -237,7 +259,6 @@ test("rename dialog keeps the list it opened for when browse changes", async ({ 
 });
 
 test("new-arrivals banner appends only missing tracks to its active playlist", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     const arrivals = [1, 2, 3, 4].map((i) => ({ path: `/fixture/music/track-${i}.mp3`, first_seen: `2026-09-01T00:00:0${i}Z` }));
@@ -290,7 +311,6 @@ test("new-arrivals banner appends only missing tracks to its active playlist", a
 });
 
 test("new-arrivals banner keeps the catalog playlist destination while details load", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     const arrivals = [3, 4].map((i) => ({ path: `/fixture/music/track-${i}.mp3`, first_seen: `2026-09-01T00:00:0${i}Z` }));
@@ -311,7 +331,6 @@ test("new-arrivals banner keeps the catalog playlist destination while details l
 });
 
 test("source label and add target stay normal while a stale catalog reply is delayed", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
   const baseline = await page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_catalog").length);
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
@@ -332,7 +351,7 @@ test("source label and add target stay normal while a stale catalog reply is del
 });
 
 test("full-list edits use the browsed revision and reload after stale refusal", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "queue");
   const queue = page.locator("section.queue");
   await queue.getByRole("button", { name: "Playlist actions" }).click();
   await queue.getByRole("button", { name: "Show and edit all tracks" }).click();
@@ -356,11 +375,11 @@ test("full-list edits use the browsed revision and reload after stale refusal", 
 });
 
 
-test("adding from Library refreshes the open full playlist without changing its source or selection", async ({ page }, testInfo) => {
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+test("adding from Library refreshes the open full playlist without changing its source", async ({ page }, testInfo) => {
+  // A browsed playlist belongs to the Playlists tab (the Up next tab closes it).
+  await openView(page, "playlists");
   const queue = page.locator("section.queue");
-  await queue.getByRole("button", { name: "Playlist actions" }).click();
-  await queue.getByRole("button", { name: "Show and edit all tracks" }).click();
+  await page.getByRole("button", { name: /^Night set with an intentionally very long name/ }).first().click();
   await expect(queue.locator(".playlist-row")).toHaveCount(5);
   const selectedEntryId = await page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.browsedPlaylist?.rows[0]?.entry_id);
   expect(selectedEntryId).toBeTruthy();
@@ -379,13 +398,12 @@ test("adding from Library refreshes the open full playlist without changing its 
     window.__uiFixture.setReply("playlist_entries", details);
     window.__uiFixture.setReply("queue_state", queueState);
   });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await openView(page, "library");
   await page.locator("section.library li.row").first().getByRole("button", { name: /Add Pulse to Night set/ }).click();
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Up next" }).click();
+  await openView(page, "playlists");
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_entries").length)).toBeGreaterThan(initialReads);
   await expect(queue.locator(".playlist-row")).toHaveCount(6);
   await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.browsedPlaylist?.rows[0]?.entry_id)).toBe(selectedEntryId);
-  await expect(queue.locator(".playlist-row").first().getByRole("button")).toHaveAttribute("aria-pressed", "true");
   const request = await page.evaluate(() => window.__uiFixture.calls.find((call) => call.command === "playlist_command").args.request);
   expect(request.target).toMatchObject({ playlist_id: "night", generation: 2 });
   await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.queue?.source?.playlist_id)).toBe("night");
@@ -423,7 +441,7 @@ test("a prepared playlist enables both next controls without a normal reservatio
     store.queue = { ...store.queue, playlist: { ...store.queue.playlist, rows: store.queue.playlist.rows.map((row, i) => ({ ...row, status: i === 0 ? "prepared" : "pending" })) } };
     window.__uiFixture.setReply("queue_state", store.queue);
   });
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
+  await openView(page, "flags");
   const miniNext = page.getByRole("toolbar", { name: "Playback controls" }).getByRole("button", { name: "Next track", exact: true });
   await expect(miniNext).toBeVisible();
   await expect(miniNext).toBeEnabled();
@@ -454,7 +472,7 @@ test("a prepared playlist enables both next controls without a normal reservatio
     window.__uiFixture.setReply("queue_state", store.queue);
   });
   await expect(miniNext).toBeDisabled();
-  await page.locator(".mode-switch").getByRole("tab").first().click();
+  await openView(page, "library");
   await expect(next).toBeDisabled();
 });
 
@@ -478,10 +496,6 @@ test("enabled button roles show hover feedback without changing disabled control
     expect(await styles(button)).not.toEqual(before);
   }
 
-  if (testInfo.project.name === "narrow") {
-    await page.getByRole("tab", { name: "Library" }).click();
-    await page.locator("section.library").getByRole("button", { name: "View", exact: true }).click();
-  }
   await expectHoverFeedback(page.locator(".library .sort"));
   await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-button-hover.jpg`), quality: 70, fullPage: true, animations: "disabled" });
 
@@ -516,7 +530,7 @@ test("enabled button roles show hover feedback without changing disabled control
   expect(flagHover.color).not.toBe(flagIdle.color);
   await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-flag-hover.jpg`), quality: 70, fullPage: true, animations: "disabled" });
 
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
+  await openView(page, "flags");
   const compactPrimary = page.getByRole("toolbar", { name: "Playback controls" }).getByRole("button", { name: /Pause|Resume|Start/ });
   await expectHoverFeedback(compactPrimary);
 
@@ -557,22 +571,24 @@ test("next stays disabled across stale prepared snapshots and history edits unti
 
   const transportNext = page.getByRole("toolbar", { name: "Playback controls" }).getByRole("button", { name: "Next track", exact: true });
   await expect(transportNext).toBeEnabled();
-  const transportDefault = await transportNext.evaluate((button) => getComputedStyle(button).backgroundColor);
+  const look = (button) => button.evaluate((element) => { const c = getComputedStyle(element); return { background: c.backgroundColor, color: c.color, border: c.borderColor, opacity: c.opacity }; });
+  const transportDefault = (await look(transportNext)).background;
   await transportNext.hover();
-  const transportHover = await transportNext.evaluate((button) => getComputedStyle(button).backgroundColor);
-  expect(transportHover).not.toBe(transportDefault);
+  const transportHover = await look(transportNext);
+  expect(transportHover.background).not.toBe(transportDefault);
   const skipCallsBefore = await page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "skip_next").length);
   await transportNext.click();
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "skip_next").length)).toBe(skipCallsBefore + 1);
   await expect(transportNext).toBeDisabled();
-  const transportDisabled = await transportNext.evaluate((button) => ({ background: getComputedStyle(button).backgroundColor, opacity: getComputedStyle(button).opacity }));
-  expect(transportDisabled.background).not.toBe(transportHover);
+  const transportDisabled = await look(transportNext);
+  // In the light theme the disabled and hover fills coincide; the disabled look differs by text or border.
+  expect({ ...transportDisabled, opacity: null }).not.toEqual({ ...transportHover, opacity: null });
   expect(transportDisabled.opacity).toBe("1");
 
   await page.keyboard.press("Space");
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "skip_next").length)).toBe(skipCallsBefore + 1);
 
-  await page.getByRole("tab", { name: "Go to edit mode" }).click();
+  await openView(page, "flags");
   const miniNext = page.getByRole("toolbar", { name: "Playback controls" }).getByRole("button", { name: "Next track", exact: true });
   await expect(miniNext).toBeVisible();
   await expect(miniNext).toBeDisabled();
@@ -597,7 +613,7 @@ test("next stays disabled across stale prepared snapshots and history edits unti
   await miniNext.hover();
   const miniHover = await miniNext.evaluate((button) => getComputedStyle(button).backgroundColor);
   expect(miniHover).not.toBe(miniDefault);
-  await page.locator(".mode-switch").getByRole("tab").first().click();
+  await openView(page, "library");
   await expect(transportNext).toBeEnabled();
 });
 
@@ -614,7 +630,7 @@ test("a played track is added to Favorites from the History context menu", async
     window.__uiFixture.setReply("playlist_catalog", store.catalog);
     window.__uiFixture.setReply("list_play_history", store.playHistory);
   });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "History" }).click();
+  await openView(page, "history");
   const row = page.locator("section.history li.row").first();
   await expect(row).toBeVisible();
   await row.click({ button: "right" });
@@ -642,7 +658,7 @@ test("history track menu adds that track to the current destination", async ({ p
     window.__uiFixture.setReply("list_play_history", store.playHistory);
     window.__uiFixture.setReply("playlist_command", { created_id: null, undo_id: null, added: 1, rejected: 0, skipped: 0 });
   });
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "History", exact: true }).click();
+  await openView(page, "history");
   const history = page.locator("section.history");
   const appends = () => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_command").map((call) => call.args.request.action));
 
@@ -672,7 +688,7 @@ test("history track menu adds that track to the current destination", async ({ p
 
 test("playlist names show their on-air length, marked as a floor while tracks are unanalyzed", async ({ page }, testInfo) => {
   const host = page.locator(testInfo.project.name === "narrow" ? "section.library" : "section.queue");
-  if (testInfo.project.name === "narrow") await page.getByRole("tab", { name: "Library" }).click();
+  await openView(page, testInfo.project.name === "narrow" ? "library" : "queue");
   await expect(host.locator(".source .duration")).toHaveText("1:02:34");
   await expect(host.locator(".source .duration")).toHaveAttribute("title", "Plays for 1:02:34 with transitions");
   await host.locator(".source .choose").click();
