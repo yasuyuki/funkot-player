@@ -226,7 +226,7 @@
     <h2 class="sr-only">{t.libraryHeading}</h2>
     <SearchEntry index={tagIndex} {countAll} {countShown} />
     <div class="count-line">
-      <p class="count" aria-live="off"><span class="count-num" data-n={rows.length.toLocaleString(i18n.locale)}>{rows.length.toLocaleString(i18n.locale)}</span><span class="count-unit">{t.countUnit}</span><span class="count-scope">{filtered ? t.countScopeFiltered : t.countScopeAll}</span></p>
+      <p class="count" aria-live="off"><span class="count-num">{rows.length.toLocaleString(i18n.locale)}</span><span class="count-unit">{t.countUnit}</span><span class="count-scope">{filtered ? t.countScopeFiltered : t.countScopeAll}</span></p>
       <div class="views">
         <button type="button" class="quiet filter" aria-pressed={newOnly} onclick={toggleNewOnly}>{t.newOnly}</button>
         <button type="button" class="quiet sort" onclick={toggleSort}>{sortKey === "recent" ? t.sortRecent : sortKey === "title" ? t.sortTitle : t.sortArtist}</button>
@@ -344,10 +344,10 @@
               <span class="artist">{row.artist || t.noLabel}</span>
               {#if marks.get(row.path)?.sameName}<span class="mark name">{t.rowSameName(marks.get(row.path)!.format, marks.get(row.path)!.sameName)}</span>{/if}
               {#if marks.get(row.path)?.sameContent}<span class="mark copy">{t.rowSameContent(marks.get(row.path)!.sameContent)}</span>{/if}
+              <span class="year" aria-label={yearOf(row.path) ? undefined : t.tagUnset}>{yearOf(row.path) ?? "—"}</span>
+              <span class="dur">{formatDuration(row.duration_secs)}</span>
             </div>
           </button>
-          <span class="year" aria-label={yearOf(row.path) ? undefined : t.tagUnset}>{yearOf(row.path) ?? "—"}</span>
-          <span class="dur">{formatDuration(row.duration_secs)}</span>
           {#if !selectMode}
             <button
               type="button"
@@ -384,12 +384,9 @@
   .toolbar > :global(.entry) { flex: 1 1 100%; }
   .toolbar :global(.bar) { order: 6; }
 
-  /* The count is the one big number on the screen, printed in the display face. */
   .count-line { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-xs) var(--space-md); border-bottom: 2px solid var(--color-text); padding-bottom: var(--space-xs); }
   .count { margin: 0; display: flex; align-items: baseline; gap: var(--space-xs); min-width: 0; }
-  .count-num { position: relative; isolation: isolate; font-family: var(--font-display); font-size: 2rem; line-height: 1.1; color: var(--color-text); font-variant-numeric: tabular-nums; }
-  /* The pink second impression, printed slightly off register behind the ink. */
-  .count-num::before { content: attr(data-n); position: absolute; inset: 0; translate: 2px 2px; color: var(--color-ink-pink); z-index: -1; }
+  .count-num { font-size: var(--font-size-md); font-weight: 700; color: var(--color-text); font-variant-numeric: tabular-nums; }
   .count-unit { font-size: var(--font-size-sm); font-weight: 700; }
   .count-scope { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .views { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
@@ -403,7 +400,6 @@
 
   @container shell not (min-width: 48rem) {
     .dest { display: block; }
-    .count-num { font-size: 1.6rem; }
   }
 
   .pick {
@@ -437,13 +433,13 @@
 
   .list { list-style: none; margin: 0; padding: 0; }
 
-  /* Two lines: the title is the largest type in the row, then artist; year, length and + sit at the end. */
+  /* Two lines: the title runs up to +, then artist with year and length in their columns. */
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-xs) var(--space-md);
-    min-height: calc(var(--row-min) * 1.6);
+    min-height: var(--row-min);
     box-sizing: border-box;
     padding: 1px 0;
     border-bottom: 1px solid var(--color-border);
@@ -459,8 +455,8 @@
     flex: 1 1 0;
     width: auto;
     /* The row keeps its height: its own 1px padding and border are outside the button. */
-    min-height: calc(var(--row-min) * 1.6 - 3px);
-    padding: var(--space-xs) var(--space-sm);
+    min-height: calc(var(--row-min) - 3px);
+    padding: 2px var(--space-sm);
     border-block-width: 0;
     border-radius: 0;
     text-align: start;
@@ -474,10 +470,11 @@
 
   .new-badge {
     flex: 0 0 auto;
-    font-size: 0.7rem;
+    font-size: 0.6rem;
     font-weight: 700;
     letter-spacing: 0.04em;
-    padding: 0.1rem 0.4rem;
+    line-height: 1.4;
+    padding: 0 0.3rem;
     border-radius: var(--radius-pill);
     background: var(--color-mark);
     color: #1d1b4b;

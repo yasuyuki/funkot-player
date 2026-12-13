@@ -201,7 +201,7 @@
     align-items: center;
     gap: var(--space-lg);
     padding: 0 var(--shell-pad) 0 var(--gutter);
-    min-height: 3.5rem;
+    min-height: calc(var(--control-target) + 2 * var(--space-xs));
   }
   .mark { font-family: var(--font-display); font-size: 1.5rem; line-height: 1; letter-spacing: -1px; flex: none; }
   .mark span:first-child { color: var(--color-ink-pink); }
@@ -234,7 +234,6 @@
   .main.fill { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
 
   @container shell not (min-width: 48rem) {
-    .top, .main { --gutter: 1rem; }
     .top { gap: var(--space-sm); }
     .tabs { gap: 0; }
     .tab { padding-inline: var(--space-sm); }

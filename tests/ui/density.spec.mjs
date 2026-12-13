@@ -51,12 +51,12 @@ test("lists start near the top and controls match the input kind", async ({ page
   await writeFile(file, JSON.stringify(out, null, 2));
   await testInfo.attach("density", { path: file, contentType: "application/json" });
 
-  // Liner rows are two-line and the toolbar carries the big count, so the Library budget is
-  // looser than the old one-line list (was top <= 116/88, rows >= 14/19). History and Up next
-  // each sit under a back button / heading and keep the old rows.
+  // Liner rows are two-line, with year and length on the artist line (#204), so a row is one
+  // row-min tall and the count is one text line. History and Up next each sit under a back
+  // button / heading and keep the old rows.
   const budget = narrow
-    ? { library: [270, 7], history: [176, 13] }
-    : { library: [185, 10], history: [150, 17] };
+    ? { library: [250, 11], history: [176, 13] }
+    : { library: [140, 14], history: [150, 17] };
   for (const [name, [top, rows]] of Object.entries(budget)) {
     expect(out[name].listTop, `${name} top`).toBeLessThanOrEqual(top);
     expect(out[name].rowsFullyVisible, `${name} rows`).toBeGreaterThanOrEqual(rows);

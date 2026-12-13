@@ -171,7 +171,7 @@ body {
   margin: 0;
   /* Tauri on Android draws edge-to-edge: without this the first control sits
      under the status bar / cutout and the system eats the touch. */
-  padding: calc(var(--shell-pad) + var(--safe-top)) 0 0;
+  padding: var(--safe-top) 0 0;
   background: var(--color-bg);
   color: var(--color-text);
 }
@@ -193,6 +193,9 @@ dialog:modal {
   container-name: shell;
   display: flex;
   flex-direction: column;
+}
+@container shell not (min-width: 48rem) {
+  #app > * { --gutter: 1rem; }
 }
 
 /* Element defaults stay at zero specificity so a component class always wins. */
