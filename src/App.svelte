@@ -235,6 +235,9 @@
 
   @container shell not (min-width: 48rem) {
     .top, .main { --gutter: 1rem; }
+    .top { gap: var(--space-sm); }
+    .tabs { gap: 0; }
+    .tab { padding-inline: var(--space-sm); }
   }
   .back { align-self: start; margin-top: var(--space-sm); }
   .screen-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-sm); }

@@ -28,6 +28,7 @@
   import SearchEntry from "./SearchEntry.svelte";
   import SearchConditions from "./SearchConditions.svelte";
   import NearFeedback from "./NearFeedback.svelte";
+  import { rowMarks } from "../lib/row-marks";
 
   let t = $derived(i18n.t);
 
@@ -86,6 +87,7 @@
     return `${m}:${String(s).padStart(2, "0")}`;
   }
 
+  let marks = $derived(rowMarks(store.libraryList));
   let rows = $derived.by(() => {
     const a = active(libraryView.query);
     return sortLibraryRows(shownBase.filter((s) => matches(tagIndex, s, a)).map((s) => s.row), sortKey);
@@ -340,6 +342,8 @@
             {/if}
             <div class="sub">
               <span class="artist">{row.artist || t.noLabel}</span>
+              {#if marks.get(row.path)?.sameName}<span class="mark name">{t.rowSameName(marks.get(row.path)!.format, marks.get(row.path)!.sameName)}</span>{/if}
+              {#if marks.get(row.path)?.sameContent}<span class="mark copy">{t.rowSameContent(marks.get(row.path)!.sameContent)}</span>{/if}
             </div>
           </button>
           <span class="year" aria-label={yearOf(row.path) ? undefined : t.tagUnset}>{yearOf(row.path) ?? "—"}</span>
@@ -479,7 +483,10 @@
     color: #1d1b4b;
   }
 
-  .sub { display: flex; gap: var(--space-md); font-size: var(--font-size-sm); color: var(--color-text-dim); line-height: 1.3; }
+  .sub { display: flex; align-items: center; gap: var(--space-sm) var(--space-md); font-size: var(--font-size-sm); color: var(--color-text-dim); line-height: 1.3; min-width: 0; }
+  .mark { flex: none; padding: 0 0.4em; border-radius: 4px; font-size: 0.72rem; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+  .mark.name { background: var(--color-mark); color: #1d1b4b; }
+  .mark.copy { background: var(--color-pressed-bg); color: var(--color-text); }
   .artist { min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .year, .dur { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-dim); font-variant-numeric: tabular-nums; text-align: end; }

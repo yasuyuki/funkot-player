@@ -350,3 +350,19 @@ for (const locale of ["en", "ja"]) {
     expect(states).toEqual({ options: [], line: [], sheetZero: [], detail: [], editor: [] });
   });
 }
+
+test("rows mark another file with the same name and copies of the same content", async ({ page }, testInfo) => {
+  const library = await open(page, testInfo);
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const pulse = store.libraryList.find((row) => row.title === "Pulse");
+    const dawn = store.libraryList.find((row) => row.title === "Dawn");
+    const next = new Map(store.library);
+    next.set("/fixture/music/pulse.flac", { ...pulse, path: "/fixture/music/pulse.flac", content_hash: "f".repeat(64) });
+    next.set("/fixture/copies/dawn.mp3", { ...dawn, path: "/fixture/copies/dawn.mp3", title: "Dawn (copy)" });
+    store.library = next;
+  });
+  await expect(library.locator("li.row").filter({ hasText: "FLAC · 2 with this name" })).toHaveCount(1);
+  await expect(library.locator("li.row").filter({ hasText: "MP3 · 2 with this name" })).toHaveCount(1);
+  await expect(library.locator("li.row").filter({ hasText: "2 identical copies" })).toHaveCount(2);
+});
