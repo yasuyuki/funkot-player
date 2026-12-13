@@ -201,7 +201,7 @@
     align-items: center;
     gap: var(--space-lg);
     padding: 0 var(--shell-pad) 0 var(--gutter);
-    min-height: calc(var(--control-target) + 2 * var(--space-xs));
+    min-height: var(--control-target);
   }
   .mark { font-family: var(--font-display); font-size: 1.5rem; line-height: 1; letter-spacing: -1px; flex: none; }
   .mark span:first-child { color: var(--color-ink-pink); }

@@ -102,6 +102,17 @@ test("Library and tag review states", async ({ page }, testInfo) => {
     const left = await library.boundingBox(), right = await dock.boundingBox();
     expect(left && right && left.x + left.width <= right.x).toBeTruthy();
     await capture("playlist-two-column");
+    // The dock's picker stays inside the dock, so the pane neither clips it nor scrolls sideways (#204).
+    await dock.locator(".source .choose").click();
+    const picker = dock.getByRole("dialog", { name: "Choose what plays next" });
+    await expect(picker).toBeVisible();
+    const pane = await page.locator(".pane.dock").boundingBox(), box = await picker.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(pane.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width);
+    expect(await page.locator(".pane.dock").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await capture("dock-picker");
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
     await openView(page, "history");
     await expect(page.locator("section.history")).toBeVisible();
     await openView(page, "library");
