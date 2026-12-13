@@ -27,7 +27,8 @@ current screens, using real viewport captures at wide and narrow widths. Check
 the column boundaries when relevant. Extend the existing fixture for
 uncovered states, using synthetic long names, overflowing lists and relevant
 failures. Exercise the new UI path and inspect payloads, selected identity, focus,
-Escape/return and short-height action reachability; capture success and
+Escape/return, short-height action reachability and 200% text with the
+clipping and reachability checks in the linked document; capture success and
 `toBeVisible` alone do not establish that an action is reachable. For density
 changes, compare the same conditions before and after and count first selection
 separately from repeated actions. Apply all eight criteria in the linked document; the command and HTML report are evidence of rendering, not human visual approval. A trivial CSS or text change may skip capture only when it clearly cannot affect layout or interaction hierarchy. This exception does not authorize a broader unreviewed fix.

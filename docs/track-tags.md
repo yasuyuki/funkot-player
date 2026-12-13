@@ -158,85 +158,109 @@ and do not update queue, labels, history, or audio analysis.
 
 ## Editing tags
 
-Choose **Edit tags** from a track menu, or enter selection mode and edit the
-currently visible selected tracks. The editor fixes its paths, content hashes,
-and opaque revision when it opens. A later filter or library refresh does not
-add or remove a batch target. Tracks without a resolved identity cannot be
-edited; a path is never used as a replacement identifier.
+Open the editor from a track's detail (**Edit tags and year**), from a track
+menu, or from selection mode for the visible selected tracks. It opens in the
+track panel. The editor fixes its paths, content hashes and opaque revision
+when it opens; changing the selection, the search or the library afterwards
+does not add or remove a target, and a batch says so. Tracks without a resolved
+identity cannot be edited; a path is never used as a replacement identifier.
 
-Year controls distinguish no change, automatic, a fixed year, and fixed
-unset. Other tags are patch additions or removals, never a whole
-collection replacement. Removing an embedded tag excludes it from the
-player's classification without modifying audio files. A failed save keeps the
-draft open. Reload is explicit after a stale revision so the UI never silently
-replays input against a different hash.
+The year has four choices: keep as is, automatic, a fixed year, and fixed
+unset. A batch starts with keep as is. For one track, the year candidates from
+its metadata (recording, general, release, original) can be adopted as a fixed
+year, and removed automatic tags can be restored.
 
-The current effective year, manual mode, automatic candidates and tag sources
-are shown separately. Expanding **Year candidates** exposes recording, general,
-release and original values; choosing a candidate explicitly sets a manual year.
-Every batch starts with **Do not change** for the year. Tag presence shows
-whether the value is common or mixed. A removal patch applies to every target
-and also suppresses the same automatic tag after a later scan; other tags stay
-unchanged. A suppressed value can be restored by explicitly adding it.
+Tags are found or created in one field. Existing tags that contain the typed
+text are listed first, most used first; **Create a new tag** is always the last
+option. Enter takes the first existing tag that is not already on every target,
+so typing "コー" and pressing Enter adds "コール", never a new tag "コー". A new
+tag is created only when **Create a new tag** is chosen; when only attached tags
+match, Enter takes nothing and the field says how to create one. Text left in
+the field is never saved. Near spellings are separate tags and are listed side
+by side, never merged. Identity follows `Tag::key`: trimmed NFC value with ASCII
+case folded.
 
-The selection bar shows separate queue and visible tag-edit counts. Non-Funkot
-tracks can be edited while their queue gate stays in force. Selected tracks
-hidden by a filter remain available to the existing queue action, but are never
-included in tag editing. An unresolved selected identity disables editing with
-an explanation. Duplicate copies with one content hash share a manual record;
-the dialog explains when the number of saved tracks differs from displayed rows.
+In a batch, each current tag shows on how many targets it is. A tag on every
+target can be removed; a tag on some can be added to all or removed from all.
+Changes are patch additions and removals, never a whole collection
+replacement. Removing an embedded tag excludes it from the player's
+classification, suppresses the same automatic tag after a later scan, and does
+not modify audio files.
 
-Save success and no-op have distinct notifications. On failure the draft stays
-open. **Reload tags** refreshes the displayed information and revision only if
-every original target still has the same hash; it does not change the draft or
-silently adopt a replacement track. Cancel discards the draft. Tab remains in
-the dialog, Escape cancels when no operation is pending, and focus returns to
-the opening row or selection button.
+**Changes to save** lists every change with the number of tracks it affects
+before anything is saved, and the save button counts them. Errors and the
+read-only, changed-elsewhere and reload states appear next to the save button
+and say what to do next. A failed save keeps the draft. **Reload tags**
+refreshes the shown information and revision only if every original target
+still has the same hash; it does not change the draft. Cancel or Escape closes
+the editor and shows **Back to the draft** where it was opened (the detail, the
+selection bar or the row), so a cancelled draft is one step away. After saving,
+the result is shown in the same place and focus returns there.
 
 ### Browser acceptance
 
-`scripts/test-track-tags-ui.mjs` starts the existing Vite application with the
-synthetic IPC fixture in `scripts/fixtures/track-tags-ui.js`. It checks editing,
-typed requests, failure/reload behavior, selection scope, keyboard focus and
-ja/en/id narrow layouts. It records screenshots and `results.json` under
-`.desktop-data/tag-ui-evidence` (or the explicit `UI_EVIDENCE_DIR`).
+`npm run ui:capture` runs the Playwright specs in `tests/ui` against the Vite
+application with the synthetic IPC fixture (`tests/ui/fixture.ts`).
+`tests/ui/one-entry.spec.mjs` covers the search, the track panel and the editor:
+the "コー" case, an explicit new tag, the batch diff and request payload, frozen
+targets, cancel and return, the panel width, and 200% text for English and
+Japanese at 1280×900 and 412×915. It makes no native player, music, signing,
+installation or device calls; native tests prove persistence and source-file
+protection, and a browser viewport does not prove Android or Windows WebView
+acceptance.
 
-Playwright (`@playwright/test`, `devDependencies` in `package.json`) drives an
-approved Chromium runtime. Prepare browsers once with `npm ci` and
-`npx playwright install chromium`, then run `node scripts/test-track-tags-ui.mjs`
-from the player root. This harness makes no native player, music, signing,
-installation, or device calls. It proves UI behavior against the typed IPC
-fixture; native tests prove persistence and source-file protection. A reduced
-browser viewport does not prove Android soft-keyboard or playback acceptance.
+## Library search
 
-## Filtering the library
+The library has one search entry. Typing offers production years (for digits),
+existing tags and the typed text as separate options, each with its count in the
+whole library and, when conditions are already set, the count if it were added.
+Choosing an option adds it as a condition; nothing is added without a choice. A
+year and a tag that read the same ("2015") are different conditions. Near
+spellings are listed as different tags with a note, never merged.
 
-Open **Filter by tags**, choose a year or a tag, and add the
-condition. Row chips add the same exact backend key. **Match all (AND)**
-requires every selected tag; **Match any (OR)** requires at least one.
-**Year unset** is always an additional AND condition. Selecting two different
-years with AND therefore returns no tracks. The year 2024 and a tag named 2024
-are different conditions; a tag is one condition whether it came from the file
-or from the user.
+Conditions combine as follows:
 
-Tag conditions also combine with the existing text and new-track filters.
-Remove an individual condition or clear all tag conditions to broaden the
-results. Selected conditions stay visible when editing removes their last
-matching track. Candidate counts come from the whole current library, before
-these filters, and update from committed tag snapshots after edits or scans.
-Pending metadata is shown separately from a confirmed unset year; an explicit
-manual unset remains searchable while automatic metadata is pending.
+- Production years always join with OR: a track has one year.
+- **Match all**: (any selected year) AND every selected tag.
+- **Match any one**: any selected year OR any selected tag.
+- The text (title, artist or file name) and **only tracks without a production
+  year** are always an extra AND, whichever join is chosen.
 
-Each row shows its year and first tag, with a count of the remaining tags. Filtering does not change selection, queues or
-playback. Bulk tag editing still includes only visible selected tracks; its
-count can differ from the queue count. Search uses a cached in-memory index of
-backend keys and sends no tag-search IPC or music-file requests.
+A condition can be paused. A paused condition keeps its value and its place in
+the list but takes no part in the result or in any count; it can be resumed or
+removed. The condition line shows the active conditions and how many are
+paused, and stays short with nine or more conditions by naming how many more
+there are. The condition list shows every condition with what pausing or
+removing it would give, the join, and the year-unset option.
 
-Synthetic browser evidence: [desktop](images/track-tags/filter-desktop.png),
-[Japanese](images/track-tags/filter-narrow-ja.png),
-[English](images/track-tags/filter-narrow-en.png),
-[Indonesian](images/track-tags/filter-narrow-id.png). These are browser layouts,
-not real-device acceptance.
+When nothing matches, the reason is named and fixes that keep the conditions are
+offered with their counts: pause a condition, pause all years, or match any one.
+"No production year" with a year is named as a contradiction. Tracks whose year
+is still loading are counted separately rather than treated as unset; an
+explicit manual unset stays searchable while automatic metadata is pending.
+
+Each result is shown next to the control that caused it (the entry, the
+condition list, the row, the detail, the selection bar) with **Undo** where a
+change can be undone, and is announced once to screen readers.
+
+Candidate counts come from committed tag snapshots and update after edits or
+scans. Searching does not change selection, queues or playback. Bulk tag
+editing includes only visible selected tracks; its count can differ from the
+queue count. Search uses a cached in-memory index of backend keys and sends no
+tag-search IPC or music-file requests.
+
+## Track panel
+
+Selecting a row opens its detail in the track panel: about 384 px wide to the
+right of the list on wide screens, and over the whole list on narrow ones, where
+the list keeps its scroll position underneath. The width is changed by dragging
+the divider or with the keyboard (arrow keys by 16 px, Shift by 64 px, Home and
+End for the limits, Enter for the default); the list keeps at least 640 px. The
+panel shows where **+** adds a track and lets the destination be switched, with
+the predicted playlist duration (`docs/playlists.md`). The detail shows the
+track's length (or unknown), its year and where the year came from, its tags
+(each one searches by that tag), the add and favorite actions, and file and
+analysis facts. **Back to the list** returns focus to the same row.
 
 ## Identity and data protection
 

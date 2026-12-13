@@ -15,12 +15,35 @@
   import FlaggedList from "./components/edit/FlaggedList.svelte";
   import FlaggedDetail from "./components/edit/FlaggedDetail.svelte";
   import AllTracks from "./components/edit/AllTracks.svelte";
-  import TagEditor from "./components/TagEditor.svelte";
+  import TrackPanel from "./components/TrackPanel.svelte";
   import { tagEditorSession } from "./lib/tag-editor.svelte";
+  import { clampPanel, libraryView, panelBounds, PANEL_DEFAULT } from "./lib/library-view.svelte";
 
   let t = $derived(i18n.t);
 
   let leftSub = $derived(ui.playSub === "history" ? "history" : "library");
+  let panelOpen = $derived(!!tagEditorSession.current || !!libraryView.detailPath);
+  let panesWidth = $state(0);
+  let panelWidth = $derived(clampPanel(libraryView.panelWidth, panesWidth));
+  let bounds = $derived(panelBounds(panesWidth));
+  let drag: { x: number; width: number } | null = null;
+  function setPanel(width: number) { libraryView.panelWidth = clampPanel(width, panesWidth); }
+  function splitKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === "ArrowLeft") setPanel(panelWidth + step);
+    else if (e.key === "ArrowRight") setPanel(panelWidth - step);
+    else if (e.key === "Home") setPanel(bounds.min);
+    else if (e.key === "End") setPanel(bounds.max);
+    else if (e.key === "Enter") setPanel(PANEL_DEFAULT);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function splitDown(e: PointerEvent) {
+    drag = { x: e.clientX, width: panelWidth };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function splitMove(e: PointerEvent) { if (drag) setPanel(drag.width + drag.x - e.clientX); }
 
   function onPlaySub(sub: PlaySub) {
     ui.setPlaySub(sub);
@@ -107,7 +130,8 @@
     <UiBoundary>
       <NewArrivalsBanner />
     </UiBoundary>
-    <div class="panes" class:history-left={leftSub === "history"}>
+    <div class="panes" class:history-left={leftSub === "history"} class:with-panel={panelOpen} bind:clientWidth={panesWidth}
+      style:--panel-w={`${panelWidth}px`}>
       <div class="pane library" class:active={ui.playSub === "library"}>
         <UiBoundary>
           <Library />
@@ -123,6 +147,19 @@
           <Queue />
         </UiBoundary>
       </div>
+      {#if panelOpen}
+        <!-- A focusable separator is a widget (ARIA window splitter); Svelte does not know that. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+        <div class="split" role="separator" aria-orientation="vertical" tabindex="0" aria-label={t.panelResize}
+          aria-valuenow={panelWidth} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
+          onkeydown={splitKey} onpointerdown={splitDown} onpointermove={splitMove}
+          onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} ondblclick={() => setPanel(PANEL_DEFAULT)}></div>
+        <div class="pane panel">
+          <UiBoundary>
+            <TrackPanel />
+          </UiBoundary>
+        </div>
+      {/if}
     </div>
   {:else if ui.editSub === "flags"}
     {#if ui.flaggedDetailKey}
@@ -144,6 +181,7 @@
 <UiBoundary>
   <Toast />
 </UiBoundary>
+<p class="sr-only" aria-live="polite">{libraryView.announcement}</p>
 
 <UiBoundary>
   <PlaybackBar />
@@ -203,6 +241,28 @@
     .panes.history-left > .pane.history { display: block; }
   }
 
+  /* The track panel: over the list on narrow screens, which keeps its place underneath. */
+  .panes { position: relative; }
+  .split { display: none; }
+  .panes.with-panel > .pane.panel { position: absolute; inset: 0; display: block; overflow: clip; z-index: 6; }
+  @container shell not (min-width: 48rem) {
+    .panes.with-panel > .pane.active:not(.panel) { visibility: hidden; }
+  }
+  @container shell (min-width: 48rem) {
+    .panes.with-panel { grid-template-columns: minmax(0, 1fr) var(--space-sm) var(--panel-w); gap: 0; }
+    .panes.with-panel > .pane { display: none; visibility: visible; }
+    .panes.with-panel > .pane.library { display: block; }
+    .panes.with-panel.history-left > .pane.library { display: none; }
+    .panes.with-panel.history-left > .pane.history { display: block; }
+    .panes.with-panel > .pane.panel { position: static; display: block; }
+    .panes.with-panel > .split {
+      display: block; cursor: col-resize; touch-action: none; position: relative;
+      min-height: 100%;
+    }
+    .split::after { content: ""; position: absolute; inset: 0 calc(50% - 1px); background: var(--color-border); }
+    .split:hover::after, .split:focus-visible::after { inset: 0 calc(50% - 2px); background: var(--color-accent-text); }
+  }
+
   @container shell (min-width: 48rem) {
     .subtabs.play .tab.queue { display: none; }
     .subtabs.play .tab.left { background: var(--color-tab-active-bg); color: var(--color-tab-active-text); }
@@ -213,6 +273,3 @@
     .subtabs.play { display: none; }
   }
 </style>
-{#if tagEditorSession.current}
-  <TagEditor {...tagEditorSession.current} onclose={tagEditorSession.close} />
-{/if}

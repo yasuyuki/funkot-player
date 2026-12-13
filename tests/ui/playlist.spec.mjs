@@ -100,7 +100,8 @@ test("a delayed add keeps its clicked source target across a switch", async ({ p
     window.__uiFixture.resolve("playlist_command", { created_id: null, undo_id: null, added: 1, rejected: 0, skipped: 0 });
   });
   await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.queue?.source?.playlist_id)).toBeNull();
-  await expect(page.getByText(/^To Night set with an intentionally very long name:/)).toBeVisible();
+  // The result is drawn next to the row that was added (#199 decision 6).
+  await expect(page.locator("section.library li.row").first().locator("[data-feedback=row]").getByText(/^To Night set with an intentionally very long name:/)).toBeVisible();
 });
 
 test("a late browse response cannot replace a newer inactive list", async ({ page }) => {
@@ -325,7 +326,7 @@ test("source label and add target stay normal while a stale catalog reply is del
   await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_command").length)).toBe(1);
   const target = await page.evaluate(() => window.__uiFixture.calls.find((call) => call.command === "playlist_command").args.request.target);
   expect(target.playlist_id).toBeNull();
-  await expect(page.getByText(/^To Queue:/)).toBeVisible();
+  await expect(page.locator("section.library li.row").first().locator("[data-feedback=row]").getByText(/^To Queue:/)).toBeVisible();
   await page.evaluate(() => window.__uiFixture.resolve("playlist_catalog", { revision: 4, active_id: "night", generation: 2, store_status: "ready", lists: [{ id: "night", name: "Old night", revision: 4, total: 5, remaining: 2 }] }));
   await expect(add).toBeEnabled();
 });
@@ -479,7 +480,7 @@ test("enabled button roles show hover feedback without changing disabled control
 
   if (testInfo.project.name === "narrow") {
     await page.getByRole("tab", { name: "Library" }).click();
-    await page.locator("section.library").getByRole("button", { name: "Filter", exact: true }).click();
+    await page.locator("section.library").getByRole("button", { name: "View", exact: true }).click();
   }
   await expectHoverFeedback(page.locator(".library .sort"));
   await page.screenshot({ path: testInfo.outputPath(`${testInfo.project.name}-button-hover.jpg`), quality: 70, fullPage: true, animations: "disabled" });

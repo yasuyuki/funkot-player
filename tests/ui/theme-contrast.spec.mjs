@@ -374,7 +374,7 @@ test("hover, pressed, focus, and Windows high contrast keep visible states", asy
     });
     expect(outline, `${preference} keyboard focus`).toEqual({ width: 2, kind: "solid" });
   }
-  const search = page.getByRole("searchbox", { name: "Search the library" });
+  const search = page.getByRole("combobox", { name: "Search by year, tag or text" });
   const normalBorder = await search.evaluate((element) => getComputedStyle(element).borderColor);
   await page.emulateMedia({ contrast: "more" });
   const stronger = await search.evaluate((element) => ({

@@ -92,21 +92,26 @@ test("ja/en/id browsing and tag controls stay reachable with a short viewport", 
   }
   await page.evaluate(async () => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale("en"));
   const library = page.locator("section.library");
-  await library.getByRole("button", { name: "Filter", exact: true }).click();
+  await library.getByRole("combobox", { name: "Search by year, tag or text" }).fill("funkot");
+  await page.keyboard.press("Enter");
+  await library.getByRole("button", { name: /^Conditions 1/ }).click();
   expect(await controlIssues(page, "section.library")).toEqual([]);
   await capture(page, testInfo, "tag-filter-controls");
-  await library.getByRole("button", { name: "Filter", exact: true }).click();
+  await library.getByRole("button", { name: "Remove every condition", exact: true }).click();
   await library.getByRole("button", { name: "Select several tracks" }).click();
   await library.getByLabel("Select Pulse", { exact: true }).check();
   await library.getByRole("button", { name: "Edit visible selected (1)" }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator("aside.track-panel");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", { name: "Edit tags: Pulse", exact: true })).toBeVisible();
   await capture(page, testInfo, "tag-editor-selected-single");
-  expect(await controlIssues(page, "dialog")).toEqual([]);
+  expect(await controlIssues(page, "aside.track-panel")).toEqual([]);
   await page.setViewportSize({ width: testInfo.project.use.viewport.width, height: 400 });
-  const value = dialog.getByLabel("Tag", { exact: true });
+  const value = dialog.getByRole("combobox", { name: "Find or create a tag" });
   await value.fill("Keep this draft after failure");
+  await page.keyboard.press("Enter");
+  const pending = dialog.getByRole("region", { name: "Changes to save" }).getByText("+ Keep this draft after failure", { exact: true });
+  await expect(pending).toBeVisible();
   await value.scrollIntoViewIfNeeded();
   await expect(value).toBeInViewport({ ratio: 1 });
   await value.click({ trial: true });
@@ -114,11 +119,12 @@ test("ja/en/id browsing and tag controls stay reachable with a short viewport", 
     window.__uiFixture.setReply("update_track_tags", null);
     window.__uiFixture.failNext("update_track_tags", { code: "persist_failed", message: "synthetic failure" });
   });
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  const save = dialog.getByRole("button", { name: "Save 1 change", exact: true });
+  await save.scrollIntoViewIfNeeded();
   await expect(save).toBeInViewport({ ratio: 1 });
   await save.click();
-  await expect(value).toHaveValue("Keep this draft after failure");
-  await expect(dialog.getByRole("alert")).toContainText("save");
+  await expect(pending).toBeVisible();
+  await expect(dialog.getByRole("alert")).toContainText("save again");
   await expect(save).toBeInViewport({ ratio: 1 });
   await value.scrollIntoViewIfNeeded();
   await expect(value).toBeInViewport({ ratio: 1 });
@@ -127,9 +133,13 @@ test("ja/en/id browsing and tag controls stay reachable with a short viewport", 
   expect(payload.targets).toEqual([{ path: "/fixture/music/track-1.mp3", expected_hash: "1".repeat(64) }]);
   expect(payload.patch.add).toContainEqual("Keep this draft after failure");
   await capture(page, testInfo, "tag-failed-short-viewport");
+  await value.focus();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(library.getByRole("button", { name: "Edit visible selected (1)" })).toBeFocused();
+  // Cancelling keeps the draft one step away, next to the place it was opened from.
+  await library.getByRole("button", { name: "Back to the draft", exact: true }).click();
+  await expect(pending).toBeVisible();
 });
 
 test("two-column boundary and overflow menu preserve controls and focus", async ({ page }, testInfo) => {

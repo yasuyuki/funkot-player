@@ -22,25 +22,47 @@
   import { createLongPress, type MenuPoint } from "../lib/track-menu";
   import { tagTargets, tagEditSelection, enqueueSelection } from "../lib/tag-edit";
   import { tagEditorSession } from "../lib/tag-editor.svelte";
-  import { buildTagIndex, matchesTagFilter, type TagChoice, type TagFilter as TagFilterState } from "../lib/tag-filter";
-  import TagFilter from "./TagFilter.svelte";
+  import { buildTagIndex } from "../lib/tag-filter";
+  import { active, counter, matches, textHaystack, type Searchable } from "../lib/search-query";
+  import { libraryView } from "../lib/library-view.svelte";
+  import SearchEntry from "./SearchEntry.svelte";
+  import SearchConditions from "./SearchConditions.svelte";
+  import NearFeedback from "./NearFeedback.svelte";
   import TagChips from "./TagChips.svelte";
   import FavoriteButton from "./FavoriteButton.svelte";
 
   let t = $derived(i18n.t);
 
-  let query = $state("");
+  let viewOpen = $state(false);
+  let toolbar = $state<HTMLElement | null>(null);
+  let toolbarHeight = $state(0);
+  let paneHeight = $state(0);
+  $effect(() => {
+    const pane = toolbar?.closest<HTMLElement>(".pane");
+    if (!pane) return;
+    const observer = new ResizeObserver(() => (paneHeight = pane.clientHeight));
+    observer.observe(pane);
+    return () => observer.disconnect();
+  });
+  // The toolbar stays in view only while the list keeps most of the pane (large text, short
+  // screens); otherwise it scrolls away with the list so the list and the condition list stay reachable.
+  let sticky = $derived(paneHeight > 0 && toolbarHeight <= paneHeight * 0.4);
+  // Rows scrolled into view (focus, results next to a row) land below the sticky toolbar.
+  $effect(() => {
+    const pane = toolbar?.closest<HTMLElement>(".pane");
+    if (pane) pane.style.scrollPaddingTop = sticky ? `${toolbarHeight + 4}px` : "";
+  });
   let sortKey = $state<LibrarySortKey>("recent");
   let newOnly = $state(false);
-  let selectedTags = $state<TagChoice[]>([]);
-  let tagMode = $state<"all" | "any">("all");
-  let yearUnset = $state(false);
   let tagIndex = $derived(buildTagIndex(store.libraryList, store.trackTags));
-  let tagFilter = $derived<TagFilterState>({ keys: selectedTags.map(tag => tag.key), mode: tagMode, yearUnset });
-  function chooseTag(tag: TagChoice) {
-    if (!selectedTags.some(item => item.key === tag.key)) selectedTags = [...selectedTags, { key: tag.key, kind: tag.kind, value: tag.value }];
-  }
-  function clearTagFilters() { selectedTags = []; yearUnset = false; }
+  let searchable = $derived(store.libraryList.map((row): Searchable & { row: TrackRow } => ({ row, path: row.path, hay: textHaystack(row.title, row.artist, store.relName(row.path)) })));
+  let shownBase = $derived(newOnly ? searchable.filter((s) => store.newArrivalPaths.has(s.path)) : searchable);
+  let countAll = $derived(counter(tagIndex, searchable));
+  let countShown = $derived(counter(tagIndex, shownBase));
+  let pendingNoYear = $derived(shownBase.filter((s) => {
+    const state = tagIndex.tracks.get(s.path)?.state;
+    return !!state && state.metadata_status === "pending" && state.manual.year.mode !== "unset" && !state.effective.some((tag) => tag.kind === "year");
+  }).length);
   let busy = $state<Record<string, boolean>>({});
   let selectMode = $state(false);
   let selected = $state<Set<string>>(new Set());
@@ -67,21 +89,15 @@
     return `${m}:${String(s).padStart(2, "0")}`;
   }
 
-  function matches(row: TrackRow, q: string): boolean {
-    if (!q) return true;
-    const hay = `${row.title}\n${row.artist}\n${store.relName(row.path)}`.toLowerCase();
-    return hay.includes(q);
-  }
-
   let rows = $derived.by(() => {
-    const q = query.trim().toLowerCase();
-    const arrivalPaths = store.newArrivalPaths;
-    const filtered = store.libraryList.filter((r) => {
-      if (newOnly && !arrivalPaths.has(r.path)) return false;
-      return matches(r, q) && matchesTagFilter(tagIndex, r.path, tagFilter);
-    });
-    return sortLibraryRows(filtered, sortKey);
+    const a = active(libraryView.query);
+    return sortLibraryRows(shownBase.filter((s) => matches(tagIndex, s, a)).map((s) => s.row), sortKey);
   });
+  $effect(() => { libraryView.resultCount = rows.length; });
+
+  function focusFirstRow() {
+    (document.querySelector<HTMLElement>(".library .row-open") ?? document.querySelector<HTMLElement>(".library .search"))?.focus();
+  }
 
   let enqueuePaths = $derived(enqueueSelection(sortLibraryRows(store.libraryList, sortKey), selected, store.allowNonFunkot));
 
@@ -114,9 +130,10 @@
   }
   function openTagEditor(rowsToEdit: TrackRow[], title: string, opener: HTMLElement | null) {
     const snapshot = store.trackTags;
-    if (!snapshot) { toast.notify(t.tagError("identity_unavailable")); return; }
+    const unavailable = () => libraryView.show({ at: "selection", tone: "error", message: t.tagError("identity_unavailable") });
+    if (!snapshot) { unavailable(); return; }
     const targets = tagTargets(rowsToEdit, snapshot);
-    if (targets.length !== rowsToEdit.length) { toast.notify(t.tagError("identity_unavailable")); return; }
+    if (targets.length !== rowsToEdit.length) { unavailable(); return; }
     tagEditorSession.open({ targets, revision: snapshot.revision, title, initialStates: targets.map((target) => snapshot.tracks[target.path]!), opener });
   }
 
@@ -129,9 +146,9 @@
     try {
       const result = await store.doEnqueueMany(paths);
       if (result) {
-        toast.notify(t.playlistAddResult(enqueueManyMessage(t, result), destination));
+        libraryView.show({ at: "selection", tone: "ok", message: t.playlistAddResult(enqueueManyMessage(t, result), destination) });
         selected = clearSelection();
-      } else toast.notify(t.playlistError(store.lastError ?? "busy"));
+      } else libraryView.show({ at: "selection", tone: "error", message: t.playlistError(store.lastError ?? "busy") });
     } finally {
       addManyBusy = false;
     }
@@ -143,8 +160,9 @@
     busy = { ...busy, [path]: true };
     try {
       const result = await store.doEnqueue(path);
-      if (result) toast.notify(t.playlistAddResult(enqueueManyMessage(t, result), destination));
-      else toast.notify(t.playlistError(store.lastError ?? "busy"));
+      libraryView.show(result
+        ? { at: "row", path, tone: "ok", message: t.playlistAddResult(enqueueManyMessage(t, result), destination) }
+        : { at: "row", path, tone: "error", message: t.playlistError(store.lastError ?? "busy") });
     } finally {
       const next = { ...busy };
       delete next[path];
@@ -198,16 +216,12 @@
 </script>
 
 <section class="library">
-  <div class="toolbar">
+  <div class="toolbar" class:sticky bind:this={toolbar} bind:clientHeight={toolbarHeight}>
     <h2 class="heading">{t.libraryHeading}</h2>
-    <input
-      class="search"
-      type="search"
-      placeholder={t.searchPlaceholder}
-      bind:value={query}
-      aria-label={t.searchLabel}
-    />
-    <div class="secondary" class:on={newOnly}>
+    <SearchEntry index={tagIndex} {countAll} {countShown} />
+    <button type="button" class="filter view-toggle" class:on={newOnly} aria-expanded={viewOpen || libraryView.sheetOpen}
+      aria-controls="library-view-options" onclick={() => (viewOpen = !viewOpen)}>{t.viewOptions}</button>
+    <div class="secondary" id="library-view-options" class:on={newOnly} class:shown={viewOpen || libraryView.sheetOpen}>
     <button
       type="button"
       class="filter"
@@ -227,9 +241,6 @@
       aria-label={t.selectModeLabel}
       onclick={toggleSelectMode}
     >{t.selectMode}</button>
-    <TagFilter candidates={tagIndex.candidates} selected={selectedTags} mode={tagMode} {yearUnset}
-      onchoose={chooseTag} onremove={key => selectedTags = selectedTags.filter(tag => tag.key !== key)}
-      onmode={mode => tagMode = mode} onunset={enabled => yearUnset = enabled} onclear={clearTagFilters} />
     <div class="dest"><PlaylistSource compact /></div>
     {#if selectMode}
       <SelectionBar
@@ -254,10 +265,12 @@
       />
     {/if}
   </div>
+  <NearFeedback at="selection" />
+
+  <SearchConditions {countShown} resultCount={rows.length} {pendingNoYear} {newOnly} onshow={focusFirstRow} />
 
   {#if !store.trackTags || !store.trackTags.ready}<p class="progress" role="status">{t.tagMetadataStatus("pending")}</p>{/if}
   {#if store.trackTagsError}<p class="progress" role="alert">{t.tagFilterLoadFailed}</p>{/if}
-  {#if store.libraryList.length > 0 && rows.length === 0}<p class="empty" role="status">{t.tagNoMatches}</p>{/if}
 
   {#if libraryScan && !musicDirNeeded}
     <p class="progress">
@@ -307,6 +320,8 @@
         <li
           class="row"
           class:non-funkot={isNonFunkot(row)}
+          class:current={libraryView.detailPath === row.path}
+          data-path={row.path}
           onpointerdown={(e) => press.down(e, row.path)}
           onpointermove={press.move}
           onpointerup={press.cancel}
@@ -322,7 +337,8 @@
               aria-label={t.selectTrackLabel(row.title)}
             />
           {/if}
-          <div class="text">
+          <button type="button" class="quiet text row-open" aria-current={libraryView.detailPath === row.path ? "true" : undefined}
+            onclick={() => (selectMode ? onToggleRow(row.path) : libraryView.openDetail(row.path))}>
             <div class="title">
               <span class="title-text">{row.title}</span>
               {#if store.isNewArrival(row.path)}
@@ -337,7 +353,7 @@
               <TagChips state={tagIndex.tracks.get(row.path)?.state ?? null} />
               <span class="dur">{formatDuration(row.duration_secs)}</span>
             </div>
-          </div>
+          </button>
           {#if !selectMode}
             <FavoriteButton path={row.path} contentHash={row.content_hash} title={row.title} />
             <button
@@ -348,6 +364,7 @@
               aria-label={t.playlistAddLabel(row.title, store.destinationLabel || t.playlistNormal)}
             >+</button>
           {/if}
+          <NearFeedback at="row" path={row.path} />
         </li>
       {/each}
     </ul>
@@ -367,7 +384,7 @@
   }
 
   .toolbar {
-    position: sticky;
+    position: static;
     top: 0;
     z-index: 5;
     display: flex;
@@ -377,8 +394,9 @@
     padding: var(--space-sm) 0;
     background: var(--color-bg);
   }
+  .toolbar.sticky { position: sticky; }
   .secondary { display: flex; gap: var(--space-sm); }
-  .toolbar :global(.tag-filter) { order: 5; }
+  .view-toggle { display: none; }
   .toolbar :global(.bar) { order: 6; }
   .dest { display: none; flex: 0 1 9rem; min-width: 0; }
   .dest :global(.compact) { max-width: 100%; }
@@ -389,8 +407,8 @@
     .heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .dest { display: block; }
     .secondary { display: none; order: 4; flex-basis: 100%; }
-    .toolbar:has(:global(.tag-filter)) .secondary { display: flex; }
-    .toolbar:has(.secondary.on) :global(.toggle) { outline: 2px solid var(--color-accent-text); outline-offset: -2px; }
+    .secondary.shown { display: flex; }
+    .view-toggle { display: block; }
   }
 
   .pick {
@@ -401,11 +419,6 @@
     accent-color: var(--color-accent-bg);
   }
 
-  .search {
-    flex: 1 1 5rem;
-    min-width: 0;
-    border: 1px solid var(--color-border);
-  }
   .identity-unavailable { font-size: var(--font-size-sm); color: var(--color-text-dim); overflow-wrap: anywhere; }
 
   .filter,
@@ -470,6 +483,7 @@
 
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-md);
     min-height: var(--row-min);
@@ -485,9 +499,18 @@
   }
 
   .text {
+    display: block;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 0;
+    width: auto;
+    /* The row keeps its height: its own 1px padding and border are outside the button. */
+    min-height: calc(var(--row-min) - 3px);
+    padding: 0;
+    border-block-width: 0;
+    text-align: start;
+    color: inherit;
   }
+  .row.current { background: var(--color-hover-bg); box-shadow: inset 3px 0 0 var(--color-accent-text); }
 
   .title {
     display: flex;

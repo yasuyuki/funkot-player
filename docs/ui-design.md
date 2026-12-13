@@ -174,3 +174,21 @@ and actions while scrolling. Existing computed-style and behavior assertions in
 `tests/ui/` should catch local geometry drift. Extend those tests only for a
 changed behavior or uncovered acceptance state; do not create a CSS value lint
 framework or use screenshot counts as a quality measure.
+
+Text enlargement means what Android and Windows WebView text zoom do: every font
+size doubles. Setting only the root font size is not enough, because body text
+is 16px and text that inherits it stays the same; set
+`document.documentElement.style.fontSize = "200%"` and
+`document.body.style.fontSize = "1rem"`, and assert that the changed surface
+really renders at 32px. A capture at 200% shows what fits, but not what is cut
+off. `tests/ui/one-entry.spec.mjs` has two checks for that, `clippedText` and
+`unreachable`. `clippedText` lists text that an overflow box or the viewport cuts
+off, or that another element covers in view; text scrolled away inside a
+scroller is reachable and is not reported. `unreachable` scrolls to each enabled
+control and checks that the control is on top at its centre. Run them on every
+changed surface at both viewports, in English and Japanese. Designed truncation
+with the full text elsewhere is the only exception: row title, artist, the row tag
+summary and the toolbar destination. Name such exceptions in the check; do not
+widen them to make a failure pass. A panel or toolbar that stays in view must
+not take most of the screen at 200%. Let it scroll with its content instead, as
+the library toolbar and the track panel do.
