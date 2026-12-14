@@ -38,13 +38,18 @@ const tab = (page, name) => page.getByRole("tab", { name, exact: true });
 
 test("lists start near the top and controls match the input kind", async ({ page }, testInfo) => {
   const narrow = testInfo.project.name === "narrow";
+  if (narrow) await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "Android" }));
   await dense(page);
+  const titleSize = narrow ? "16px" : "18.4px";
+  await expect(page.locator("section.library .title").first()).toHaveCSS("font-size", titleSize);
   await page.mouse.move(0, 0);
   const out = { library: await measure(page, "section.library li.row") };
   await openView(page, "history");
   out.history = await measure(page, "section.history li.row");
   await openView(page, "queue");
   out.upNext = await measure(page, "section.queue li");
+  await expect(page.locator("section.queue .title").first()).toHaveCSS("font-size", titleSize);
+  expect(out.upNext.rowHeight).toBe(out.library.rowHeight);
   await openView(page, "all");
   out.allTracks = await measure(page, narrow ? ".wrap .card" : ".wrap tbody tr");
   const file = testInfo.outputPath("density.json");

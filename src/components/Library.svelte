@@ -443,7 +443,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-xs) var(--space-md);
-    min-height: calc(var(--row-min) * 1.6);
+    min-height: var(--track-row-height);
     box-sizing: border-box;
     padding: 1px 0;
     border-bottom: 1px solid var(--color-border);
@@ -459,7 +459,7 @@
     flex: 1 1 0;
     width: auto;
     /* The row keeps its height: its own 1px padding and border are outside the button. */
-    min-height: calc(var(--row-min) * 1.6 - 3px);
+    min-height: calc(var(--track-row-height) - 3px);
     padding: var(--space-xs) var(--space-sm);
     border-block-width: 0;
     border-radius: 0;
@@ -469,7 +469,7 @@
   }
   .text:hover:not(:disabled) { background: var(--color-hover-bg); border-color: transparent; }
 
-  .title { display: flex; align-items: center; gap: var(--space-sm); font-size: 1.15rem; font-weight: 700; line-height: 1.3; min-width: 0; }
+  .title { display: flex; align-items: center; gap: var(--space-sm); font-size: var(--track-title-size); font-weight: 700; line-height: 1.3; min-width: 0; }
   .title-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .new-badge {

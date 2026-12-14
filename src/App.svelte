@@ -106,7 +106,7 @@
   </UiBoundary>
 </header>
 
-<div class="main" class:fill={ui.view === "library"}>
+<div class="main" class:android={/Android/i.test(navigator.userAgent)} class:fill={ui.view === "library"}>
   <UiBoundary>
     <LogView />
   </UiBoundary>
@@ -225,7 +225,10 @@
   .tab:hover:not(:disabled), .tab[aria-selected="true"]:hover:not(:disabled) { background: var(--color-hover-bg); border-color: transparent; }
   .top > :global(:last-child) { margin-left: auto; }
 
+  .main.android { --track-title-size: 1rem; }
   .main {
+    --track-title-size: 1.15rem;
+    --track-row-height: calc(var(--row-min) + 1rem);
     flex: 1;
     min-height: 0;
     overflow-y: auto;
