@@ -5,12 +5,43 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
+  private var statusTopScript: ScriptHandler? = null
+
+  // env(safe-area-inset-top) is the whole status bar, but some bars (the HiBy
+  // R4's is 96px of 1280) are much taller than the icons drawn in them, which
+  // leaves an empty band above the page. Android does not report where the
+  // icons end; SystemUI centres them in a 24dp box, so the page may start
+  // 12dp below the bar's middle, but never above a display cutout. The result
+  // goes to CSS as --status-top (see tokens.css), on every document and on
+  // the current one, and the WebView still gets the insets for env().
+  override fun onWebViewCreate(webView: WebView) {
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+      val bar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+      val cutout = insets.displayCutout?.safeInsetTop ?: 0
+      val density = resources.displayMetrics.density
+      val top = if (bar <= 0) 0 else maxOf(cutout, minOf(bar, bar / 2 + (12 * density).toInt()))
+      val script = "document.documentElement.style.setProperty('--status-top','${top / density}px')"
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        statusTopScript?.remove()
+        statusTopScript = WebViewCompat.addDocumentStartJavaScript(view as WebView, script, setOf("*"))
+      }
+      (view as WebView).evaluateJavascript(script, null)
+      ViewCompat.onApplyWindowInsets(view, insets)
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)

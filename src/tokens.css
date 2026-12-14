@@ -117,8 +117,10 @@
      Android draws edge-to-edge, and a touch on the status bar or navigation
      bar goes to the system; elsewhere the insets are 0. Anything placed
      against the viewport (fixed panels, modal dialogs, the track menu) keeps
-     inside this area, an overlay gap away from its edges. */
-  --safe-top: env(safe-area-inset-top, 0px);
+     inside this area, an overlay gap away from its edges. On Android the top
+     edge is --status-top, set by MainActivity: the bottom of the status bar's
+     icons rather than of the bar, so a tall bar leaves no empty band. */
+  --safe-top: var(--status-top, env(safe-area-inset-top, 0px));
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
