@@ -150,3 +150,23 @@ test("the new-arrivals action is offered on every playback tab", async ({ page }
     await expect(banner).toBeInViewport({ ratio: 1 });
   }
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`NEW retains its library colors in ${theme} track details`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("funkot-player:theme-preference", value), theme);
+    await dense(page);
+    await page.evaluate(async () => {
+      const { store } = await import("/src/lib/state.svelte.ts");
+      store.arrivals = [{ path: store.libraryList[0].path, first_seen: "2026-09-01T00:00:00Z" }];
+      window.__uiFixture.setReply("list_new_arrivals", store.arrivals);
+    });
+    const badge = page.locator(".row-open .new-badge").first();
+    const colors = el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color];
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const expected = await badge.evaluate(colors);
+    await badge.click();
+    const detail = page.locator(".detail .new-badge");
+    await expect(detail).toBeVisible();
+    expect(await detail.evaluate(colors)).toEqual(expected);
+  });
+}

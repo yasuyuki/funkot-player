@@ -470,8 +470,8 @@
     line-height: 1.4;
     padding: 0 0.3rem;
     border-radius: var(--radius-pill);
-    background: var(--color-mark);
-    color: #1d1b4b;
+    background: var(--color-new-arrival-badge-bg);
+    color: var(--color-new-arrival-badge-text);
   }
 
   .sub { display: flex; align-items: center; gap: var(--space-sm) var(--space-md); font-size: var(--font-size-sm); color: var(--color-text-dim); line-height: 1.3; min-width: 0; }
