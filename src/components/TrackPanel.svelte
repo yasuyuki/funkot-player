@@ -14,10 +14,15 @@
   let panel = $state<HTMLElement | null>(null);
 
   async function back() {
+    const fromBar = libraryView.fromPlayback;
     const path = libraryView.originPath;
     libraryView.closeDetail();
     if (libraryView.feedback?.at === "detail") libraryView.dismiss();
     await tick();
+    if (fromBar) {
+      document.querySelector<HTMLButtonElement>(".playback-bar button.now")?.focus();
+      return;
+    }
     const row = path ? document.querySelector<HTMLElement>(`.library .row[data-path="${CSS.escape(path)}"] .row-open`) : null;
     (row ?? document.querySelector<HTMLElement>(".library .search"))?.focus();
   }
@@ -41,7 +46,7 @@
 <aside class="track-panel" bind:this={panel} aria-label={tagEditorSession.current ? t.tagEditorTitle(tagEditorSession.current.title) : t.detailHeading} onkeydown={stopShortcut}>
   <div class="head">
     {#if !tagEditorSession.current}
-      <button type="button" class="quiet back" onclick={back}><span aria-hidden="true">←</span> {t.detailBack(libraryView.resultCount)}</button>
+      <button type="button" class="quiet back" onclick={back}><span aria-hidden="true">←</span> {libraryView.fromPlayback ? t.close : t.detailBack(libraryView.resultCount)}</button>
     {/if}
     <div class="dest"><PlaylistSource compact /></div>
   </div>

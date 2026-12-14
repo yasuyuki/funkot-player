@@ -2,6 +2,8 @@
   import { openMusicDir } from "../lib/tauri";
   import { store } from "../lib/state.svelte";
   import { toast } from "../lib/toast.svelte";
+  import { libraryView } from "../lib/library-view.svelte";
+  import { tagEditorSession } from "../lib/tag-editor.svelte";
   import { ui } from "../lib/ui.svelte";
   import { i18n } from "../lib/i18n.svelte";
   import { phaseLabel as phaseText } from "../lib/messages";
@@ -135,18 +137,24 @@
       <span class="what">{auditionLabel}</span>
       <button type="button" class="primary" disabled={resumeBusy} onclick={onResumeAutodj}>{t.resumeAction}</button>
     {:else}
-      <div class="now">
-        <div class="line">
+      {#snippet nowInfo()}
+        <span class="line">
           <span class={`badge ${phase}`}>{phaseText(t, phase)}</span>
           <span class="title">{store.nowTitle ?? ""}</span>
-        </div>
-        <div class="line sub">
+        </span>
+        <span class="line sub">
           <span class="artist">{store.nowArtist}</span>
           {#if store.nowTitle}<span class="source">{t.playbackFrom(store.destinationName)}</span>{/if}
           <span class="time">{formatTime(elapsed)} / {formatTime(duration)}</span>
           {#if store.labelingMode}<span class="time">{labelProgress.current} / {labelProgress.total}</span>{/if}
-        </div>
-      </div>
+        </span>
+      {/snippet}
+      {#if nowPath && nowRow && !tagEditorSession.current}
+        <button type="button" class="quiet now" aria-label={`${t.detailHeading}: ${store.nowTitle}`}
+          onclick={() => nowPath && libraryView.openDetail(nowPath, true)}>{@render nowInfo()}</button>
+      {:else}
+        <div class="now">{@render nowInfo()}</div>
+      {/if}
       <div class="track-acts">
         {#if showLogLink}<button type="button" class="quiet link" onclick={() => (ui.logOpen = true)}>{t.showLog}</button>{/if}
         {#if showOpenMusic}<button type="button" class="quiet link" disabled={openMusicBusy} onclick={onOpenMusicDir}>{t.openMusicFolder}</button>{/if}
@@ -174,6 +182,8 @@
 
 <style>
   .playback-bar {
+    -webkit-user-select: none;
+    user-select: none;
     flex: none;
     container-type: inline-size;
     background: var(--color-playback-bar-bg);
@@ -191,10 +201,11 @@
     padding: var(--space-sm) var(--gutter, var(--shell-pad));
   }
   .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  button.now { display: block; padding: 0; border: 0; text-align: start; }
   .now { flex: 1 1 0; min-width: 0; }
   .line { display: flex; align-items: baseline; gap: var(--space-sm); min-width: 0; line-height: 1.3; }
   .title, .artist, .source { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title { font-size: var(--font-size-md); font-weight: 700; -webkit-user-select: none; user-select: none; }
+  .title { font-size: var(--font-size-md); font-weight: 700; }
   .sub { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .artist { flex: 0 1 auto; }
   .source { flex: 0 2 auto; }
@@ -246,7 +257,7 @@
   @container (min-width: 48rem) {
     .inner { flex-wrap: nowrap; }
     .controls { order: -1; flex: 0 1 26rem; }
-    .now { display: flex; align-items: baseline; gap: var(--space-md); }
+    .now, button.now { display: flex; align-items: baseline; gap: var(--space-md); }
     .line { flex: 0 1 auto; }
     .label-toggle { padding-inline: var(--control-pad-inline); text-decoration: underline; }
     .label-toggle .icon { display: none; }

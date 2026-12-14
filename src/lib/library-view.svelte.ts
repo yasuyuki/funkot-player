@@ -23,6 +23,7 @@ let nextId = 1;
 
 class LibraryView {
   query = $state<SearchQuery>(emptyQuery);
+  fromPlayback = $state(false);
   detailPath = $state<string | null>(null);
   /** The row the panel was opened from, for focus on return. */
   originPath = $state<string | null>(null);
@@ -34,12 +35,13 @@ class LibraryView {
   /** The same sentence, once, for screen readers (the visible text is not a live region). */
   announcement = $state("");
 
-  openDetail(path: string): void {
+  openDetail(path: string, fromPlayback = this.fromPlayback): void {
+    this.fromPlayback = fromPlayback;
     if (this.feedback && this.feedback.at !== "row") this.feedback = null;
     this.detailPath = path;
     this.originPath = path;
   }
-  closeDetail(): void { this.detailPath = null; }
+  closeDetail(): void { this.detailPath = null; this.fromPlayback = false; }
 
   show(fb: Omit<Feedback, "id">): void {
     this.feedback = { ...fb, id: nextId++ };
