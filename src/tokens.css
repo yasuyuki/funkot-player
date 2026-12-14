@@ -84,7 +84,7 @@
   --color-tab-active-bg: var(--liner-ink);
   --color-tab-active-text: var(--liner-paper);
   --color-audition-banner-bg: var(--liner-mark-soft);
-  --color-new-arrival-badge-bg: var(--liner-pink);
+  --color-new-arrival-badge-bg: var(--color-mark);
   --color-new-arrival-badge-text: #1d1b4b;
   --color-chip-current-bg: var(--liner-ink);
   --color-chip-current-text: var(--liner-paper);
