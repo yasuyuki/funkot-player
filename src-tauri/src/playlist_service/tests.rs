@@ -467,8 +467,12 @@ fn delayed_started_event_consumes_its_occurrence_without_rolling_current_backwar
     let (first, _) = source.next().unwrap();
     let (second, _) = source.next().unwrap();
     let mut owner = fixture.service.lock().unwrap();
+    assert!(owner.queue_view().2.is_empty());
     owner.started(second);
     owner.observe_started(first, None);
+    let (reserved, pending, in_flight) = owner.queue_view();
+    assert!(reserved.is_none() && pending.is_empty());
+    assert_eq!(in_flight.iter().map(|item| &item.path).collect::<Vec<_>>(), vec![&second_path]);
     assert_eq!(owner.current_index, Some(second));
     assert!(!owner.claims[&first].live);
     assert_eq!(owner.catalog.remaining(&id).unwrap().len(), 0);
@@ -2663,7 +2667,7 @@ fn a_manual_item_the_engine_dropped_unannounced_is_selected_again_after_the_next
     assert_eq!(source.next().map(|(_, path)| path), Some(manual[1].clone()),
         "the dropped manual item plays before any automatic fill");
     let owner = fixture.service.lock().unwrap();
-    let (next, pending, _) = owner.normal_view();
+    let (next, pending, _) = owner.queue_view();
     assert_eq!(next.map(|item| item.path), Some(manual[1].clone()), "the dropped claim is no longer shown as next");
     assert!(pending.is_empty());
     crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);

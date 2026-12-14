@@ -4027,7 +4027,7 @@ fn queue_state(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<Q
     let catalog_revision = source.revision;
     let playlist_store_status = owner.store_status();
     let playlist = owner.active().map(|id|owner.details(id, false)).transpose().map_err(|e| e.code)?;
-    let (reserved, pending, in_flight) = if playlist.is_some() { (None, vec![], vec![]) } else { owner.normal_view() };
+    let (reserved, pending, in_flight) = owner.queue_view();
     drop(owner);
     let auditioning =
         AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);

@@ -267,6 +267,28 @@ test("rename dialog keeps the list it opened for when browse changes", async ({ 
   expect(action).toEqual({ kind: "rename", id: "empty", name: "Renamed other set" });
 });
 
+test("new-arrivals banner excludes the incoming playlist track during a crossfade", async ({ page }) => {
+  const count = await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const arrivals = [1, 2].map((i) => ({ path: "/fixture/music/track-" + i + ".mp3", first_seen: "2026-09-01T00:00:00Z" }));
+    const player = { ...store.player, now_playing: arrivals[0].path };
+    const queue = {
+      ...store.queue,
+      playlist: { ...store.queue.playlist, rows: [] },
+      in_flight: [{ entry_id: "incoming", path: arrivals[1].path, origin: "manual" }],
+    };
+    store.arrivals = arrivals;
+    store.player = player;
+    store.queue = queue;
+    window.__uiFixture.setReply("player_state", player);
+    window.__uiFixture.setReply("queue_state", queue);
+    window.__uiFixture.setReply("list_new_arrivals", arrivals);
+    return store.actionableNewArrivalCount;
+  });
+  expect(count).toBe(0);
+  await expect(page.getByRole("button", { name: /Append .*new track/ })).toHaveCount(0);
+});
+
 test("new-arrivals banner appends only missing tracks to its active playlist", async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
