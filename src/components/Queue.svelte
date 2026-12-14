@@ -5,6 +5,7 @@
   import { i18n } from "../lib/i18n.svelte";
   import { queueErrorMessage } from "../lib/messages";
   import type { QueueItem, PlaylistEntryView } from "../lib/tauri";
+  import { clock } from "../lib/playlist-duration";
   import PlaylistSource from "./PlaylistSource.svelte";
 
   /// In the playlists tab this shows the opened playlist only, without the up-next heading and destination picker.
@@ -20,6 +21,33 @@
   let editor = $derived(store.browsedPlaylist);
   let target = $derived(editor ?? playlist);
   let shownRows = $derived(target?.rows ?? []);
+  let live = $derived(playlist && playlist.id === target?.id ? playlist : null);
+  let remaining = $derived((live ?? target)?.rows.filter((row) =>
+    row.status === "pending" || row.status === "preparing" || row.status === "prepared"
+  ) ?? []);
+  let upcoming = $derived.by(() => {
+    if (!target || !remaining.length) return { secs: 0, unanalyzed: 0 };
+    const summary = store.catalog?.lists.find((list) => list.id === target.id && list.revision === target.revision);
+    if (remaining.length === target.total && summary?.duration) return summary.duration;
+    let secs = 0, unanalyzed = 0;
+    for (const row of remaining) {
+      const length = store.library.get(row.path)?.duration_secs;
+      if (length == null) unanalyzed++;
+      else secs += length;
+    }
+    // Estimate the remaining share of the mix by track length, counting repeated entries separately.
+    if (editor && summary?.duration && !summary.duration.unanalyzed && !unanalyzed) {
+      const total = editor.rows.reduce((sum, row) => sum + (store.library.get(row.path)?.duration_secs ?? NaN), 0);
+      if (total > 0) secs *= summary.duration.secs / total;
+    }
+    return { secs, unanalyzed };
+  });
+  let currentSeconds = $derived.by(() => {
+    const player = store.player;
+    if (!live || live.ended || !player?.now_playing || player.auditioning || remaining.length === live.total) return 0;
+    if (remaining.length && transitionInSecs !== null) return transitionInSecs;
+    return Math.max(0, (player.duration_secs ?? 0) - (player.position_secs ?? 0));
+  });
   let menu = $state(false);
   let menuButton: HTMLButtonElement;
   let dialogElement = $state<HTMLDialogElement | null>(null);
@@ -120,7 +148,7 @@
   <div class="head" class:browsing>{#if browsing}<button type="button" class="quiet back" onclick={() => store.closeBrowsedPlaylist()}>← {t.playlistsHeading}</button>{:else}<h2 class="heading">{t.queueHeading}</h2><PlaylistSource />{/if}<button type="button" class="quiet icon-button menu" bind:this={menuButton} aria-label={t.playlistMenu} aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>{#if menu}<div class="playlist-menu">{#if target}<button type="button" class="quiet" onclick={() => { menu = false; if (editor) store.closeBrowsedPlaylist(); else if (playlist) void store.browsePlaylist(playlist.id); }}>{editor ? t.playlistShowRemaining : t.playlistEditAll}</button>{#if playlist && target.id === playlist.id}<button type="button" class="quiet" onclick={() => void restart()}>{t.playlistRestart}</button>{/if}{#if target.id !== FAVORITES_PLAYLIST_ID}<button type="button" class="quiet" onclick={() => openDialog("rename")}>{t.playlistRename}</button>{/if}<button type="button" class="quiet" onclick={() => void duplicate()}>{t.playlistDuplicate}</button>{#if target.id !== FAVORITES_PLAYLIST_ID}<button type="button" class="danger" onclick={() => openDialog("delete")}>{t.playlistDelete}</button>{/if}{:else}<button type="button" class="quiet" onclick={() => openDialog("save")}>{t.playlistSaveQueue}</button>{/if}</div>{/if}{#if store.catalog && !["ready", "missing"].includes(store.playlistStoreStatus)}<p class="store-warning" role="alert">{store.playlistStoreStatus === "persist_failed" ? t.playlistSaveFailedRetry : t.playlistReadOnly}</p>{/if}</div>
   {#if target}
     {#if editor}<div class="editor-heading"><div><h3>{t.playlistEditing}: {store.playlistName(target.id, target.name)}</h3><p>{t.playlistPlaybackSource}: {playlist ? store.playlistName(playlist.id, playlist.name) : t.playlistNormal} · {t.playlistAllScope} · {t.editImmediate}</p></div><button type="button" class="quiet" onclick={() => store.closeBrowsedPlaylist()}>{t.close}</button></div>{/if}
-    <p class="playlist-count">{target.ended ? t.playlistEnded : t.playlistCount(editor ? target.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").length : target.rows.length, target.total)}{target.skipped ? ` · ${t.playlistSkipped(target.skipped)}` : ""}{#if !editor} · {t.playlistRemainingScope}{/if}</p>
+    <p class="playlist-count">{#if (live ?? target).ended}{t.playlistEnded}{:else}{t.playlistCount(remaining.length, target.total)}{#if target.total > 0} · <span class="remaining-time">{t.playlistTimeLeft(t.playlistDuration(clock(upcoming.secs + currentSeconds), upcoming.unanalyzed))}</span>{/if}{/if}{target.skipped ? ` · ${t.playlistSkipped(target.skipped)}` : ""}{#if !editor} · {t.playlistRemainingScope}{/if}</p>
     {#if shownRows.length === 0}{#if target.ended && target.total > 0}<button type="button" class="quiet" disabled={!store.canPlaylistMutate} onclick={() => void restart(target.id)}>{t.playlistRestart}</button>{:else}<p class="empty">{t.playlistEmpty}</p>{/if}
     {:else}<ul class="list">{#each shownRows as row (row.entry_id)}<li class="row playlist-row" class:selected={selectedPlaylist?.entryId === row.entry_id}><button type="button" class="row-select" disabled={busy} aria-label={t.selectTrackLabel(row.title)} aria-pressed={selectedPlaylist?.entryId === row.entry_id} onclick={() => selectPlaylist(row)}><span class="text"><span class="title">{row.title}</span><span class="artist">{row.artist}</span>{#if editor || row.status === "preparing" || row.status === "prepared"}<span class="row-status">{t.playlistStatus(row.status)}</span>{/if}{#if editor && row.reason}<span class="row-reason">{t.playlistFailureReason(row.reason)}</span>{/if}</span></button></li>{/each}</ul>{/if}
   {:else if items.length === 0}<p class="empty">{t.queueEmpty}</p>

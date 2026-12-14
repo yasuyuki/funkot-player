@@ -124,6 +124,7 @@ export const ja: Messages = {
   playlistNewName: "新しいプレイリスト名",
   playlistCreateUse: "作成して使う",
   playlistCount: (remaining, total) => `残り${remaining} / 全${total}曲`,
+  playlistTimeLeft: (time) => "約" + time,
   playlistDuration: (time, unanalyzed) => (unanalyzed ? `${time}+（未解析${unanalyzed}曲）` : time),
   playlistDurationLabel: (time, unanalyzed) => (unanalyzed ? `つなぎ込みで${time}以上。${unanalyzed}曲は未解析` : `つなぎ込みの再生時間 ${time}`),
   playlistMenu: "プレイリスト操作",

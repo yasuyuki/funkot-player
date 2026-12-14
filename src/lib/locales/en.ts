@@ -124,6 +124,7 @@ export const en = {
   playlistNewName: "New playlist name",
   playlistCreateUse: "Create and use",
   playlistCount: (remaining: number, total: number) => `${remaining} remaining / ${total} total`,
+  playlistTimeLeft: (time: string) => "~" + time,
   playlistDuration: (time: string, unanalyzed: number) => (unanalyzed ? `${time}+ (${unanalyzed} not analyzed)` : time),
   playlistDurationLabel: (time: string, unanalyzed: number) =>
     unanalyzed

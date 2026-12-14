@@ -359,6 +359,28 @@ test("source label and add target stay normal while a stale catalog reply is del
   await expect(add).toBeEnabled();
 });
 
+test("remaining time follows the mix share and countdown, including repeated entries", async ({ page }) => {
+  await openView(page, "queue");
+  const queue = page.locator("section.queue");
+  await queue.getByRole("button", { name: "Playlist actions" }).click();
+  await queue.getByRole("button", { name: "Show and edit all tracks" }).click();
+  await expect(queue.locator(".playlist-row")).toHaveCount(5);
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const total = store.browsedPlaylist.rows.reduce((sum, row) => sum + store.library.get(row.path).duration_secs, 0);
+    store.catalog.lists.find(list => list.id === "night").duration = { secs: total * 0.9, unanalyzed: 0 };
+    window.__uiFixture.setReply("playlist_catalog", store.catalog);
+    window.__uiFixture.setReply("player_state", { ...store.player, phase: "playing", now_playing: store.browsedPlaylist.rows[1].path });
+    window.__uiFixture.setReply("queue_state", { ...store.queue, transition_in_secs: 30 });
+  });
+  await expect(queue.locator(".remaining-time")).toHaveText("~7:42");
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    window.__uiFixture.setReply("queue_state", { ...store.queue, transition_in_secs: 29 });
+  });
+  await expect(queue.locator(".remaining-time")).toHaveText("~7:41");
+});
+
 test("full-list edits use the browsed revision and reload after stale refusal", async ({ page }, testInfo) => {
   await openView(page, "queue");
   const queue = page.locator("section.queue");
