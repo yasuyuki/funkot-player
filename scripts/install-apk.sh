@@ -106,7 +106,9 @@ if [ -z "$HOST_ADB" ]; then
     }
 fi
 
-state=$("$HOST_ADB" -s "$SERIAL" get-state 2>/dev/null | tr -d '\r') || state=
+# adb's own error stays visible: "not found" and an adb this user cannot run
+# (Permission denied) need different fixes.
+state=$("$HOST_ADB" -s "$SERIAL" get-state | tr -d '\r') || state=
 [ "$state" = device ] || {
     echo "the $ROLE device ($MODEL) is not ready over USB (state: ${state:-not attached})" >&2
     echo "connect it with a cable, unlock it and allow USB debugging" >&2

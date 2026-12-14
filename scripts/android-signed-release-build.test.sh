@@ -244,7 +244,7 @@ run_release() {
         FUNKOT_OWNER_PLAYER="$player" \
         FUNKOT_HANDOFF_DIR="$handoff" \
         FUNKOT_APK_DROP="$case_dir/drop/app.apk" \
-        FUNKOT_HOST_ADB="$tmp/bin/adb" \
+        FUNKOT_HOST_ADB="${FUNKOT_TEST_HOST_ADB:-$tmp/bin/adb}" \
         "$player/scripts/android-signed-release.sh" "$@"
 }
 
@@ -369,6 +369,11 @@ role_install_rejects() {
             usb-not-ready)
                 export FUNKOT_TEST_USB_STATE=unauthorized
                 ;;
+            host-adb-not-executable)
+                cp "$tmp/bin/adb" "$case_dir/adb-not-executable"
+                chmod a-x "$case_dir/adb-not-executable"
+                export FUNKOT_TEST_HOST_ADB="$case_dir/adb-not-executable"
+                ;;
         esac
         run_role_install run_release install
     ) > "$case_dir/release.log" 2>&1 || status=$?
@@ -380,6 +385,14 @@ role_install_rejects() {
         fail "$label unexpectedly succeeded"
     }
     [ ! -e "$install_marker" ] || fail "$label reached adb install"
+    # The owner's adb.exe was not executable for their user, and the hidden
+    # error read as "not attached"; adb's own error must reach the log.
+    if [ "$label" = host-adb-not-executable ]; then
+        grep -q 'Permission denied' "$case_dir/release.log" || {
+            cat "$case_dir/release.log" >&2
+            fail "$label hid the adb error"
+        }
+    fi
     echo "PASS install refuses $label"
 }
 
@@ -394,6 +407,7 @@ role_install_rejects actual-serial-unavailable
 role_install_rejects matching-serial-command-fails
 role_install_rejects empty-actual-serial
 role_install_rejects usb-not-ready
+role_install_rejects host-adb-not-executable
 
 refuse_changed_player() {
     mode=$1
