@@ -217,7 +217,15 @@ impl Service {
         };
         Ok(merge_normal_items(canonical, live))
     }
-    pub fn normal_view(&self) -> (Option<QueueItem>, Vec<QueueItem>, Vec<QueueItem>) {
+    pub fn queue_view(&self) -> (Option<QueueItem>, Vec<QueueItem>, Vec<QueueItem>) {
+        if let Some(id) = self.active() {
+            // The incoming track leaves remaining() before the crossfade changes now_playing.
+            let current = self.current_index.and_then(|i| self.claims.get(&i)).filter(|claim| {
+                claim.live && !claim.cancelled && claim.source.as_deref() == Some(id)
+                    && self.catalog.run(id).is_ok_and(|run| run.run_id == claim.run)
+            });
+            return (None, vec![], current.map(|claim| claim.item.clone()).into_iter().collect());
+        }
         let reserved = self.future_claims().into_iter()
             .find(|(_, claim)| claim.source.is_none())
             .map(|(_, claim)| claim.item.clone());
