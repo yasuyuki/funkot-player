@@ -68,9 +68,14 @@ test("shared controls, dense browsing, history and playback retain readable targ
   await capture(page, testInfo, "playing-bar");
   const playing = page.locator(".playback-bar button.now");
   const title = await playing.locator(".title").innerText();
-  await playing.click();
+  const resting = await playing.evaluate(button => getComputedStyle(button).backgroundColor);
+  if (narrow) await playing.tap();
+  else await playing.click();
   await expect(page.locator("#track-detail-title")).toHaveText(title);
-  await page.locator(".track-panel .back").click();
+  if (narrow) {
+    await page.evaluate(() => window.dispatchEvent(new Event("funkot-back", { cancelable: true })));
+    await expect(playing).toHaveCSS("background-color", resting);
+  } else await page.locator(".track-panel .back").click();
   await expect(page.locator("section.history")).toBeVisible();
   await expect(playing).toBeFocused();
   await page.evaluate(() => document.documentElement.style.fontSize = "200%");

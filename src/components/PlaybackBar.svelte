@@ -202,6 +202,9 @@
   }
   .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   button.now { display: block; padding: 0; border: 0; text-align: start; }
+  @media (hover: none) {
+    button.now:hover:not(:active) { background: transparent; }
+  }
   .now { flex: 1 1 0; min-width: 0; }
   .line { display: flex; align-items: baseline; gap: var(--space-sm); min-width: 0; line-height: 1.3; }
   .title, .artist, .source { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
