@@ -233,8 +233,10 @@ cmd_build() {
     chmod 644 "$drop"
     printf 'PLAYER_SHA=%s\nENGINE_SHA=%s\n' "$PLAYER_SHA" "$ENGINE_SHA" > "$drop.identity"
     echo "copied $drop"
-    echo "APK is ready. To verify and install it:"
-    echo "  $handoff/apk.sh install"
+    # The install runs from the agent tree, which reaches the host adb; the
+    # owner's user may be unable to start Windows programs from WSL.
+    echo "APK is ready. From the agent tree, verify and install it with:"
+    echo "  ./scripts/android-signed-release.sh install [role]"
 }
 
 cmd_install() {

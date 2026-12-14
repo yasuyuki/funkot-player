@@ -251,8 +251,12 @@ the owner builds and the APK comes back through a drop directory:
 ./scripts/android-signed-release.sh plan       # next=prepare|build|reuse
 ./scripts/android-signed-release.sh prepare    # this tree, when plan says prepare
 # then the one-liner it prints, as the owner (sync + signed build + handoff)
-./scripts/android-signed-release.sh install [role]  # explicit, separately authorized update over USB
+./scripts/android-signed-release.sh install [role]  # this tree, after the build: explicit, separately authorized update over USB
 ```
+
+The install runs from this tree, not as the owner: the owner only builds.
+This tree reaches the host adb, and the owner's user may be unable to
+start Windows programs from WSL.
 
 `plan` reads `FUNKOT_OWNER_PLAYER` or `owner.path` in the handoff directory.
 It does not fall back to `$HOME/Projects/funkot-player`. A drop whose
