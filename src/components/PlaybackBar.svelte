@@ -194,7 +194,7 @@
   .now { flex: 1 1 0; min-width: 0; }
   .line { display: flex; align-items: baseline; gap: var(--space-sm); min-width: 0; line-height: 1.3; }
   .title, .artist, .source { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title { font-size: var(--font-size-md); font-weight: 700; }
+  .title { font-size: var(--font-size-md); font-weight: 700; -webkit-user-select: none; user-select: none; }
   .sub { font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .artist { flex: 0 1 auto; }
   .source { flex: 0 2 auto; }
