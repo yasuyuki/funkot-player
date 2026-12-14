@@ -286,7 +286,7 @@
     {#if error}<p class="banner error" role="alert">{t.tagError(error)}</p>{/if}
     {#if reloaded}<p class="banner" role="status">{t.tagReloaded}</p>{/if}
     {#if error || changedElsewhere}<button type="button" disabled={busy} onclick={reload}>{reloading ? t.tagReloading : t.tagReload}</button>{/if}
-    <button type="button" class="quiet" disabled={busy} onclick={cancel}>{t.cancelAction}</button>
+    <button type="button" class="quiet" disabled={busy} data-back onclick={cancel}>{t.cancelAction}</button>
     <button type="submit" class="primary save" disabled={busy || readOnly || !diff.length}>{saving ? t.tagSaving : diff.length ? t.tagSaveCount(diff.length) : t.tagSave}</button>
   </div>
 </form>

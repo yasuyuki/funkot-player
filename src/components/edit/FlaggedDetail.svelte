@@ -232,7 +232,7 @@
     <button type="button" class="danger cancel" aria-label={t.cancelAction} disabled={busy} onclick={onCancel}>
       {t.flaggedCancel}
     </button>
-    <button type="button" class="quiet" aria-label={t.backToList} disabled={busy} onclick={goList}>{t.flaggedBack}</button>
+    <button type="button" class="quiet" aria-label={t.backToList} disabled={busy} data-back onclick={goList}>{t.flaggedBack}</button>
   </div>
 </div>
 {/if}

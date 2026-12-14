@@ -17,7 +17,20 @@ class UiStore {
   /// A track whose intro/outro editor the All tracks view opens on arrival.
   barsEditPath = $state<string | null>(null);
 
+  private previous: View[] = [];
+
+  back(): boolean {
+    const view = this.previous.pop();
+    if (!view) return false;
+    this.view = view;
+    this.flaggedDetailKey = null;
+    return true;
+  }
+
   open(view: View): void {
+    if (view !== this.view) {
+      this.previous = view === "library" ? [] : [...this.previous.filter(item => item !== view), this.view];
+    }
     this.view = view;
     this.flaggedDetailKey = null;
   }
