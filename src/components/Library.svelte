@@ -425,14 +425,14 @@
   .empty-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
   .set-music, .open-music { width: auto; }
 
-  .list { list-style: none; margin: 0; padding: 0; }
+  .list { list-style: none; margin: 0 calc(-1 * var(--space-sm)); padding: 0; }
 
   /* Two lines: the title runs up to +, then artist with year and length in their columns. */
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-xs) var(--space-md);
+    gap: var(--space-xs);
     min-height: var(--row-min);
     box-sizing: border-box;
     padding: 1px 0;

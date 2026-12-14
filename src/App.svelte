@@ -273,7 +273,11 @@
   .panes[hidden] { display: none; }
   .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); position: relative; }
   .pane { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .pane.library { padding-right: var(--gutter); }
+  .pane.library {
+    margin-left: calc(-1 * var(--space-sm));
+    padding-left: var(--space-sm);
+    padding-right: var(--gutter);
+  }
   .pane.dock { display: none; }
   .split { display: none; }
 
