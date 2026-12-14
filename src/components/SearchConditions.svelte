@@ -121,7 +121,7 @@
     <div class="sheet-head">
       <h3 id="search-sheet-title" tabindex="-1">{t.sheetTitle(all.length, pausedCount)}</h3>
       <span class="count">{t.searchTracks(resultCount)}</span>
-      <button type="button" class="quiet icon-button" aria-label={t.sheetClose} title={t.sheetClose} onclick={() => closeSheet(false)}>×</button>
+      <button type="button" class="quiet icon-button" aria-label={t.sheetClose} title={t.sheetClose} data-back onclick={() => closeSheet(false)}>×</button>
     </div>
     <p class="sentence">{sentence(t, q)}</p>
     <NearFeedback at="sheet" />

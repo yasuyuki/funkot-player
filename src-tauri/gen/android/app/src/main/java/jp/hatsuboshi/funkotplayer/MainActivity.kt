@@ -17,6 +17,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
+  private var playerView: WebView? = null
   private var statusTopScript: ScriptHandler? = null
 
   // env(safe-area-inset-top) is the whole status bar, but some bars (the HiBy
@@ -27,6 +28,7 @@ class MainActivity : TauriActivity() {
   // goes to CSS as --status-top (see tokens.css), on every document and on
   // the current one, and the WebView still gets the insets for env().
   override fun onWebViewCreate(webView: WebView) {
+    playerView = webView
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
       val cutout = insets.displayCutout?.safeInsetTop ?: 0
@@ -57,7 +59,14 @@ class MainActivity : TauriActivity() {
       this,
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-          moveTaskToBack(true)
+          val view = playerView
+          if (view == null) {
+            moveTaskToBack(true)
+            return
+          }
+          view.evaluateJavascript("window.dispatchEvent(new Event('funkot-back', { cancelable: true }))") { unhandled ->
+            if (unhandled == "true" && !isFinishing && !isDestroyed) moveTaskToBack(true)
+          }
         }
       },
     )

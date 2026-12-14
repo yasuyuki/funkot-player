@@ -47,6 +47,32 @@
   function splitMove(e: PointerEvent) { if (drag) setPanel(drag.width + drag.x - e.clientX); }
 
   const tabLabel = (view: View) => (view === "library" ? t.libraryHeading : view === "queue" ? t.queueHeading : t.playlistsHeading);
+  function androidBack(event: Event) {
+    const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .find(element => element.getClientRects().length);
+    const dialog = document.querySelector("dialog[open]");
+    if (dialog) {
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    } else if (ui.menuOpen) {
+      ui.menuOpen = false;
+    } else if (ui.logOpen) {
+      ui.logOpen = false;
+    } else if (visible('[role="menu"], .playlist-menu, .picker, .card-editor, .chip-row')) {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    } else {
+      const close = visible("[data-back]") ?? visible(".track-panel .back") ?? visible(".library .select[aria-pressed=true]");
+      if (close) close.click();
+      else if ((ui.view === "playlists" || ui.view === "queue") && store.browsedPlaylist) store.closeBrowsedPlaylist();
+      else if (!ui.back()) return;
+    }
+    event.preventDefault();
+  }
+
+  $effect(() => {
+    window.addEventListener("funkot-back", androidBack);
+    return () => window.removeEventListener("funkot-back", androidBack);
+  });
+
   function openTab(view: View) {
     // The queue tab is the playing order; a playlist opened for editing belongs to the playlists tab.
     if (view === "queue") store.closeBrowsedPlaylist();

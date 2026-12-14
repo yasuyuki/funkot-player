@@ -738,3 +738,26 @@ test("playlist names show their on-air length, marked as a floor while tracks ar
   await expect(night.locator("small")).toHaveText("2 remaining / 5 total · 1:00+ (2 not analyzed)");
   await expect(host.locator(".source .duration")).toHaveAttribute("title", "Plays for at least 1:00; 2 tracks are not analyzed yet");
 });
+
+test("Android Back dismisses one layer before returning through visited screens", async ({ page }) => {
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("funkot-back", { cancelable: true })));
+  await page.locator(".library .row-open").first().click();
+  await expect(page.locator(".track-panel")).toBeVisible();
+  expect(await back()).toBe(false);
+  await expect(page.locator(".track-panel")).toBeHidden();
+  await openView(page, "queue");
+  await openView(page, "playlists");
+  await page.locator(".open-list").filter({ hasText: "Night set" }).click();
+  const menu = page.getByRole("button", { name: "Playlist actions" });
+  await menu.click();
+  expect(await back()).toBe(false);
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  expect(await back()).toBe(false);
+  await expect(menu).toBeHidden();
+  await expect(page.locator(".open-list").first()).toBeVisible();
+  expect(await back()).toBe(false);
+  await expect(page.getByRole("tab", { name: "Up next" })).toHaveAttribute("aria-selected", "true");
+  expect(await back()).toBe(false);
+  await expect(page.locator(".library .row-open").first()).toBeVisible();
+  expect(await back()).toBe(true);
+});
