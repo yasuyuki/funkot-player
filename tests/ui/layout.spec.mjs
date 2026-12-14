@@ -63,6 +63,7 @@ test("shared controls, dense browsing, history and playback retain readable targ
     await button.click({ trial: true });
   }
   expect(await controlIssues(page, ".playback-bar")).toEqual([]);
+  await expect(page.locator(".playback-bar .title")).toHaveCSS("user-select", "none");
   await capture(page, testInfo, "playing-bar");
   await page.evaluate(() => document.documentElement.style.fontSize = "200%");
   expect(await controlIssues(page, ".playback-bar")).toEqual([]);
