@@ -118,4 +118,11 @@ const ipc: TauriIpc = {
   async listen() { return () => {}; },
 };
 installIpcForTesting(ipc);
+const initialView = new URLSearchParams(location.search).get("view");
+if (initialView) {
+  const { ui, TAB_VIEWS } = await import("../../src/lib/ui.svelte");
+  const views = [...TAB_VIEWS, "history", "flags", "all"] as const;
+  const view = views.find((candidate) => candidate === initialView);
+  if (view) ui.open(view);
+}
 await import("../../src/main");

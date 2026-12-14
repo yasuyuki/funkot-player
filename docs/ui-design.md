@@ -157,8 +157,18 @@ fixed IPC replies, date, locale, timezone and viewports; no Tauri process, audio
 user files, keys or service is needed. Unknown commands fail visibly. The fixture also exercises
 mutation requests, failures and delayed replies through the real frontend.
 Those assertions establish payload and screen state, not native persistence,
-real audio, or WebView soft-keyboard acceptance. For interactive inspection,
-`npm run dev` serves `/tests/ui/`; the production build still uses the normal root entry.
+real audio, or WebView soft-keyboard acceptance.
+
+Run `npm run dev:ui` to open the fixture in a browser without compiling Rust.
+Save a CSS or Svelte edit to see Vite update the running page. Bookmark
+`/tests/ui/?view=queue` to start on Up next even after a full reload.
+Other starting views are `library` (default), `playlists`, `history`, `flags`
+and `all`. A reload resets transient edits and synthetic data.
+
+For native IPC, run `npm run tauri -- dev` from the configured player checkout.
+It starts its own Vite server on port 1420, so stop the browser preview first.
+The same server also serves `/tests/ui/`. A packaged debug build embeds the
+frontend and does not follow source edits.
 
 `artifacts/ui-review/report/index.html` links to captures under
 `artifacts/ui-review/results/`. Keep evidence outside Git by default and link the
