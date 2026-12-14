@@ -234,6 +234,38 @@ Everything runs in the container, so the host needs only Docker.
 ./dev.sh npx tauri android build --debug --target aarch64
 ```
 
+### USB hot reload on Android (arm64)
+
+Build once in the development container after installing npm dependencies.
+
+```sh
+./dev.sh npm run build:android:usb
+```
+
+Install the verified `Funkot-Dev.apk` from
+`src-tauri/gen/android/app/build/outputs/apk/universal/debug/` on one USB-connected
+device with debugging enabled. The build checks for application ID
+`jp.hatsuboshi.funkotplayer.dev` before naming the APK. The regular debug build
+uses the production ID.
+
+On the computer connected to the phone, run these commands from the player
+checkout with host npm dependencies and Android platform-tools installed.
+
+```sh
+adb -d install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/Funkot-Dev.apk
+npm run dev:usb
+```
+
+Funkot Dev has its own library, permissions and settings. The command starts
+Vite on 127.0.0.1, forwards port 1420 over USB for both HTTP and hot updates,
+and launches only Funkot Dev. Stop any other Vite server on that port first.
+Save CSS or Svelte edits to update the WebView. Rebuild and reinstall for
+native changes. Press Enter before unplugging to stop the development app
+and remove the forwarding rule. Use this APK only with a trusted development
+server. It expects a live server and has no offline UI.
+
+### Release
+
 Release (signed; needs `src-tauri/gen/android/keystore.properties` +
 `.secrets/upload-keystore.jks`, both gitignored):
 
