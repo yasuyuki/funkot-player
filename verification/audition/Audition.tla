@@ -94,7 +94,7 @@ EndPreparing(r) ==
 
 PressResume ==
     /\ rpc = "idle"
-    /\ BannerShown                      \* PlaybackBar.svelte:134 | {#if auditioning}
+    /\ BannerShown                      \* PlaybackBar.svelte:136 | {#if auditioning}
     /\ IF Serialize THEN ~LockHeld      \* lib.rs:3350 | let _audition = try_audition_lock()?;
                     ELSE ~preparing     \* the pre-#115 AUDITION_PREPARING guard
     /\ rpc' = "checked"
