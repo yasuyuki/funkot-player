@@ -3,7 +3,7 @@
 #   FUNKOT_HANDOFF_DIR  Windows-visible dir (bundle + apk.sh + owner.path)
 #   FUNKOT_APK_DROP     signed APK destination
 #   FUNKOT_OWNER_PLAYER owner funkot-player checkout, else handoff owner.path
-#   FUNKOT_ADB_ADDR     adb selector (skip model search)
+#   FUNKOT_ADB_ADDR     wireless ip:port; install uses USB unless this is set
 set -eu
 
 EXPECTED_CERT_SHA256=b02a1ea592bb55da0502c37fa9d6d26870e05d2fd3b6ab79d8aad1c56a01a9e3
@@ -50,7 +50,7 @@ require_official_core() {
 usage() {
     echo "usage: $0 prepare|build|install|pair|connect|status|plan|owner-set [args]" >&2
     echo "  build                               signed build and handoff only; no device access" >&2
-    echo "  install                             verify certificate and install on adb" >&2
+    echo "  install [device-role]               verify certificate and install over USB (role default: release)" >&2
     echo "  pair <ip> <pair-port> <code> [connect-port]" >&2
     echo "  connect <ip:port>" >&2
     echo "  owner-set [path]" >&2
@@ -154,8 +154,9 @@ verify_cert() {
 install_apk() {
     player=$1
     apk=$2
+    role=$3
     verify_cert "$player" "$apk"
-    (CDPATH= cd "$player" && ./scripts/install-apk.sh release)
+    (CDPATH= cd "$player" && ./scripts/install-apk.sh release "$role")
 }
 
 cmd_prepare() {
@@ -232,11 +233,15 @@ cmd_build() {
     chmod 644 "$drop"
     printf 'PLAYER_SHA=%s\nENGINE_SHA=%s\n' "$PLAYER_SHA" "$ENGINE_SHA" > "$drop.identity"
     echo "copied $drop"
-    echo "APK is ready. To verify and install it:"
-    echo "  $handoff/apk.sh install"
+    # The install runs from the agent tree, which reaches the host adb; the
+    # owner's user may be unable to start Windows programs from WSL.
+    echo "APK is ready. From the agent tree, verify and install it with:"
+    echo "  ./scripts/android-signed-release.sh install [role]"
 }
 
 cmd_install() {
+    [ "$#" -le 1 ] || die "usage: $0 install [device-role]"
+    role=${1:-release}
     drop=$(drop_apk)
     if [ "$(id -un)" = "funkot-agent" ]; then
         player=$(player_root)
@@ -253,7 +258,7 @@ cmd_install() {
             cp -f "$drop" "$player/$APK_REL"
         fi
     fi
-    install_apk "$player" "$APK_REL"
+    install_apk "$player" "$APK_REL" "$role"
 }
 
 cmd_pair() {

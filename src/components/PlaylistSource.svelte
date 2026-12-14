@@ -69,10 +69,12 @@
   .destination { color: var(--color-text-dim); font-size: var(--font-size-sm); white-space: nowrap; }
   .picker { box-sizing: border-box; position: absolute; z-index: 20; top: calc(100% + var(--space-sm)); right: 0; min-width: min(22rem, 95vw); max-height: min(65vh, 32rem); overflow: auto; padding: var(--space-sm); background: var(--color-menu-bg); border: 1.5px solid var(--color-menu-border); border-radius: var(--radius-field); box-shadow: 4px 4px 0 var(--color-ink-pink); }
   .picker > button, .picker input, .picker form { width: 100%; margin: 0 0 var(--space-sm); }
-  .picker > button, .list-row > button:first-child { text-align: left; display: flex; justify-content: space-between; gap: var(--space-md); }
+  /* A name may wrap to several lines, so a choice is a rounded box rather than a pill. */
+  .picker > button, .list-row > button:first-child { text-align: left; display: flex; justify-content: space-between; gap: var(--space-md); border-radius: var(--radius-field); }
   .picker > button.active, .list-row > button.active { outline: 2px solid var(--color-accent-bg); }
   .list-row { display: flex; gap: var(--space-sm); margin-bottom: var(--space-sm); }.list-row > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }.list-name { display: block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }.picker .list-row > .view { width: auto; white-space: nowrap; }
   small { color: var(--color-text-dim); white-space: nowrap; }
+  .list-row small { white-space: normal; }
   .duration { flex: 0 0 auto; font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
   .picker form { display: flex; gap: var(--space-sm); margin: 0; } .picker form button { width: auto; flex: 0 0 auto; }
   @media (max-width: 47.99rem) {

@@ -38,6 +38,8 @@
   .kicker { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .kicker > span:first-child { font-weight: 700; color: var(--color-text); }
   .target { border-left: 3px solid var(--color-accent-bg); padding-left: var(--space-sm); }
+  /* The picker is wider than the dock by default; here it takes the dock's width so the pane does not clip it. */
+  .target :global(.picker) { left: 0; right: 0; min-width: 0; }
   .target :global(.choose) { font-weight: 700; white-space: normal; text-align: start; overflow-wrap: anywhere; }
   .counts { margin: 0; font-size: var(--font-size-sm); color: var(--color-text-dim); }
   .tail-heading { margin: var(--space-md) 0 0; font-size: var(--font-size-sm); font-weight: 700; }

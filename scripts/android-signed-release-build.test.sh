@@ -78,17 +78,19 @@ printf '%s\n' "$*" >> "$FUNKOT_TEST_ADB_DEVICE_CALLS"
 [ "${FUNKOT_TEST_ROLE_REGISTERED:-1}" = 1 ] || exit 1
 case "${1:-}" in
     --model)
-        [ "${2:-}" = release ] || exit 1
-        printf '%s\n' Pixel_10_Pro
+        case "${2:-}" in
+            release) printf '%s\n' Pixel_10_Pro ;;
+            r4) printf '%s\n' R4 ;;
+            *) exit 1 ;;
+        esac
         ;;
     --serial)
-        [ "${2:-}" = release ] || exit 1
         [ "${FUNKOT_TEST_EXPECTED_SERIAL_STATUS:-ok}" = ok ] || exit 1
-        printf '%s\n' "${FUNKOT_TEST_EXPECTED_SERIAL-release-serial}"
-        ;;
-    release)
-        [ "${FUNKOT_TEST_ROLE_RESOLVABLE:-1}" = 1 ] || exit 1
-        printf '%s\n' "${FUNKOT_TEST_ROLE_ADDR:-10.0.0.9:5555}"
+        case "${2:-}" in
+            release) printf '%s\n' "${FUNKOT_TEST_EXPECTED_SERIAL-release-serial}" ;;
+            r4) printf '%s\n' r4-serial ;;
+            *) exit 1 ;;
+        esac
         ;;
     *)
         exit 1
@@ -105,17 +107,18 @@ case "${1:-}" in
     connect)
         exit 0
         ;;
-    devices)
-        printf '%s\n' \
-            '10.0.0.2:5555 device product:wrong model:Pixel_10_Pro' \
-            '10.0.0.9:5555 device product:release model:Pixel_10_Pro'
-        exit 0
-        ;;
 esac
 [ "${1:-}" = -s ] || exit 1
 addr=$2
 shift 2
+case "$addr" in
+    10.0.0.9:5555) device_serial=release-serial ;;
+    *) device_serial=$addr ;;
+esac
 case "${1:-}" in
+    get-state)
+        printf '%s\n' "${FUNKOT_TEST_USB_STATE:-device}"
+        ;;
     shell)
         case "${2:-}" in
             getprop)
@@ -126,11 +129,11 @@ case "${1:-}" in
                                 exit 1
                                 ;;
                             matching-output-fails)
-                                printf '%s\n' "${FUNKOT_TEST_ACTUAL_SERIAL-release-serial}"
+                                printf '%s\n' "${FUNKOT_TEST_ACTUAL_SERIAL-$device_serial}"
                                 exit 1
                                 ;;
                         esac
-                        printf '%s\n' "${FUNKOT_TEST_ACTUAL_SERIAL-release-serial}"
+                        printf '%s\n' "${FUNKOT_TEST_ACTUAL_SERIAL-$device_serial}"
                         ;;
                     ro.product.model)
                         printf '%s\n' Pixel_10_Pro
@@ -241,6 +244,7 @@ run_release() {
         FUNKOT_OWNER_PLAYER="$player" \
         FUNKOT_HANDOFF_DIR="$handoff" \
         FUNKOT_APK_DROP="$case_dir/drop/app.apk" \
+        FUNKOT_HOST_ADB="${FUNKOT_TEST_HOST_ADB:-$tmp/bin/adb}" \
         "$player/scripts/android-signed-release.sh" "$@"
 }
 
@@ -265,8 +269,10 @@ must_have "^ENGINE_SHA=$engine_sha$" "$case_dir/drop/app.apk.identity" 'build di
 run_release install
 must_have '^sh ' "$calls" 'install did not verify the APK certificate'
 must_not_have '^adb ' "$calls" 'install bypassed the role-aware installer'
-must_have '^release$' "$adb_device_calls" 'install did not resolve the release role'
-must_have '^-s 10.0.0.9:5555 install -r ' "$adb_calls" 'install did not use the release role address'
+must_have '^--serial release$' "$adb_device_calls" 'install did not resolve the release role'
+must_not_have '^release$' "$adb_device_calls" 'install searched for the device over wireless debugging'
+must_not_have '^connect ' "$adb_calls" 'install connected over wireless debugging'
+must_have '^-s release-serial install -r ' "$adb_calls" 'install did not use the release role serial over USB'
 
 : > "$calls"
 if FUNKOT_TEST_CERT=invalid run_release install >/dev/null 2>"$tmp/invalid-cert.err"; then
@@ -302,11 +308,34 @@ role_install_accepts_matching_serial() {
         cat "$case_dir/release.log" >&2
         fail 'matching release serial did not install'
     }
-    [ "$(cat "$install_addr")" = 10.0.0.9:5555 ] ||
+    [ "$(cat "$install_addr")" = release-serial ] ||
         fail "matching role installed on $(cat "$install_addr") instead of the release device"
-    must_have '^release$' "$case_dir/adb-device-calls" 'install did not resolve the release role'
-    must_not_have '^adb devices -l$' "$calls" 'install selected the first matching model instead of the release role'
-    echo 'PASS install uses the release role serial instead of the first matching model'
+    must_not_have '^connect ' "$case_dir/adb-calls" 'install used wireless debugging without an address'
+    echo 'PASS install uses the release role serial over USB'
+}
+
+role_install_accepts_named_role() {
+    role_install_fixture named-role
+    run_role_install run_release install r4 > "$case_dir/release.log" 2>&1 || {
+        cat "$case_dir/release.log" >&2
+        fail 'install r4 failed'
+    }
+    [ "$(cat "$install_addr")" = r4-serial ] ||
+        fail "install r4 installed on $(cat "$install_addr")"
+    must_have '^--serial r4$' "$case_dir/adb-device-calls" 'install r4 did not resolve the r4 role'
+    echo 'PASS install puts the release APK on another release-signed role'
+}
+
+role_install_accepts_explicit_address() {
+    role_install_fixture explicit-address
+    FUNKOT_ADB_ADDR=10.0.0.9:5555 run_role_install run_release install > "$case_dir/release.log" 2>&1 || {
+        cat "$case_dir/release.log" >&2
+        fail 'install with an explicit address failed'
+    }
+    [ "$(cat "$install_addr")" = 10.0.0.9:5555 ] ||
+        fail "explicit address installed on $(cat "$install_addr")"
+    must_have '^connect 10.0.0.9:5555$' "$case_dir/adb-calls" 'explicit address did not connect over wireless debugging'
+    echo 'PASS install uses wireless debugging only for an explicit address'
 }
 
 role_install_rejects() {
@@ -337,8 +366,13 @@ role_install_rejects() {
             empty-actual-serial)
                 export FUNKOT_TEST_ACTUAL_SERIAL=
                 ;;
-            ambiguous-role-candidates)
-                export FUNKOT_TEST_ROLE_RESOLVABLE=0
+            usb-not-ready)
+                export FUNKOT_TEST_USB_STATE=unauthorized
+                ;;
+            host-adb-not-executable)
+                cp "$tmp/bin/adb" "$case_dir/adb-not-executable"
+                chmod a-x "$case_dir/adb-not-executable"
+                export FUNKOT_TEST_HOST_ADB="$case_dir/adb-not-executable"
                 ;;
         esac
         run_role_install run_release install
@@ -351,10 +385,20 @@ role_install_rejects() {
         fail "$label unexpectedly succeeded"
     }
     [ ! -e "$install_marker" ] || fail "$label reached adb install"
+    # The owner's adb.exe was not executable for their user, and the hidden
+    # error read as "not attached"; adb's own error must reach the log.
+    if [ "$label" = host-adb-not-executable ]; then
+        grep -q 'Permission denied' "$case_dir/release.log" || {
+            cat "$case_dir/release.log" >&2
+            fail "$label hid the adb error"
+        }
+    fi
     echo "PASS install refuses $label"
 }
 
 role_install_accepts_matching_serial
+role_install_accepts_named_role
+role_install_accepts_explicit_address
 role_install_rejects direct-address-mismatch
 role_install_rejects unregistered-role
 role_install_rejects expected-serial-unavailable
@@ -362,7 +406,8 @@ role_install_rejects empty-expected-serial
 role_install_rejects actual-serial-unavailable
 role_install_rejects matching-serial-command-fails
 role_install_rejects empty-actual-serial
-role_install_rejects ambiguous-role-candidates
+role_install_rejects usb-not-ready
+role_install_rejects host-adb-not-executable
 
 refuse_changed_player() {
     mode=$1

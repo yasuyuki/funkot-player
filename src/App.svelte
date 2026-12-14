@@ -201,7 +201,7 @@
     align-items: center;
     gap: var(--space-lg);
     padding: 0 var(--shell-pad) 0 var(--gutter);
-    min-height: 3.5rem;
+    min-height: var(--control-target);
   }
   .mark { font-family: var(--font-display); font-size: 1.5rem; line-height: 1; letter-spacing: -1px; flex: none; }
   .mark span:first-child { color: var(--color-ink-pink); }
@@ -228,7 +228,6 @@
   .main.android { --track-title-size: 1rem; }
   .main {
     --track-title-size: 1.15rem;
-    --track-row-height: calc(var(--row-min) + 1rem);
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -237,7 +236,6 @@
   .main.fill { display: flex; flex-direction: column; overflow: hidden; padding-right: 0; }
 
   @container shell not (min-width: 48rem) {
-    .top, .main { --gutter: 1rem; }
     .top { gap: var(--space-sm); }
     .tabs { gap: 0; }
     .tab { padding-inline: var(--space-sm); }

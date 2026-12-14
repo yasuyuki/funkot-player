@@ -217,6 +217,20 @@ def invalidate(target, keys):
                     shutil.rmtree(fp)
 
 
+def frontend_outputs(roots):
+    # Tauri's beforeBuildCommand rebuilds the frontend inside the guarded
+    # command, and the app crate embeds that output, so Cargo lists it as an
+    # input. The command writing it is not a concurrent source edit.
+    outputs = []
+    for root in roots:
+        try:
+            dist = json.loads((root / 'tauri.conf.json').read_text())['build']['frontendDist']
+        except (FileNotFoundError, KeyError, TypeError):
+            continue
+        outputs.append((root / dist).resolve())
+    return outputs
+
+
 def run(argv, stats):
     roots = []
     while argv[:1] == ['--source-root']:
@@ -270,7 +284,9 @@ def run(argv, stats):
         after_units = units(target, roots)
         after_names = {name for unit in after_units.values() for name in unit['inputs']}
         after = stats.read(after_names | watched)
-        if any(before[name] != after[name] for name in watched):
+        generated = frontend_outputs(roots)
+        if any(before[name] != after[name] for name in watched
+               if not any(inside(Path(name), output) for output in generated)):
             invalidate(target, set(after_units))
             raise ValueError('source input changed during the command; local units were invalidated')
         trusted = {}

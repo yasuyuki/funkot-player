@@ -251,16 +251,21 @@ the owner builds and the APK comes back through a drop directory:
 ./scripts/android-signed-release.sh plan       # next=prepare|build|reuse
 ./scripts/android-signed-release.sh prepare    # this tree, when plan says prepare
 # then the one-liner it prints, as the owner (sync + signed build + handoff)
-./scripts/android-signed-release.sh install    # explicit, separately authorized device update
+./scripts/android-signed-release.sh install [role]  # this tree, after the build: explicit, separately authorized update over USB
 ```
+
+The install runs from this tree, not as the owner: the owner only builds.
+This tree reaches the host adb, and the owner's user may be unable to
+start Windows programs from WSL.
 
 `plan` reads `FUNKOT_OWNER_PLAYER` or `owner.path` in the handoff directory.
 It does not fall back to `$HOME/Projects/funkot-player`. A drop whose
 `.identity` matches `p.meta` is `next=reuse`. Pairing is `apk.sh pair` as the
-owner. There is no host `adb` on the agent machine.
+owner, and only wireless debugging needs it.
 
-Pairing is still a phone-in-hand step (`pair` / `connect` subcommands). The
-release key fingerprint is checked before `adb install -r`.
+`install` reaches the device over USB through the host adb, as
+`install-apk.sh` does. The release key fingerprint is checked before
+`adb install -r`.
 
 ### Invariant checks
 
@@ -318,27 +323,27 @@ blocked by Smart App Control.
 Review assets on the draft, then **Publish release** (Android). Submit MSIX via
 Partner Center separately.
 
-Install and run on a device over wireless debugging. Development uses two
-phones, one per role: `debug` and `release` are signed with different keys, so
-installing one over the other fails and forces a data-wiping `adb uninstall`.
+Install and run on a device over a USB cable. `debug` and `release` APKs are
+signed with different keys, so installing one over the other fails and forces a
+data-wiping `adb uninstall`. Each device therefore has a role, and a role takes
+one kind of APK.
 
-Devices are addressed by role, never by address. Which phone fills which role
+Devices are addressed by role, never by address. Which device fills which role
 is a property of your machine, so it is configured there rather than in this
-repository — see `adb-device`, which finds whatever IP and port wireless
-debugging is using today and verifies the device's serial before handing it
-back:
+repository — see `adb-device`. `install-apk.sh` takes the APK kind and, when
+the device's role is not named the same, the role; it finds the role's serial
+on the host adb's USB list (`adb.exe` under WSL, else `adb`;
+`$FUNKOT_HOST_ADB` overrides) and reads the serial back before installing:
 
 ```sh
-adb-device                                            # roles, and where they are
-ADDR=$(adb-device debug)
-ADB=1 ./dev.sh adb -s "$ADDR" logcat -s funkot
-./scripts/install-apk.sh debug                        # finds the phone itself
-./scripts/install-apk.sh release
+./scripts/install-apk.sh debug                        # debug APK on the debug device
+./scripts/install-apk.sh release                      # release APK on the release device
+./scripts/install-apk.sh release r4                   # release APK on another release-signed role
 ```
 
-`install-apk.sh` refuses to install unless the serial it finds matches the role
-you asked for. Pass an address only to override the search
-(`./scripts/install-apk.sh debug <ip>:<port>`, or `$FUNKOT_ADB_ADDR`).
+It refuses to install unless the serial it reads matches the role you asked
+for. Wireless debugging is used only when you name an address:
+`FUNKOT_ADB_ADDR=<ip:port> ./scripts/install-apk.sh debug`.
 
 Pairing is the one step that still needs the phone in your hand — the code and
 the pairing port are only on its Wireless debugging screen, and the pairing

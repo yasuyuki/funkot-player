@@ -155,6 +155,24 @@ def main():
         run(a, build=2, label='build-script-source-metadata-identical-mutant')
         preserve_metadata(build_script, build_source)
         run(a, label='build-script-source-restored')
+        # Tauri rebuilds the frontend inside the guarded command and the app
+        # embeds it (#203): that rewrite must pass and be trusted next time,
+        # while a source edit during the command is still rejected.
+        f = fixture('frontend')
+        (f / 'dist').mkdir()
+        (f / 'dist/value').write_text('1\n')
+        (f / 'src-tauri/tauri.conf.json').write_text('{"build":{"frontendDist":"../dist"}}\n')
+        frontend_build = f / 'src-tauri/build.rs'
+        frontend_build.write_text(frontend_build.read_text().replace('../build-input', '../dist'))
+        run(f, label='frontend-baseline')
+        test = 'cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture'
+        rebuilt = command([str(f / 'dev.sh'), 'sh', '-c', "printf '1 \\n' > dist/value && " + test], env=env)
+        output = rebuilt.stdout + rebuilt.stderr
+        assert rebuilt.returncode == 0 and 'player=1 core=1 build=1' in output, output
+        assert not any('Compiling attribution_fixture ' in line for line in run(f, label='frontend-rewrite-trusted')), records[-1]
+        edited = command([str(f / 'dev.sh'), 'sh', '-c', "printf '// edit\\n' >> src-tauri/src/lib.rs && " + test], env=env)
+        output = edited.stdout + edited.stderr
+        assert edited.returncode == 2 and 'source input changed during the command' in output, output
         c = fixture('collision/a_b')
         d = fixture('collision/a/b', 2)
         for path in [c, d, c]:

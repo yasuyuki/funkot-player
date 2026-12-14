@@ -41,6 +41,8 @@
     play: "M8 5v14l11-7z",
     pause: "M6 5h4v14H6zM14 5h4v14h-4z",
     next: "M5 6l9 6-9 6zM16 6h3v12h-3z",
+    funkot: "M12 3v10.55A4 4 0 1 0 14 17V7h4V3z",
+    notFunkot: "M4.27 3 3 4.27l9 9v.28A4 4 0 1 0 14 17v-1.73L19.73 21 21 19.73zM14 7h4V3h-6v5.18l2 2z",
   };
   let primaryIcon = $derived(mode === "pause" ? icons.pause : icons.play);
   let primaryName = $derived(mode === "pause" ? t.pauseLabel : mode === "resume" ? t.resumeLabel : t.start);
@@ -149,7 +151,7 @@
         {#if showLogLink}<button type="button" class="quiet link" onclick={() => (ui.logOpen = true)}>{t.showLog}</button>{/if}
         {#if showOpenMusic}<button type="button" class="quiet link" disabled={openMusicBusy} onclick={onOpenMusicDir}>{t.openMusicFolder}</button>{/if}
         {#if nowRow && shownFunkot !== null}
-          <button type="button" class="quiet link" disabled={labelBusy} onclick={onToggleLabel}>{shownFunkot ? t.funkot : t.notFunkot}</button>
+          <button type="button" class="quiet label-toggle" disabled={labelBusy} onclick={onToggleLabel} title={shownFunkot ? t.funkot : t.notFunkot}>{@render icon(shownFunkot ? icons.funkot : icons.notFunkot)}<span class="label-text">{shownFunkot ? t.funkot : t.notFunkot}</span></button>
         {/if}
         {#if nowRow}<FavoriteButton path={nowRow.path} contentHash={nowRow.content_hash} title={nowRow.title} />{/if}
       </div>
@@ -207,6 +209,9 @@
   .badge.disconnected { color: var(--color-status-disconnected); }
   .track-acts { flex: none; display: flex; align-items: center; gap: var(--space-xs); }
   .link { text-decoration: underline; }
+  /* Narrow: the Funkot label is an icon whose name is the hidden text. Wide: the text itself. */
+  .label-toggle { padding-inline: 0; }
+  .label-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .controls { flex: 1 0 100%; display: flex; gap: var(--space-sm); min-width: 0; }
   .play {
     flex: 0 0 auto;
@@ -243,5 +248,8 @@
     .controls { order: -1; flex: 0 1 26rem; }
     .now { display: flex; align-items: baseline; gap: var(--space-md); }
     .line { flex: 0 1 auto; }
+    .label-toggle { padding-inline: var(--control-pad-inline); text-decoration: underline; }
+    .label-toggle .icon { display: none; }
+    .label-text { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   }
 </style>

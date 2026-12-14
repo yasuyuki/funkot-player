@@ -307,7 +307,10 @@
   }
   .menu-btn {
     width: auto;
+    background: transparent;
+    border-color: transparent;
   }
+  .menu-btn:hover:not(:disabled), .menu-btn[aria-expanded="true"] { background: var(--color-hover-bg); border-color: transparent; }
   .menu {
     position: absolute;
     right: 0;
