@@ -64,7 +64,6 @@
     {#if browsed === null}
       <p class="empty">{t.playlistsPick}</p>
     {:else}
-      <button type="button" class="quiet back" onclick={() => store.closeBrowsedPlaylist()}>← {t.playlistsHeading}</button>
       <Queue browsing />
     {/if}
   </section>
@@ -85,10 +84,8 @@
   .create { display: flex; gap: var(--space-sm); margin-top: var(--space-md); }
   .create input { flex: 1; min-width: 0; }
   .empty { margin: 0; padding: var(--space-md); color: var(--color-text-dim); border: 1px dashed var(--color-border); border-radius: var(--radius-sm); }
-  .back { display: none; }
   @container shell not (min-width: 48rem) {
     .playlists.browsing .lists, .playlists:not(.browsing) .contents { display: none; }
-    .back { display: inline-flex; margin-top: var(--space-sm); }
   }
   @container shell (min-width: 48rem) {
     .playlists { grid-template-columns: minmax(16rem, 1fr) minmax(0, 1.4fr); }

@@ -71,6 +71,12 @@ test("favorites deduplicate by content identity without changing the playback so
   await expect(queue.getByText("Editing playlist: Favorites")).toBeVisible();
   await expect(queue.locator(".playlist-row")).toHaveCount(1);
   await expect(queue.getByText("Played", { exact: true })).toBeVisible();
+  if (testInfo.project.name === "narrow") {
+    const back = await queue.locator(".back").boundingBox();
+    const menu = await queue.getByRole("button", { name: "Playlist actions" }).boundingBox();
+    expect(menu.y).toBe(back.y);
+    expect(menu.x).toBeGreaterThanOrEqual(back.x + back.width);
+  }
   const listCapture = testInfo.outputPath(`${testInfo.project.name}-favorites-list.jpg`);
   await page.screenshot({ path: listCapture, quality: 70, fullPage: false, animations: "disabled" });
   await testInfo.attach("favorites-list", { path: listCapture, contentType: "image/jpeg" });
