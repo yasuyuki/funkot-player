@@ -1,6 +1,13 @@
 import type { Messages } from "./locales/en";
 import type { PlaylistSummary } from "./tauri";
 
+export function formatDuration(secs: number | null | undefined): string {
+  if (secs === null || secs === undefined) return "-";
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 /// `h:mm:ss`, or `m:ss` below an hour.
 export function clock(secs: number): string {
   const total = Math.max(0, Math.round(secs));

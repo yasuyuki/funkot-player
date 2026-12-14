@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatDuration } from "../lib/playlist-duration";
   import { store } from "../lib/state.svelte";
   import { openMusicDir, type TrackRow } from "../lib/tauri";
   import { showLibraryEmpty } from "../lib/library-empty";
@@ -79,13 +80,6 @@
     showLibraryEmpty(store.libraryList.length, musicDirNeeded, libraryScan),
   );
   let musicDirConfigurable = $derived(!!store.dirs?.music_dir_configurable);
-
-  function formatDuration(secs: number | null): string {
-    if (secs === null || secs === undefined) return "-";
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  }
 
   let marks = $derived(rowMarks(store.libraryList));
   let rows = $derived.by(() => {

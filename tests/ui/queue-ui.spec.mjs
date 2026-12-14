@@ -8,10 +8,21 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator("section.queue")).toBeVisible();
 });
 
+async function checkTrackLines(row, status) {
+  await expect(row.locator(".dur")).toHaveText("4:00");
+  const center = async selector => {
+    const box = await row.locator(selector).boundingBox();
+    return box.y + box.height / 2;
+  };
+  expect(await center(status)).toBeCloseTo(await center(".title"), 0);
+  expect(await center(".dur")).toBeCloseTo(await center(".artist"), 0);
+}
+
 test("a repeated playlist occurrence keeps its entry id and the clicked move control focused", async ({
   page,
 }) => {
   const queue = page.locator("section.queue");
+  await checkTrackLines(queue.locator(".playlist-row").first(), ".row-status");
   await queue
     .locator(".playlist-row")
     .nth(1)
@@ -208,6 +219,7 @@ test("normal queue keeps same-path occurrences selected and protects an unswappa
     };
     window.__uiFixture.setReply("queue_state", store.queue);
   });
+  await checkTrackLines(queue.locator(".row.reserved"), ".badge");
   await queue.getByRole("button", { name: "Select Pulse" }).click();
   const toolbar = queue.locator(".selection-toolbar");
   await expect(toolbar).toBeVisible();
