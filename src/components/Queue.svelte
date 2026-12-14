@@ -1,7 +1,7 @@
 <script lang="ts">
   import { store } from "../lib/state.svelte";
   import { toast } from "../lib/toast.svelte";
-  import { FAVORITES_PLAYLIST_ID } from "../lib/tauri";
+  import { FAVORITES_PLAYLIST_ID, playlistEntries } from "../lib/tauri";
   import { i18n } from "../lib/i18n.svelte";
   import { queueErrorMessage } from "../lib/messages";
   import type { QueueItem, PlaylistEntryView } from "../lib/tauri";
@@ -25,6 +25,20 @@
   let remaining = $derived((live ?? target)?.rows.filter((row) =>
     row.status === "pending" || row.status === "preparing" || row.status === "prepared"
   ) ?? []);
+  // The live queue omits consumed entries. Read their lengths once per list revision.
+  let mixId = $derived(!editor && live && remaining.length > 0 && remaining.length < live.total ? live.id : null);
+  let mixRevision = $derived(live?.revision);
+  let mixRows = $state.raw<PlaylistEntryView[]>([]);
+  $effect(() => {
+    const id = mixId, revision = mixRevision;
+    mixRows = [];
+    if (!id) return;
+    let cancelled = false;
+    playlistEntries(id).then(details => {
+      if (!cancelled && details.id === id && details.revision === revision) mixRows = details.rows;
+    }).catch(() => { /* Keep the estimate from the available tracks. */ });
+    return () => { cancelled = true; };
+  });
   let upcoming = $derived.by(() => {
     if (!target || !remaining.length) return { secs: 0, unanalyzed: 0 };
     const summary = store.catalog?.lists.find((list) => list.id === target.id && list.revision === target.revision);
@@ -36,8 +50,8 @@
       else secs += length;
     }
     // Estimate the remaining share of the mix by track length, counting repeated entries separately.
-    if (editor && summary?.duration && !summary.duration.unanalyzed && !unanalyzed) {
-      const total = editor.rows.reduce((sum, row) => sum + (store.library.get(row.path)?.duration_secs ?? NaN), 0);
+    if (summary?.duration && !summary.duration.unanalyzed && !unanalyzed) {
+      const total = (editor?.rows ?? mixRows).reduce((sum, row) => sum + (store.library.get(row.path)?.duration_secs ?? NaN), 0);
       if (total > 0) secs *= summary.duration.secs / total;
     }
     return { secs, unanalyzed };

@@ -379,6 +379,8 @@ test("remaining time follows the mix share and countdown, including repeated ent
     window.__uiFixture.setReply("queue_state", { ...store.queue, transition_in_secs: 29 });
   });
   await expect(queue.locator(".remaining-time")).toHaveText("~7:41");
+  await queue.locator(".editor-heading button").click();
+  await expect(queue.locator(".remaining-time")).toHaveText("~7:41");
 });
 
 test("full-list edits use the browsed revision and reload after stale refusal", async ({ page }, testInfo) => {
