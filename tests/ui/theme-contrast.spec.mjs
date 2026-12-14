@@ -181,6 +181,9 @@ async function normalAndReleasedBodyCanvases(page) {
   await page.emulateMedia({ forcedColors: "active", contrast: "more" });
   await expect.poll(() => page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
   await page.reload();
+  // The fixture sets data-theme before its dynamic import mounts the player and loads tokens.css.
+  await page.getByRole("button", { name: "menu", exact: true }).waitFor();
+  await expect.poll(() => page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
   await page.emulateMedia({ forcedColors: "none", contrast: "no-preference", colorScheme: "light" });
   await expect.poll(() => page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(false);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -507,6 +510,29 @@ test("forced colors release preserves the system-light body canvas", async ({ pa
   const { baseline, repeat, released } = await normalAndReleasedBodyCanvases(page);
   await testInfo.attach("system-light-body-canvas-baseline", { body: baseline, contentType: "image/png" });
   await testInfo.attach("system-light-body-canvas-released", { body: released, contentType: "image/png" });
+  if (!baseline.equals(repeat) || !baseline.equals(released)) {
+    await testInfo.attach("system-light-body-canvas-repeat", { body: repeat, contentType: "image/png" });
+    const diagnostics = await page.evaluate(async (images) => {
+      const pixels = {};
+      for (const [name, png] of Object.entries(images)) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        pixels[name] = [...ctx.getImageData(0, 0, image.width, image.height).data];
+      }
+      return {
+        pixels,
+        theme: document.documentElement.dataset.theme,
+        forcedColors: matchMedia("(forced-colors: active)").matches,
+        prefersDark: matchMedia("(prefers-color-scheme: dark)").matches,
+        body: getComputedStyle(document.body).backgroundColor,
+        root: getComputedStyle(document.documentElement).backgroundColor,
+      };
+    }, { baseline: baseline.toString("base64"), repeat: repeat.toString("base64"), released: released.toString("base64") });
+    await testInfo.attach("canvas-state", { body: JSON.stringify(diagnostics), contentType: "application/json" });
+  }
   expect(Buffer.compare(repeat, baseline), "normal system-light canvas must be deterministic").toBe(0);
   expect(Buffer.compare(released, baseline), "forced-colors release must restore the system-light body canvas").toBe(0);
 });

@@ -670,6 +670,12 @@ jobs:
           }
           npx --no-install playwright test --workers=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows UI failure report
+        if: failure() && needs.core-pin.outputs.frontend == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-ui-report-${{ github.run_attempt }}
+          path: funkot-player/artifacts/ui-review/report/
       - name: Save npm cache
         if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
