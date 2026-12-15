@@ -152,8 +152,7 @@ def run_tlc(tree, out, java, jar, label, cfg, started, violation=None,
     directory = (tree / spec).parent
     config = directory / (label + ".cfg")
     config.write_text(cfg)
-    command = [
-        java,
+    options = [
         "-XX:MaxRAM=8g",
         "-XX:+UseParallelGC",
         "-cp",
@@ -172,9 +171,10 @@ def run_tlc(tree, out, java, jar, label, cfg, started, violation=None,
         Path(spec).name,
     ]
     log_path = out / (label + ".log")
-    with log_path.open("w") as log:
+    # TLC extracts standard modules by name. Concurrent JVMs must not share those files.
+    with tempfile.TemporaryDirectory() as modules, log_path.open("w") as log:
         process = subprocess.Popen(
-            command,
+            [java, f"-Djava.io.tmpdir={modules}", *options],
             cwd=directory,
             stdout=log,
             stderr=subprocess.STDOUT,
