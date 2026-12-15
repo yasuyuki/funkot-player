@@ -2151,8 +2151,39 @@ fn log_manual_plan(render: &Mutex<RenderState>) {
     }
 }
 
+fn startup_fallback_ready(failed: &mut Option<usize>, event: &EngineEvent) -> bool {
+    match event {
+        EngineEvent::TrackFailed { index, .. } => {
+            *failed = Some(*index);
+            false
+        }
+        EngineEvent::TrackStarted { index, .. } => failed.is_some_and(|old| old != *index),
+        EngineEvent::Finished => true,
+        _ => false,
+    }
+}
+
+#[test]
+fn failed_first_track_keeps_bulk_work_waiting_until_replacement_starts() {
+    let mut failed = None;
+    let started = |index| EngineEvent::TrackStarted { index, path: PathBuf::new(), entry_frame_out: 0 };
+    assert!(!startup_fallback_ready(&mut failed, &started(0)));
+    assert!(!startup_fallback_ready(&mut failed, &EngineEvent::TrackFailed {
+        index: 0, path: PathBuf::new(), message: "decode failed".into(),
+    }));
+    assert!(!startup_fallback_ready(&mut failed, &started(0)));
+    assert!(startup_fallback_ready(&mut failed, &started(1)));
+    assert!(startup_fallback_ready(&mut failed, &EngineEvent::Finished));
+}
+
 fn events_thread(rx: Receiver<PlaybackEvent>) {
+    let mut failed_start = None;
     for ev in rx {
+        if let PlaybackEvent::Engine { event, audition: false } = &ev {
+            if FIRST_TRACK_PREPARING.load(Ordering::Relaxed) && startup_fallback_ready(&mut failed_start, event) {
+                FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+            }
+        }
         match ev {
             PlaybackEvent::Engine {
                 event: EngineEvent::TransitionStarted { from, to, entry_frame_out },
@@ -2433,8 +2464,6 @@ fn open_output_stream(
                             capture.first_live_preparation(observation, sequence);
                         }
                         first_live_preparation_captured = true;
-                    } else if events.iter().any(|event| matches!(event, EngineEvent::TrackFailed { .. })) {
-                        FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
                     }
                 }
                 record_capture(Some(engine_start), Some(state.engine.render_frame()), requested_pause,
