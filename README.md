@@ -134,8 +134,9 @@ Some devices hide `Android/data` from MTP entirely; on those, sharing is the
 only route. Only the music shows up over MTP either way — queue, analysis
 cache, and your bar-count corrections stay on the phone.
 
-Repeatable copying of recognized Funkot tracks from a PC over adb: see
-[docs/adb-music-transfer.md](docs/adb-music-transfer.md).
+To copy the tracks the PC app recognizes as Funkot to an Android player,
+over adb or USB file transfer, use
+[funkot-sync](https://github.com/yasuyuki/funkot-sync).
 
 ## Local companion integration (Windows)
 

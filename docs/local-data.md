@@ -44,7 +44,7 @@ player の手動補正は data directory の `library.json` に保存し、解�
 | `node_modules/` | `npm ci` |
 | `src-tauri/target/`、`src-tauri/gen/` | 通常のビルド（`./dev.sh`） |
 | `.desktop-data/Music/` | `GUI=1 ./dev.sh` で起動し、聴きたいトラックを入れる（`dev.sh` の該当コメント） |
-| `testdata/funkot-rel-paths.txt` | 音源ルート `/mnt/oldpc/music` から相対パス一覧を作る。使い方は [`adb-music-transfer.md`](adb-music-transfer.md) |
+| `testdata/funkot-rel-paths.txt` | 音源ルート `/mnt/oldpc/music` から相対パス一覧を作る。使い方は funkot-sync の `--list` |
 | `testdata/*-shots/` | `scripts/smoke-cold-audition.sh <adb-addr>` / `scripts/smoke-tap-edit.sh <adb-addr>` |
 
 ## HANDOFF.md / ISSUES.md がなぜ守られないか
