@@ -373,7 +373,7 @@ async function waitFor(predicate, child, deadline, signal, childFailure) {
 
 function terminate(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform !== 'win32') { child.kill(); return; }
+  if (process.platform !== 'win32') { child.kill('SIGKILL'); return; }
   const taskkill = path.join(process.env.SystemRoot, 'System32', 'taskkill.exe');
   const result = spawnSync(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   if (result.error || result.status !== 0) {
@@ -382,14 +382,12 @@ function terminate(child) {
   }
 }
 
-async function closeBounded(child, deadline) {
-  const remaining = Math.max(1, deadline - Date.now());
-  if (child.exitCode !== null || child.signalCode !== null) return { code: child.exitCode, signal: child.signalCode };
-  return new Promise(resolve => {
-    const timer = setTimeout(() => { child.removeListener('close', onClose); resolve(null); }, remaining);
-    function onClose(code, signal) { clearTimeout(timer); resolve({ code, signal }); }
-    child.once('close', onClose);
-  });
+// A forced kill returns before the OS finishes tearing the process down, and the
+// failure that led here has usually spent the capture deadline, so wait for the
+// exit itself: until then the child still holds the capture directory as its cwd.
+function exited(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise(resolve => child.once('exit', resolve));
 }
 
 async function waitForSuccessfulExit(child, root, deadline, signal, childFailure) {
@@ -546,8 +544,7 @@ async function superviseFreshCapture({ build, captureDirectory, childEnv = {}, g
     let recorderError;
     try { if (recorderState) await require('./verified-recorder.cjs').abortRecorder(recorderState); }
     catch (cleanupError) { recorderError = cleanupError; }
-    const exit = await closeBounded(child, deadline);
-    if (!exit) fail(`capture supervision failed and child did not close before deadline: ${error.message}`);
+    if (!terminationError) await exited(child);
     if (recorderError) fail(`capture supervision failed: ${error.message}; recorder cleanup failed: ${recorderError.message}`);
     if (terminationError) fail(`capture supervision failed: ${error.message}; process cleanup failed: ${terminationError.message}`);
     throw error;

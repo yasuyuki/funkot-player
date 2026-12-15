@@ -271,7 +271,7 @@ test('supervisor rejects a case-variant reserved capture environment override', 
 
 test('supervisor rejects a completion that lacks trusted operation verification', async t => {
   const input = fixture(t, 'unverified-operation');
-  await assert.rejects(supervise(input), /capture completed before navigation readiness|did not close before deadline/);
+  await assert.rejects(supervise(input), /capture completed before navigation readiness/);
   assert.equal(fs.existsSync(path.join(input.capture, 'STOP')), false);
 });
 
@@ -281,7 +281,7 @@ test('supervisor does not write STOP when a fake control receipt lacks navigatio
     build: () => ({ command: process.execPath, args: [input.child] }), captureDirectory: input.capture,
     childEnv: { TEST_MODE: input.mode, GUARD: input.guard }, guardFiles: [input.guard], trustedObserver: observer(),
     control: { waitForOperation: async () => ({ operation_complete: true, recorder_complete: true }), requestGracefulQuit: async () => {} }, deadlineMs: 1500
-  }), /navigation readiness timed out|did not close before deadline/);
+  }), /navigation readiness timed out/);
   assert.equal(fs.existsSync(path.join(input.capture, 'START.json')), true);
   assert.equal(fs.existsSync(path.join(input.capture, 'STOP')), false);
 });
