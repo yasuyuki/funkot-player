@@ -3200,3 +3200,59 @@ fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards()
         .filter(|path| *path == manual || *path == automatic).collect();
     assert_eq!(order, vec![manual, automatic], "the durable queue keeps the order that plays");
 }
+
+#[test]
+fn bulk_append_releases_the_loader_during_admission() {
+    if isolated_source_fixture("playlist_service::tests::bulk_append_releases_the_loader_during_admission") { return; }
+    crate::ALLOW_NON_FUNKOT.store(false, Ordering::Relaxed);
+    let fixture = Fixture::new();
+    let first = fixture.file("first.wav");
+    let blocked = fixture.file("blocked.wav");
+    fixture.store_analysis(&blocked, false);
+    let mut tracks: Vec<_> = (0..500).map(|i| TrackTarget {
+        path: fixture.data.path().join(format!("{i}.wav")).to_string_lossy().into(),
+        expected_hash: None,
+    }).collect();
+    tracks.push(tracks[0].clone());
+    tracks.push(TrackTarget { path: blocked.to_string_lossy().into(), expected_hash: None });
+    let request = fixture.request("bulk", Action::Append { tracks, mode: "many".into() });
+    queue::replace_pending(&fixture.queue, vec![QueueItem::manual(first.clone())]);
+    let mut source = configure(&fixture.service, HostSource::new(fixture.queue.clone(),
+        queue::DrainPolicy::ContinueFolder { tracks: vec![], pos: 0 }));
+    let service = fixture.service.clone();
+    DURING_APPEND.with(|slot| slot.replace(Some(Box::new(move || {
+        assert!(service.try_lock().is_ok(), "bulk admission blocks the next track");
+        assert_eq!(source.next().unwrap().1, first);
+    }))));
+    let result = command_with(&fixture.service, request.clone(), None).unwrap();
+    assert_eq!((result.added, result.skipped, result.rejected), (500, 1, 1));
+    let replay = command_with(&fixture.service, request, None).unwrap();
+    assert_eq!(replay.added, 500);
+    let pending = queue::pending_snapshot(&fixture.queue);
+    assert_eq!(pending.len(), 501);
+    for (i, item) in pending.iter().skip(1).enumerate() {
+        assert_eq!(item.path, fixture.data.path().join(format!("{i}.wav")));
+    }
+}
+
+#[test]
+fn only_bulk_queue_additions_yield_to_first_track_preparation() {
+    if isolated_source_fixture("playlist_service::tests::only_bulk_queue_additions_yield_to_first_track_preparation") { return; }
+    let fixture = Fixture::new();
+    let request = |mode: &str| fixture.request("startup", Action::Append {
+        tracks: vec![TrackTarget { path: "track.wav".into(), expected_hash: None }],
+        mode: mode.into(),
+    });
+    crate::FIRST_TRACK_PREPARING.store(true, Ordering::Relaxed);
+    crate::set_phase(crate::Phase::Playing);
+    wait_for_first_track(&request("single"), || panic!("single add delayed"));
+    let bulk = request("many");
+    wait_for_first_track(&bulk, || {
+        assert!(crate::FIRST_TRACK_PREPARING.swap(false, Ordering::Relaxed));
+    });
+    assert!(!crate::FIRST_TRACK_PREPARING.load(Ordering::Relaxed));
+    wait_for_first_track(&bulk, || panic!("full audio already ready"));
+    crate::FIRST_TRACK_PREPARING.store(true, Ordering::Relaxed);
+    crate::set_phase(crate::Phase::Paused);
+    wait_for_first_track(&bulk, || panic!("waiting for paused playback"));
+}
