@@ -233,6 +233,14 @@ test('supervisor rejects a child that never completes after STOP', async t => {
   assert.equal(fs.existsSync(path.join(input.capture, 'navigation-complete.json')), false);
 });
 
+test('supervisor rejects an executable that cannot start without waiting for an exit', async t => {
+  const input = fixture(t);
+  await assert.rejects(superviseFreshCapture({
+    build: () => ({ command: input.guard, args: [] }), captureDirectory: input.capture,
+    guardFiles: [input.guard], trustedObserver: observer(), control: control('valid', input.capture), deadlineMs: 1500
+  }));
+});
+
 test('supervisor rejects an aborted capture', async t => {
   const input = fixture(t, 'stall'), controller = new AbortController();
   controller.abort();

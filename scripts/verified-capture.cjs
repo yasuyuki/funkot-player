@@ -386,7 +386,7 @@ function terminate(child) {
 // failure that led here has usually spent the capture deadline, so wait for the
 // exit itself: until then the child still holds the capture directory as its cwd.
 function exited(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise(resolve => child.once('exit', resolve));
 }
 
