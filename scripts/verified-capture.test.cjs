@@ -226,7 +226,9 @@ test('supervisor rejects an early child exit', async t => {
 
 test('supervisor rejects a child that never completes after STOP', async t => {
   const input = fixture(t, 'no-completion');
-  await assert.rejects(supervise(input), /capture supervision timed out|did not close before deadline/);
+  await assert.rejects(supervise(input), /capture supervision timed out/);
+  const { process_id: pid } = JSON.parse(fs.readFileSync(path.join(input.capture, 'navigation-header.json'), 'utf8'));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   assert.equal(fs.existsSync(path.join(input.capture, 'STOP')), true);
   assert.equal(fs.existsSync(path.join(input.capture, 'navigation-complete.json')), false);
 });
