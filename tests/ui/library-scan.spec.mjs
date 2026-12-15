@@ -2,8 +2,9 @@ import { test, expect } from "@playwright/test";
 
 test("a scan persistence warning keeps readable tracks visible and leaves a retry available", async ({ page }, testInfo) => {
   await page.goto("/tests/ui/");
-  await page.getByRole("button", { name: "menu", exact: true }).waitFor({ state: "visible" });
+  await page.evaluate(async () => { await import("/tests/ui/fixture.ts"); });
   await expect(page.locator("section.library li.row")).toHaveCount(6);
+  await expect(page.getByRole("button", { name: "menu", exact: true })).toBeVisible();
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
     const rows = [{ ...store.libraryList[0], path: "/synthetic/readable.wav", title: "Readable after failed save", added_order: null }];
