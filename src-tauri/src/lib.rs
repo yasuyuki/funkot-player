@@ -1645,6 +1645,8 @@ static MAIN_FRAMES: AtomicU64 = AtomicU64::new(0);
 
 static NEXT_PREPARED: AtomicBool = AtomicBool::new(false);
 
+static FIRST_TRACK_PREPARING: AtomicBool = AtomicBool::new(false);
+
 static YIELD_FOR_LOADER: AtomicBool = AtomicBool::new(false);
 
 static FRAMES_UNTIL_TRANSITION: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -2425,11 +2427,14 @@ fn open_output_stream(
                     }
                 }
                 if !audition && !first_live_preparation_captured {
-                    if let Some(capture) = &capture {
-                        if let Some(observation) = state.engine.first_live_replay_observation() {
+                    if let Some(observation) = state.engine.first_live_replay_observation() {
+                        FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                        if let Some(capture) = &capture {
                             capture.first_live_preparation(observation, sequence);
-                            first_live_preparation_captured = true;
                         }
+                        first_live_preparation_captured = true;
+                    } else if events.iter().any(|event| matches!(event, EngineEvent::TrackFailed { .. })) {
+                        FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
                     }
                 }
                 record_capture(Some(engine_start), Some(state.engine.render_frame()), requested_pause,
@@ -3158,6 +3163,7 @@ fn start_impl(
         ));
     let queue = Arc::clone(&state.queue);
 
+    FIRST_TRACK_PREPARING.store(!labeling_mode, Ordering::Relaxed);
     set_phase(Phase::Starting);
     YIELD_FOR_LOADER.store(true, Ordering::Relaxed);
 
@@ -4155,9 +4161,18 @@ fn gated_non_funkot(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
 ) -> bool {
+    gated_with_overrides(path, cache_dir, data_dir, &store::load_overrides(data_dir))
+}
+
+fn gated_with_overrides(
+    path: &Path,
+    cache_dir: &Path,
+    data_dir: &Path,
+    overrides: &store::Overrides,
+) -> bool {
     let Ok(hash) = store_cache::content_hash(data_dir, path) else { return false; };
     let Some(analysis) = analyzed_cache_entry(cache_dir, &hash) else { return false; };
-    let override_funkot = store::load_overrides(data_dir).get(&hash).and_then(|entry| entry.funkot);
+    let override_funkot = overrides.get(&hash).and_then(|entry| entry.funkot);
     !store::effective_is_funkot(analysis.is_funkot, override_funkot)
 }
 
@@ -6806,10 +6821,11 @@ fn playlist_entries(id: String, app: tauri::AppHandle, state: tauri::State<AppSt
 }
 
 #[tauri::command(async)]
-fn playlist_command(request: playlist_service::Request, app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<playlist_service::CommandResult, playlist_service::CommandError> {
+async fn playlist_command(request: playlist_service::Request, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<playlist_service::CommandResult, playlist_service::CommandError> {
     let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError { code: "store_read_only".into(), message })?;
     let service = playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue);
-    playlist_service::command(&service, request)
+    tauri::async_runtime::spawn_blocking(move || playlist_service::command(&service, request))
+        .await.map_err(|e| playlist_service::CommandError { code: "busy".into(), message: e.to_string() })?
 }
 
 #[tauri::command(async)]

@@ -103,6 +103,7 @@ type AdmissionHook = Box<dyn FnOnce(&QueueItem) + Send>;
 
 #[cfg(test)]
 thread_local! {
+    static DURING_APPEND: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     static LOCAL_CLAIM_BEFORE_ADMISSION: RefCell<Option<AdmissionHook>> = const { RefCell::new(None) };
 }
 
@@ -911,25 +912,73 @@ pub fn retry_manual_priority(service: &Shared, playback: Option<&crate::Playback
 }
 
 pub fn command(service: &Shared, request: Request) -> Result<CommandResult, CommandError> {
+    wait_for_first_track(&request, || std::thread::sleep(std::time::Duration::from_millis(250)));
     command_with(service, request, crate::PLAYBACK.get())
 }
+
+fn wait_for_first_track(request: &Request, mut wait: impl FnMut()) {
+    if request.target.playlist_id.is_none()
+        && matches!(&request.action, Action::Append { mode, .. } if matches!(mode.as_str(), "many" | "arrivals"))
+    {
+        let until = std::time::Instant::now() + crate::STARTUP_WAIT;
+        while crate::FIRST_TRACK_PREPARING.load(Ordering::Relaxed)
+            && matches!(crate::get_phase(), crate::Phase::Starting | crate::Phase::Playing | crate::Phase::Stalled)
+            && std::time::Instant::now() < until
+        {
+            wait();
+        }
+    }
+}
+
 fn command_with(service: &Shared, request: Request, playback: Option<&crate::Playback>) -> Result<CommandResult, CommandError> {
     if request.request_id.trim().is_empty() { return Err(error("invalid_input")); }
     let fingerprint = serde_json::to_string(&request).unwrap();
-    let mut owner = service.lock().unwrap_or_else(|e| e.into_inner());
-    match owner.recovery_status() {
-        crate::playback_state::PlaybackRecoveryStatus::Ready => {}
-        crate::playback_state::PlaybackRecoveryStatus::Blocked { reason: LoadState::Stale } => {
-            return Err(error("stale"));
+    let mut bulk = None;
+    let mut owner = loop {
+        let owner = service.lock().unwrap_or_else(|e| e.into_inner());
+        match owner.recovery_status() {
+            crate::playback_state::PlaybackRecoveryStatus::Ready => {}
+            crate::playback_state::PlaybackRecoveryStatus::Blocked { reason: LoadState::Stale } => {
+                return Err(error("stale"));
+            }
+            crate::playback_state::PlaybackRecoveryStatus::LegacyNormalConflict { .. }
+            | crate::playback_state::PlaybackRecoveryStatus::Blocked { .. } => {
+                return Err(error("store_read_only"));
+            }
         }
-        crate::playback_state::PlaybackRecoveryStatus::LegacyNormalConflict { .. }
-        | crate::playback_state::PlaybackRecoveryStatus::Blocked { .. } => {
-            return Err(error("store_read_only"));
+        if let Some((old, receipt)) = owner.receipts.get(&request.request_id) {
+            return if old == &fingerprint { Ok(receipt.clone()) } else { Err(error("stale")) };
         }
-    }
-    if let Some((old, receipt)) = owner.receipts.get(&request.request_id) {
-        return if old == &fingerprint { Ok(receipt.clone()) } else { Err(error("stale")) };
-    }
+        let Action::Append { tracks, mode } = &request.action else { break owner; };
+        if request.target.playlist_id.is_some() || mode == "single" { break owner; }
+        if !matches!(mode.as_str(), "many" | "arrivals") { return Err(error("invalid_input")); }
+        if owner.target() != request.target { return Err(error("stale")); }
+        let allow = crate::ALLOW_NON_FUNKOT.load(Ordering::Relaxed);
+        if let Some((previous, _, _)) = &bulk {
+            if *previous == allow { break owner; }
+        }
+        let (cache, data) = (owner.cache.clone(), owner.data.clone());
+        drop(owner);
+        #[cfg(test)]
+        DURING_APPEND.with(|slot| { if let Some(hook) = slot.take() { hook(); } });
+        let overrides = (!allow).then(|| store::load_overrides(&data));
+        let mut seen = std::collections::HashSet::new();
+        let mut rejected = 0;
+        let mut items = Vec::new();
+        for track in tracks {
+            let path = Path::new(&track.path);
+            if overrides.as_ref().is_some_and(|rules| crate::gated_with_overrides(path, &cache, &data, rules)) {
+                rejected += 1;
+            } else if seen.insert(path) {
+                let item = QueueItem::manual(path.to_owned());
+                let id = item.entry_id.as_str();
+                if queue_transition(id, false, QueueEvent::UserAdd(id)).present {
+                    items.push(item);
+                }
+            }
+        }
+        bulk = Some((allow, items, rejected));
+    };
     owner.reconcile_with(playback);
     let normal_source = owner.normal_source.clone();
     let mut normal_source_guard = normal_source.as_ref()
@@ -981,14 +1030,29 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
                 else { result.skipped = 1; }
             }
         }
+        Action::Append { tracks, .. } if bulk.is_some() => {
+            let (_, mut items, rejected) = bulk.unwrap();
+            let mut known: std::collections::HashSet<_> = normal.iter().map(|i| &i.path).collect();
+            if let Some(current) = owner.current_index.and_then(|i| owner.claims.get(&i)) {
+                known.insert(&current.item.path);
+            }
+            items.retain(|item| !known.contains(&item.path));
+            result.added = items.len();
+            result.rejected = rejected;
+            result.skipped = tracks.len() - rejected - result.added;
+            if !items.is_empty() {
+                let at = normal.iter().position(|i| i.origin == QueueOrigin::Automatic).unwrap_or(normal.len());
+                normal.splice(at..at, items);
+                next.revision += 1;
+                force_source = owner.exhausted;
+            }
+        }
         Action::Append { tracks, mode } => {
             if !["single", "many", "arrivals"].contains(&mode.as_str()) { return Err(error("invalid_input")); }
             let mut accepted = Vec::new();
             for track in tracks {
                 let path = PathBuf::from(&track.path);
                 if !crate::ALLOW_NON_FUNKOT.load(Ordering::Relaxed) && crate::gated_non_funkot(&path, &owner.cache, &owner.data) { result.rejected += 1; continue; }
-                if mode != "single" && owner.active().is_none() && (normal.iter().any(|i|i.path == path)
-                    || owner.current_index.and_then(|i|owner.claims.get(&i)).is_some_and(|c|c.item.path == path)) { result.skipped += 1; continue; }
                 if owner.active().is_some() { accepted.push(owner.track_ref(&track)?); }
                 else {
                     let at = normal.iter().position(|i| i.origin == QueueOrigin::Automatic).unwrap_or(normal.len());
