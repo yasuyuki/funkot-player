@@ -130,10 +130,20 @@ test("a fractional width just below the two-column boundary is still one column 
 test("a pane keeps its scroll position while another tab is shown", async ({ page }) => {
   await dense(page);
   const pane = page.locator(".pane.library");
+  const position = () => pane.evaluate(el => ({
+    top: el.scrollTop,
+    first: [...el.querySelectorAll("li.row")].findIndex(row =>
+      row.getBoundingClientRect().bottom > el.getBoundingClientRect().top),
+  }));
+  await page.evaluate(() => document.fonts.ready);
   await pane.evaluate(el => el.scrollTop = 300);
+  const before = await position();
+  expect(before.first).toBeGreaterThan(0);
   await openView(page, "history");
+  await expect(pane).toBeHidden();
   await openView(page, "library");
-  expect(await pane.evaluate(el => el.scrollTop)).toBe(300);
+  await expect(pane).toBeVisible();
+  expect(await position()).toEqual(before);
 });
 
 test("the new-arrivals action is offered on every playback tab", async ({ page }, testInfo) => {
