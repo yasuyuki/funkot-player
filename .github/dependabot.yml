@@ -15,6 +15,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 6
     groups:
+      vite-svelte-peer-majors:
+        patterns:
+          - vite
+          - '@sveltejs/vite-plugin-svelte'
+        update-types:
+          - major
       vite-svelte-peer-patches:
         patterns:
           - vite
