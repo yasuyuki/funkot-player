@@ -193,11 +193,14 @@ test('supervisor rejects a non-retryable observer failure', async t => {
 
 test('supervisor bounds a hung observer by the capture deadline', async t => {
   const input = fixture(t);
-  await assert.rejects(superviseFreshCapture({
-    build: () => ({ command: process.execPath, args: [input.child] }), captureDirectory: input.capture,
-    childEnv: { TEST_MODE: input.mode, GUARD: input.guard }, guardFiles: [input.guard],
-    trustedObserver: { observe: async () => new Promise(() => {}) }, control: control('valid', input.capture), deadlineMs: 200
-  }), /trusted observer exceeded the capture deadline|trusted observer did not observe the capture before deadline|did not close before deadline/);
+  let called = false;
+  await assert.rejects(supervise(input, {
+    observe() {
+      called = true;
+      return new Promise(() => {});
+    }
+  }), /trusted observer exceeded the capture deadline/);
+  assert.equal(called, true);
   assert.equal(fs.existsSync(path.join(input.capture, 'START.json')), false);
 });
 
