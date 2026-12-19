@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { observationSchedule } from "./observation-policy.ts";
+
+import { transformWithEsbuild } from "vite";
+
+const sourceUrl = new URL("./observation-policy.ts", import.meta.url);
+const source = await readFile(sourceUrl, "utf8");
+const transformed = await transformWithEsbuild(source, sourceUrl.pathname, {
+  loader: "ts",
+  format: "esm",
+});
+const moduleUrl = `data:text/javascript;base64,${Buffer.from(transformed.code).toString("base64")}`;
+const { observationSchedule } = await import(moduleUrl);
 
 test("hidden document stops both polling and interpolation ticks in every phase", () => {
   for (const phase of ["idle", "starting", "playing", "paused", "stalled", "failed", "disconnected"]) {
