@@ -324,8 +324,6 @@ pub enum DrainPolicy {
     ContinueFolder { tracks: Vec<PathBuf>, pos: usize },
 }
 
-pub type PendingObserver = Box<dyn FnMut(&[QueueItem]) + Send>;
-
 pub type ReservedObserver = Box<dyn FnMut(&QueueItem) + Send>;
 
 pub type FolderPosObserver = Box<dyn FnMut(usize) + Send>;
@@ -336,7 +334,6 @@ pub struct HostSource {
     queue: SharedQueue,
     policy: DrainPolicy,
     calls: usize,
-    on_pending_consumed: Option<PendingObserver>,
     on_reserved: Option<ReservedObserver>,
     on_folder_pos: Option<FolderPosObserver>,
     folder_skip: Option<FolderSkip>,
@@ -348,7 +345,6 @@ impl HostSource {
             queue,
             policy,
             calls: 0,
-            on_pending_consumed: None,
             on_reserved: None,
             on_folder_pos: None,
             folder_skip: None,
@@ -357,11 +353,6 @@ impl HostSource {
 
     pub fn skip_folder_entry(mut self, skip: FolderSkip) -> Self {
         self.folder_skip = Some(skip);
-        self
-    }
-
-    pub fn on_pending_consumed(mut self, observer: PendingObserver) -> Self {
-        self.on_pending_consumed = Some(observer);
         self
     }
 
@@ -390,12 +381,12 @@ impl HostSource {
         &mut self,
         folder_skip: &mut Option<FolderSkip>,
     ) -> Option<(usize, PathBuf)> {
-        let (item, remaining) = loop {
+        let item = loop {
             let mut q = self.queue.lock().unwrap();
             if let Some(item) = q.usable().cloned() {
                 q.reservations.insert(item.entry_id.clone());
                 q.reserved = Some(item.clone());
-                break (item, None);
+                break item;
             }
             let blocked_paths: HashSet<_> = q.pending.iter().filter(|item| q.blocked.contains(&item.entry_id)).map(|item| item.path.clone()).collect();
             drop(q);
@@ -421,14 +412,8 @@ impl HostSource {
             q.pending.push_back(item.clone());
             q.reservations.insert(item.entry_id.clone());
             q.reserved = Some(item.clone());
-            let remaining = Some(q.pending.iter().cloned().collect::<Vec<_>>());
-            break (item, remaining);
+            break item;
         };
-        if let (Some(remaining), Some(observer)) =
-            (remaining, self.on_pending_consumed.as_mut())
-        {
-            observer(&remaining);
-        }
         if let Some(observer) = self.on_reserved.as_mut() {
             observer(&item);
         }
@@ -691,14 +676,12 @@ mod tests {
     #[test]
     fn observers_report_reservations_and_only_actual_automatic_additions() {
         let q = new_shared_queue(); enqueue(&q, p("manual"));
-        let added = Arc::new(Mutex::new(Vec::new()));
         let reserved = Arc::new(Mutex::new(Vec::new()));
-        let added_sink = added.clone(); let reserved_sink = reserved.clone();
+        let reserved_sink = reserved.clone();
         let mut source = HostSource::new(q.clone(), folder_policy(&["auto"]))
-            .on_pending_consumed(Box::new(move |items| added_sink.lock().unwrap().push(items.len())))
             .on_reserved(Box::new(move |item| reserved_sink.lock().unwrap().push(item.path.clone())));
         source.next(); source.next();
-        assert_eq!(*added.lock().unwrap(), vec![2]);
+        assert_eq!(snapshot(&q).len(), 2);
         assert_eq!(*reserved.lock().unwrap(), vec![p("manual"), p("auto")]);
     }
 

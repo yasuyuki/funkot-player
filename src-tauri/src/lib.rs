@@ -4320,6 +4320,7 @@ pub(crate) fn admit_playback_path(
         PlaybackAdmission::Rejected
     }
 }
+#[cfg(test)]
 fn gated_non_funkot(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
