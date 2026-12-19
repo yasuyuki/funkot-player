@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7",
     "@tauri-apps/cli": "~2.13.1",
     "esbuild": "^0.28.2",
