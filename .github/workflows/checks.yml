@@ -64,6 +64,17 @@ jobs:
           BEFORE: ${{ github.event.before }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./scripts/ci-change-scope.sh
+      - name: Summarize selected and skipped checks
+        env:
+          SCOPE_OUTPUTS: ${{ toJSON(steps.scope.outputs) }}
+        run: |
+          {
+            echo '### Change scope'
+            echo ''
+            echo '| Check | Status |'
+            echo '| --- | --- |'
+            printf '%s\n' "$SCOPE_OUTPUTS" | jq -r 'to_entries[] | "| `\(.key)` | \(if .value == "true" then "run" else "skipped by change scope" end) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
       - id: core
         run: echo "sha=$(tr -d '\r\n' < funkot-core.commit)" >> "$GITHUB_OUTPUT"
       # build-and-test fails when the Docker image reports other versions.

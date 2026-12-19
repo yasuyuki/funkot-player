@@ -115,7 +115,7 @@ classify() {
 
             docs/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
 
-            package.json|package-lock.json|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
+            package.json|package-lock.json|.npmrc|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
                 frontend=true ;;
 
             src/*|tests/*|public/*|index.html|scripts/*.mjs|scripts/*.cjs)

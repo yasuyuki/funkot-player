@@ -8,6 +8,7 @@ on:
     branches: ['**']
     paths:
       - 'package*.json'
+      - '.npmrc'
       - 'src-tauri/Cargo.*'
       - 'src-tauri/deny.toml'
       - 'funkot-core.commit'
@@ -19,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'package*.json'
+      - '.npmrc'
       - 'src-tauri/Cargo.*'
       - 'src-tauri/deny.toml'
       - 'funkot-core.commit'

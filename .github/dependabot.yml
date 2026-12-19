@@ -33,6 +33,12 @@ updates:
           - '@tauri-apps/*'
         update-types:
           - patch
+      e2e-patches:
+        patterns:
+          - '@playwright/*'
+          - '@axe-core/*'
+        update-types:
+          - patch
       npm-patches:
         patterns:
           - '*'
@@ -41,6 +47,8 @@ updates:
           - svelte
           - '@sveltejs/vite-plugin-svelte'
           - '@tauri-apps/*'
+          - '@playwright/*'
+          - '@axe-core/*'
         update-types:
           - patch
 

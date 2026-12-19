@@ -68,7 +68,7 @@ classified src/App.svelte tests/ui/queue-ui.spec.mjs docs/ui-design.md README.md
     src/lib/locale.ts scripts/verified-capture.test.cjs \
     | expect "$frontend_only" 'frontend and docs'
 
-classified vite.config.ts index.html public/icon.svg package.json package-lock.json \
+classified vite.config.ts index.html public/icon.svg package.json package-lock.json .npmrc \
     | expect "$frontend_only" 'frontend configuration and npm manifests'
 
 classified src/components/PlaybackBar.svelte \

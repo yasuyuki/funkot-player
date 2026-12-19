@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'package*.json'
+      - '.npmrc'
       - 'src-tauri/Cargo.*'
       - 'funkot-core.commit'
       - 'rust-toolchain.toml'
