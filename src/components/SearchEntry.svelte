@@ -22,7 +22,7 @@
 
   function refresh() {
     open = true;
-    activeIndex = firstEnabled(searchOptions(input, libraryView.query, index, countAll, countShown));
+    activeIndex = firstEnabled(options);
   }
   function kindOf(o: SearchOption) { return o.kind === "year" ? t.searchKindYear : o.kind === "tag" ? t.searchKindTag : t.searchKindText; }
   function valueOf(o: SearchOption) { return o.kind === "text" ? t.searchTextOption(o.value) : o.kind === "year" ? t.searchYearValue(o.value) : o.value; }

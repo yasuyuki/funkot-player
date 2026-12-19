@@ -42,6 +42,10 @@ pub fn save_hash_index(dir: &Path, index: &HashIndex) -> io::Result<()> {
     result
 }
 
+pub fn cache_in_memory(dir: &Path, index: &HashIndex) {
+    locked().insert(dir.to_path_buf(), index.clone());
+}
+
 #[cfg(test)]
 pub fn reset() {
     locked().clear();

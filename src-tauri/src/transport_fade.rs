@@ -31,6 +31,12 @@ impl TransportFade {
             out.fill(0.0);
             return 0;
         }
+        if !paused && self.level == self.full {
+            let frames = render(out);
+            self.muted = false;
+            out[frames * 2..].fill(0.0);
+            return frames;
+        }
         let frames = render(&mut out[..wanted * 2]);
         for frame in out[..frames * 2].as_chunks_mut::<2>().0 {
             if !paused && self.level == 0 && frame[0] == 0.0 && frame[1] == 0.0 {

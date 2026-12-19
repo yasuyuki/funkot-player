@@ -518,10 +518,11 @@ the next `adb install -r` into `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
   positions can be read directly rather than eyeballed. Re-dump before each tap:
   rows shift when the progress line appears or disappears.
 - **Checking whether playback is paused: read the media session, not the audio
-  stream.** `toggle_pause` only flips a flag; the callback keeps handing AAudio
-  silence, so `dumpsys audio` reports the app's player as `state:started`
-  either way. `dumpsys media_session` is the one that moves —
-  `state=PLAYING(3)` vs `state=PAUSED(2)`.
+  stream.** Once the pause fade reaches silence, `audio_thread` calls
+  `stream.pause()` until resume or audition, though brief fade tails or
+  error-recovery opens may keep the stream started. `dumpsys media_session` is
+  the direct indicator that moves between `state=PLAYING(3)` and
+  `state=PAUSED(2)`.
 - **UI automation only works while the screen is awake.** Once it times out the
   fingerprint lock takes over and adb cannot clear it (`wm dismiss-keyguard` and
   `KEYCODE_WAKEUP` both fail, `dumpsys trust` stays `deviceLocked=1`). For

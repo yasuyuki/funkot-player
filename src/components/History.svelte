@@ -129,11 +129,11 @@
   let selectedCount = $derived(selectedInOrder(selected, addOrder).length);
   let allState = $derived(selectAllState(selected, addOrder));
 
+  let timeFmt = $derived(new Intl.DateTimeFormat(i18n.locale, { hour: "2-digit", minute: "2-digit" }));
+  let dateFmt = $derived(new Intl.DateTimeFormat(i18n.locale));
+
   function formatTime(atMs: number): string {
-    return new Date(atMs).toLocaleTimeString(i18n.locale, {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return timeFmt.format(atMs);
   }
 
   function formatPlayedAt(atMs: number): string {
@@ -141,14 +141,14 @@
     const days = calendarDaysAgo(atMs, now);
     if (days === 0) return t.playedToday(time);
     if (days === 1) return t.playedYesterday(time);
-    return `${new Date(atMs).toLocaleDateString(i18n.locale)} ${time}`;
+    return `${dateFmt.format(atMs)} ${time}`;
   }
 
   function formatDayHeading(atMs: number): string {
     const days = calendarDaysAgo(atMs, now);
     if (days === 0) return t.playedToday("").trim();
     if (days === 1) return t.playedYesterday("").trim();
-    return new Date(atMs).toLocaleDateString(i18n.locale);
+    return dateFmt.format(atMs);
   }
 
   function setView(next: "tracks" | "log") {

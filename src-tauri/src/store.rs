@@ -148,6 +148,25 @@ where
         .map_err(persistence_io_error)
 }
 
+pub fn save_queue_and_session<T>(
+    dir: &Path,
+    queue: &VecDeque<T>,
+    session: &Session,
+) -> io::Result<()>
+where
+    T: Clone + Into<QueueItem>,
+{
+    let queue = queue.iter().cloned().map(Into::into).collect();
+    let session = session.clone();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.queue = queue;
+            state.session = session;
+            Ok(())
+        })
+        .map_err(persistence_io_error)
+}
+
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
     #[serde(default)]

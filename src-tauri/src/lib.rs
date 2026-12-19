@@ -2,6 +2,7 @@
 mod queue;
 mod queue_progress;
 mod transport_fade;
+mod audio_power;
 mod output_guard;
 mod store;
 mod store_cache;
@@ -66,6 +67,21 @@ impl Playback {
 static PLAYBACK: OnceLock<Playback> = OnceLock::new();
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+static STREAM_WAKE: OnceLock<audio_power::StreamWake> = OnceLock::new();
+
+fn stream_wake() -> &'static audio_power::StreamWake {
+    STREAM_WAKE.get_or_init(audio_power::StreamWake::new)
+}
+
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+fn emit_playback_changed() {
+    if let Some(app) = APP_HANDLE.get() {
+        use tauri::Emitter;
+        let _ = app.emit("playback-changed", ());
+    }
+}
 
 static ALLOW_NON_FUNKOT: AtomicBool = AtomicBool::new(true);
 
@@ -225,6 +241,7 @@ fn flip_paused(paused: &AtomicBool) -> bool {
     }
     let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
     record_pause_change(paused, now_paused);
+    stream_wake().notify();
     now_paused
 }
 
@@ -242,6 +259,7 @@ fn set_paused(paused: &AtomicBool, desired: bool) -> bool {
         return false;
     }
     record_pause_change(paused, desired);
+    stream_wake().notify();
     true
 }
 
@@ -300,6 +318,11 @@ struct AppDirs {
 /// right ownership, so the app has to be the one to ask.
 #[cfg(target_os = "android")]
 fn platform_dirs() -> Result<AppDirs, String> {
+    static ANDROID_DIRS: OnceLock<AppDirs> = OnceLock::new();
+    if let Some(cached) = ANDROID_DIRS.get() {
+        return Ok(cached.clone());
+    }
+
     use jni::objects::{JObject, JString};
     use jni::{Env, JavaVM};
 
@@ -363,7 +386,7 @@ fn platform_dirs() -> Result<AppDirs, String> {
     let data = PathBuf::from(&files);
     let cache = data.join("funkot-cache");
     ensure_dirs(Some(Path::new(&music)), &cache, &data)?;
-    Ok(AppDirs {
+    let dirs = AppDirs {
         music_dir: music,
         cache_dir: cache.to_string_lossy().into_owned(),
         data_dir: files,
@@ -371,7 +394,9 @@ fn platform_dirs() -> Result<AppDirs, String> {
         music_dir_unavailable: false,
         music_dir_needed: false,
         music_dir_configurable: false,
-    })
+    };
+    let _ = ANDROID_DIRS.set(dirs.clone());
+    Ok(dirs)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -2002,14 +2027,17 @@ fn notification_track() -> NotificationTrack {
         None => session_metadata_for(None, &CachedTags::default()),
     };
     let target = path.and_then(|path| {
-        let hash = funkot_core::cache::content_hash(&path).ok()?;
+        let hash = DATA_DIR
+            .get()
+            .and_then(|dir| store_cache::content_hash(dir, &path).ok())
+            .or_else(|| funkot_core::cache::content_hash(&path).ok())?;
         Some(playlist_service::TrackTarget {
             path: path.to_string_lossy().into_owned(), expected_hash: Some(hash),
         })
     });
     let favorite = target.as_ref().and_then(|track| track.expected_hash.as_ref()).is_some_and(|hash| {
         playlist_service::existing().is_some_and(|service| {
-            service.lock().unwrap_or_else(|e| e.into_inner()).catalog_view().favorite_hashes.contains(hash)
+            service.lock().unwrap_or_else(|e| e.into_inner()).is_favorite(hash)
         })
     });
     NotificationTrack { title, artist, target, favorite }
@@ -2088,13 +2116,15 @@ fn lock_now_unless_stale(audition: bool) -> Option<std::sync::MutexGuard<'static
     Some(now)
 }
 
+pub(crate) fn retire_started_in_flight_in_memory(item: &QueueItem) {
+    let mut session = SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store::retire_revoked(&mut session.in_flight, item);
+}
+
 fn retire_started_in_flight(item: &QueueItem) {
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        store::retire_revoked(&mut session.in_flight, item);
-    }
+    retire_started_in_flight_in_memory(item);
     persist_session();
 }
 
@@ -2210,6 +2240,7 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 };
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
                 if changed && !audition {
                     let origin = playlist_service::current_queue_origin();
@@ -2234,6 +2265,7 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 };
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
                 if changed && !audition {
                     let origin = started_origin;
@@ -2259,6 +2291,7 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                         persist_pause_state(&playback.paused);
                     }
                     service_sync_state();
+                    emit_playback_changed();
                 }
                 log::info!("engine reports finished");
             }
@@ -2283,6 +2316,7 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 }
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
                 let origin = if heard { playlist_service::current_queue_origin() } else { None };
                 if heard {
@@ -2339,6 +2373,17 @@ fn log_playback_diagnostics(sample_rate: u32, snapshot: playback_diagnostics::Di
     }
 }
 
+fn output_buffer_sizes() -> &'static [cpal::BufferSize] {
+    #[cfg(target_os = "android")]
+    {
+        &[cpal::BufferSize::Fixed(2048), cpal::BufferSize::Default]
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        &[cpal::BufferSize::Default]
+    }
+}
+
 // Stream setup needs the device, render state, and event endpoints.
 #[allow(clippy::too_many_arguments)]
 fn open_output_stream(
@@ -2364,11 +2409,6 @@ fn open_output_stream(
             supported.channels()
         ));
     }
-    let config = cpal::StreamConfig {
-        channels: 2,
-        sample_rate,
-        buffer_size: cpal::BufferSize::Default,
-    };
     if let Some(capture) = &capture {
         let endpoint_id = device
             .id()
@@ -2379,11 +2419,25 @@ fn open_output_stream(
             .open_output_stream(endpoint_id, sample_rate)
             .map_err(|e| format!("navigation capture output-stream receipt: {e}"))?;
     }
-    let mut transport_fade = transport_fade::TransportFade::new(sample_rate);
-    let mut core_diagnostics = playback_diagnostics::CoreDiagnosticsPublisher::new(&diagnostics);
-    let mut first_live_preparation_captured = false;
-    let stream = device
-        .build_output_stream(
+    let mut last_err = None;
+    let mut opened = None;
+    for &buffer_size in output_buffer_sizes() {
+        let config = cpal::StreamConfig {
+            channels: 2,
+            sample_rate,
+            buffer_size,
+        };
+        let render = Arc::clone(&render);
+        let paused = Arc::clone(&paused);
+        let event_tx = event_tx.clone();
+        let observation = Arc::clone(&observation);
+        let diagnostics = Arc::clone(&diagnostics);
+        let err_log = err_log.clone();
+        let capture = capture.clone();
+        let mut transport_fade = transport_fade::TransportFade::new(sample_rate);
+        let mut core_diagnostics = playback_diagnostics::CoreDiagnosticsPublisher::new(&diagnostics);
+        let mut first_live_preparation_captured = false;
+        match device.build_output_stream(
             config,
             output_guard::guarded(sample_rate, move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
                 let sequence = CALLBACK_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2416,6 +2470,7 @@ fn open_output_stream(
                     navigation_capture::silence_device_output(out);
                     state.stall.reset_silence();
                     set_phase(Phase::Paused);
+                    audio_power::set_fade_silent(true);
                     return;
                 }
                 let audition = state.audition.is_some();
@@ -2457,14 +2512,14 @@ fn open_output_stream(
                         }
                     }
                 }
-                if !audition && !first_live_preparation_captured {
-                    if let Some(observation) = state.engine.first_live_replay_observation() {
-                        FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
-                        if let Some(capture) = &capture {
+                if !audition && !first_live_preparation_captured && state.engine.is_first_live_full_ready() {
+                    FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                    if let Some(capture) = &capture {
+                        if let Some(observation) = state.engine.first_live_replay_observation() {
                             capture.first_live_preparation(observation, sequence);
                         }
-                        first_live_preparation_captured = true;
                     }
+                    first_live_preparation_captured = true;
                 }
                 record_capture(Some(engine_start), Some(state.engine.render_frame()), requested_pause,
                     audition, false, state.engine.navigation_trace_dropped() as u64);
@@ -2482,6 +2537,9 @@ fn open_output_stream(
                     Phase::Paused
                 } else { state.stall.observe(total_frames, silent) };
                 set_phase(phase);
+                audio_power::set_fade_silent(
+                    paused.load(Ordering::Relaxed) && transport_fade.is_silent(),
+                );
 
                 for ev in events {
                     if event_tx
@@ -2511,8 +2569,26 @@ fn open_output_stream(
                 STREAM_ERROR_SEEN.store(true, Ordering::Relaxed);
             },
             None,
+        ) {
+            Ok(stream) => {
+                log::info!("output stream opened: {sample_rate} Hz, buffer={buffer_size:?}");
+                opened = Some(stream);
+                break;
+            }
+            Err(e) => {
+                log::warn!("build_output_stream ({buffer_size:?}): {e}");
+                last_err = Some(e);
+            }
+        }
+    }
+    let stream = opened.ok_or_else(|| {
+        format!(
+            "build_output_stream: {}",
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "no supported buffer size".into())
         )
-        .map_err(|e| format!("build_output_stream: {e}"))?;
+    })?;
     stream
         .play()
         .map_err(|e| format!("stream.play: {e}"))?;
@@ -2573,21 +2649,21 @@ fn audio_thread(
 
     let cache_dir_for_log = cache_dir.clone();
     let playlist_cache = cache_dir_for_log.clone();
+    let capture_requested = std::env::var_os("FUNKOT_NAVIGATION_CAPTURE_DIR").is_some();
     let options = EngineOptions {
         output_sample_rate: sample_rate,
         cache_dir,
         head_only_secs: labeling_mode.then_some(LABELING_HEAD_SECS),
+        capture_first_live_provenance: capture_requested,
         ..Default::default()
     };
 
-    let queue_dir = data_dir.clone();
-    let queue_for_save = Arc::clone(&queue);
     let queue_for_priority = Arc::clone(&queue);
     let queue_for_reserved = Arc::clone(&queue);
     let reserved_dir = data_dir.clone();
     let folder_gate_cache = cache_dir_for_log.clone();
     let folder_gate_data = data_dir.clone();
-    let capture_inputs: Vec<PathBuf> = if std::env::var_os("FUNKOT_NAVIGATION_CAPTURE_DIR").is_some() {
+    let capture_inputs: Vec<PathBuf> = if capture_requested {
         paths.iter().cloned().chain(queue::snapshot(&queue).into_iter().map(|item| item.path))
             .collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     } else { Vec::new() };
@@ -2606,17 +2682,8 @@ fn audio_thread(
                 ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
             ) == PlaybackAdmission::Rejected
         }))
-        .on_pending_consumed(Box::new(move |_pending| {
-            let _saving = SAVE_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let pending: VecDeque<QueueItem> = queue::snapshot(&queue_for_save).into_iter().collect();
-            if let Err(e) = store::save_queue(&queue_dir, &pending) {
-                log::warn!("save_queue({}): {e}", queue_dir.display());
-            }
-        }))
         .on_reserved(Box::new(move |item| {
-            let analysis = funkot_core::cache::content_hash(&item.path)
+            let analysis = store_cache::content_hash(&reserved_dir, &item.path)
                 .ok()
                 .and_then(|h| analyzed_cache_entry(&cache_dir_for_log, &h))
                 .is_some();
@@ -2631,12 +2698,19 @@ fn audio_thread(
             );
             let _saving = SAVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let mut session = SESSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let pending: VecDeque<QueueItem> = queue::pending_snapshot(&queue_for_reserved)
+                .into_iter()
+                .collect();
             if queue::reserved_item(&queue_for_reserved)
                 .is_some_and(|reserved| reserved.entry_id == item.entry_id)
             {
                 session.in_flight.push(item.clone());
-                if let Err(e) = store::save_session(&reserved_dir, &session) {
-                    log::warn!("save_session({}): {e}", reserved_dir.display());
+                if let Err(e) = store::save_queue_and_session(&reserved_dir, &pending, &session) {
+                    log::warn!("save_queue_and_session({}): {e}", reserved_dir.display());
+                }
+            } else if item.origin == QueueOrigin::Automatic {
+                if let Err(e) = store::save_queue(&reserved_dir, &pending) {
+                    log::warn!("save_queue({}): {e}", reserved_dir.display());
                 }
             }
         }))
@@ -2738,8 +2812,15 @@ fn audio_thread(
     let mut cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
     let mut reported_lost = false;
     let mut retry_after: Option<Instant> = None;
+    let mut stream_state = audio_power::OutputStreamState::Running;
+    let mut wake_seq = stream_wake().current();
     loop {
-        std::thread::sleep(Duration::from_secs(1));
+        let wait_dur = match stream_state {
+            audio_power::OutputStreamState::Running => Duration::from_secs(1),
+            audio_power::OutputStreamState::SuspendedPaused => Duration::from_secs(60),
+        };
+        stream_wake().wait_since(wake_seq, wait_dur);
+        wake_seq = stream_wake().current();
 
         if let Some(service) = playlist_service::existing() {
             playlist_service::retry_manual_priority(&service, PLAYBACK.get());
@@ -2761,6 +2842,7 @@ fn audio_thread(
                 if let Ok(mut state) = render.lock() {
                     state.stall.reset_silence();
                 }
+                audio_power::set_fade_silent(false);
                 match open_output_stream(
                     sample_rate,
                     Arc::clone(&render),
@@ -2775,6 +2857,7 @@ fn audio_thread(
                         cb_watch =
                             CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
                         stream = Some(s);
+                        stream_state = audio_power::OutputStreamState::Running;
                         reported_lost = false;
                         retry_after = None;
                         say!("output device reopened");
@@ -2796,10 +2879,52 @@ fn audio_thread(
             continue;
         }
 
-        let lost = cb_watch.observe(
-            CALLBACK_TICKS.load(Ordering::Relaxed),
-            STREAM_ERROR_SEEN.load(Ordering::Relaxed),
+        let want_suspend = audio_power::should_suspend_stream(
+            paused.load(Ordering::Relaxed),
+            audio_power::is_fade_silent(),
+            AUDITIONING.load(Ordering::Relaxed),
+            AUDITION_PREPARING.load(Ordering::Relaxed),
+            capture.is_some(),
         );
+        let mut resume_failed = false;
+        if stream_state == audio_power::OutputStreamState::Running && want_suspend {
+            if let Some(s) = stream.as_ref() {
+                match s.pause() {
+                    Ok(()) => {
+                        stream_state = audio_power::OutputStreamState::SuspendedPaused;
+                        stalled_since = None;
+                        log::info!("output stream paused while idle");
+                    }
+                    Err(e) => log::warn!("stream.pause: {e}"),
+                }
+            }
+        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused && !want_suspend {
+            if let Some(s) = stream.as_ref() {
+                match s.play() {
+                    Ok(()) => {
+                        stream_state = audio_power::OutputStreamState::Running;
+                        cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+                        stalled_since = None;
+                        log::info!("output stream resumed");
+                    }
+                    Err(e) => {
+                        log::warn!("stream.play (resume): {e}");
+                        resume_failed = true;
+                    }
+                }
+            }
+        }
+
+        let lost = if resume_failed {
+            true
+        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused {
+            STREAM_ERROR_SEEN.load(Ordering::Relaxed)
+        } else {
+            cb_watch.observe(
+                CALLBACK_TICKS.load(Ordering::Relaxed),
+                STREAM_ERROR_SEEN.load(Ordering::Relaxed),
+            )
+        };
         if !lost {
             match (get_phase() == Phase::Stalled, stalled_since) {
                 (true, None) => {
@@ -2832,6 +2957,8 @@ fn audio_thread(
             // Drop *before* clearing the flag: stream drop joins cpal's worker
             // so the error callback finishes first.
             drop(stream.take());
+            stream_state = audio_power::OutputStreamState::Running;
+            audio_power::set_fade_silent(false);
             STREAM_ERROR_SEEN.store(false, Ordering::Relaxed);
             stalled_since = None;
             retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
@@ -3210,6 +3337,8 @@ fn start_impl(
     }
 
     service_set_running(true);
+    stream_wake().notify();
+    emit_playback_changed();
 
     *started = true;
     Ok(found)
@@ -3319,6 +3448,8 @@ fn install_audition(engine: Engine) -> Result<(), String> {
     };
     drop(previous);
     playback.paused.store(false, Ordering::Relaxed);
+    stream_wake().notify();
+    emit_playback_changed();
     Ok(())
 }
 
@@ -3375,6 +3506,7 @@ fn prepare_audition<E>(
     let result = build().and_then(install);
     if result.is_err() {
         paused.store(before, Ordering::Relaxed);
+        stream_wake().notify();
     }
     AUDITION_PREPARING.store(false, Ordering::Relaxed);
     result
@@ -3410,6 +3542,8 @@ fn resume_autodj() -> Result<(), String> {
     drop(previous);
     service_sync_state();
     playback.paused.store(false, Ordering::Relaxed);
+    stream_wake().notify();
+    emit_playback_changed();
     {
         let mut session = SESSION
             .lock()
@@ -3467,6 +3601,7 @@ fn toggle_pause() -> Result<bool, String> {
     let playback = PLAYBACK.get().ok_or("not playing")?;
     let now_paused = flip_paused(&playback.paused);
     service_sync_state();
+    emit_playback_changed();
     Ok(now_paused)
 }
 
@@ -3525,7 +3660,7 @@ fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
     }
     let dirs = resolve_dirs(app).ok()?;
     let cache_dir = PathBuf::from(dirs.cache_dir);
-    let secs = funkot_core::cache::content_hash(now)
+    let secs = store_cache::content_hash(Path::new(&dirs.data_dir), now)
         .ok()
         .and_then(|h| analyzed_cache_entry(&cache_dir, &h))
         .and_then(|a| mix_duration::TrackTiming::from_analysis(&a, &EngineOptions::default()))
@@ -3626,9 +3761,9 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
         (t.from.clone(), t.to.clone())
     };
 
-    let from_hash = funkot_core::cache::content_hash(&from)
+    let from_hash = store_cache::content_hash(data_dir, &from)
         .map_err(|e| format!("cannot hash {}: {e}", from.display()))?;
-    let to_hash = funkot_core::cache::content_hash(&to)
+    let to_hash = store_cache::content_hash(data_dir, &to)
         .map_err(|e| format!("cannot hash {}: {e}", to.display()))?;
 
     let from_title = {
@@ -3706,7 +3841,7 @@ fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackR
 
     let mut meta_by_hash = std::collections::BTreeMap::new();
     for path in &paths {
-        let Ok(hash) = funkot_core::cache::content_hash(path) else {
+        let Ok(hash) = store_cache::content_hash(&data_dir, path) else {
             continue;
         };
         let row = track_row(
@@ -4161,7 +4296,7 @@ pub(crate) fn admit_playback_path(
     if allow_non_funkot {
         return PlaybackAdmission::Accepted;
     }
-    let Ok(hash) = funkot_core::cache::content_hash(path) else {
+    let Ok(hash) = store_cache::content_hash(data_dir, path) else {
         return PlaybackAdmission::Unavailable;
     };
     if analyzed_cache_entry(cache_dir, &hash).is_none() {
@@ -6565,6 +6700,8 @@ fn scan_library_under_index_lock(
     let provenance = loaded_index.provenance;
     let next_added_order = store::next_added_order(&loaded_index.index);
     let mut hash_index = loaded_index.index;
+    let original_index = (provenance == store::HashIndexProvenance::Loaded)
+        .then(|| hash_index.clone());
     let scan_now = store::utc_rfc3339_now();
     let original_keys: std::collections::BTreeSet<String> =
         hash_index.keys().cloned().collect();
@@ -6578,6 +6715,7 @@ fn scan_library_under_index_lock(
 
     let mut rows: Vec<TrackRow> = Vec::with_capacity(found);
     let mut seen_paths = std::collections::BTreeSet::new();
+    let mut last_progress = Instant::now();
     for path in &paths {
         let path_key = path.to_string_lossy().into_owned();
         seen_paths.insert(path_key.clone());
@@ -6618,11 +6756,14 @@ fn scan_library_under_index_lock(
             hash.as_deref(),
             tags,
         ));
-        progress(LibraryScanProgress {
+        if rows.len() == found || last_progress.elapsed() >= Duration::from_millis(100) {
+            progress(LibraryScanProgress {
                 phase: "hashing".into(),
                 found,
                 done: rows.len(),
             });
+            last_progress = Instant::now();
+        }
     }
 
     if complete {
@@ -6655,6 +6796,13 @@ fn scan_library_under_index_lock(
         &hash_index,
         plan,
         |dir, index| {
+            if kind == store::ArrivalsKind::Normal
+                && original_index.as_ref().is_some_and(|orig| orig == index)
+            {
+                store_cache::cache_in_memory(dir, index);
+                index_saved = true;
+                return Ok(());
+            }
             store_cache::save_hash_index(dir, index)?;
             index_saved = true;
             Ok(())
@@ -7590,7 +7738,7 @@ fn reapply_overrides(
     if overrides.is_empty() {
         return;
     }
-    let Ok(hash) = funkot_core::cache::content_hash(path) else {
+    let Ok(hash) = store_cache::content_hash(data_dir, path) else {
         return;
     };
     let Some(entry) = overrides.get(&hash) else {
@@ -7637,13 +7785,19 @@ fn spawn_analysis_worker(
         .spawn(move || {
             use tauri::Emitter;
 
+            #[cfg(target_os = "android")]
+            {
+                // SAFETY: PRIO_PROCESS with pid 0 lowers scheduling priority of the calling analysis thread only.
+                unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10); }
+            }
+
             let total = paths.len();
             for (i, path) in paths.iter().enumerate() {
                 wait_out_startup();
 
                 let name = file_name_str(path);
 
-                let hash = funkot_core::cache::content_hash(path).ok();
+                let hash = store_cache::content_hash(&data_dir, path).ok();
                 if hash
                     .as_deref()
                     .and_then(|h| analyzed_cache_entry(&cache_dir, h))
@@ -7702,6 +7856,9 @@ fn spawn_analysis_worker(
                 }
 
                 LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
+
+                #[cfg(target_os = "android")]
+                std::thread::sleep(Duration::from_millis(50));
 
                 let row = {
                     let _saving = SAVE_LOCK
@@ -8028,11 +8185,14 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
             )
             .is_ok()
             {
-                match action {
-                    0 => { flip_paused(&playback.paused); }
-                    4 => { set_paused(&playback.paused, false); }
-                    5 => { set_paused(&playback.paused, true); }
+                let changed = match action {
+                    0 => { flip_paused(&playback.paused); true }
+                    4 => set_paused(&playback.paused, false),
+                    5 => set_paused(&playback.paused, true),
                     _ => unreachable!(),
+                };
+                if changed {
+                    emit_playback_changed();
                 }
             }
         }
@@ -8220,6 +8380,7 @@ pub fn run() {
             current_track_http::start(current_track_http_snapshot);
             use tauri::Manager;
             let handle = app.handle().clone();
+            let _ = APP_HANDLE.set(handle.clone());
             #[cfg(not(target_os = "android"))]
             match handle.path().app_data_dir() {
                 Ok(data) => {

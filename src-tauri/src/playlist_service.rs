@@ -153,6 +153,12 @@ impl Service {
     pub fn recovery_status(&self) -> crate::playback_state::PlaybackRecoveryStatus {
         self.disk.recovery_status()
     }
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn is_favorite(&self, hash: &str) -> bool {
+        self.catalog
+            .definition(FAVORITES_ID)
+            .is_ok_and(|list| list.entries.iter().any(|entry| entry.track.content_hash == hash))
+    }
     pub fn catalog_view(&self) -> CatalogView {
         CatalogView { revision: self.catalog.revision, active_id: self.catalog.active_id.clone(), generation: self.catalog.generation,
             favorite_hashes: self.catalog.definition(FAVORITES_ID).map(|list| list.entries.iter().map(|entry| entry.track.content_hash.clone()).collect()).unwrap_or_default(),
@@ -289,7 +295,7 @@ impl Service {
             self.catalog.observe_progress(claim.progress(index), Observation::Current(index), None)
         } else { self.catalog.revision += 1; true };
         let retired = valid && claim.source.is_none() && queue::mark_started(&self.queue, &claim.item);
-        if retired { crate::retire_started_in_flight(&claim.item); }
+        if retired { crate::retire_started_in_flight_in_memory(&claim.item); }
         self.catalog.current = valid.then(|| CurrentOccurrence { playlist_id: claim.source.clone(), run_id: claim.run,
             entry_id: claim.entry, track_ref: claim.track, origin: if claim.source.is_some() { PlaybackOrigin::Playlist } else { PlaybackOrigin::Normal },
             queue_origin: claim.source.is_none().then_some(claim.item.origin),
@@ -326,7 +332,7 @@ impl Service {
             self.catalog.observe_progress(claim.progress(index), Observation::Started(index), None);
             if claim.source.is_none() {
                 let retired = queue::mark_started(&self.queue, &claim.item);
-                if retired { crate::retire_started_in_flight(&claim.item); }
+                if retired { crate::retire_started_in_flight_in_memory(&claim.item); }
             }
         }
         if let Some(snapshot) = snapshot { self.reconcile_snapshot(snapshot); }
@@ -359,9 +365,7 @@ impl Service {
             }
         }
     }
-    fn lookup(&self, track: &TrackRef) -> Result<PathBuf, &'static str> {
-        let _index = crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-        let index = store::load_hash_index(&self.data).index;
+    fn lookup_in_index(&self, track: &TrackRef, index: &store::HashIndex) -> Result<PathBuf, &'static str> {
         let matches = |path: &Path, entry: &store::HashIndexEntry| entry.hash == track.content_hash && store::fingerprint_matches(path, entry);
         if index.get(track.preferred_path.to_string_lossy().as_ref()).is_some_and(|e| matches(&track.preferred_path, e)) { return Ok(track.preferred_path.clone()); }
         if track.preferred_path.is_file() && funkot_core::cache::content_hash(&track.preferred_path).is_ok_and(|h| h == track.content_hash) {
@@ -369,26 +373,38 @@ impl Service {
         }
         index.iter().find(|(p,e)| matches(Path::new(p), e)).map(|(p,_)| PathBuf::from(p)).ok_or("missing")
     }
-    fn track_ref(&self, target: &TrackTarget) -> Result<TrackRef, CommandError> {
+    fn lookup(&self, track: &TrackRef) -> Result<PathBuf, &'static str> {
         let _index = crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-        let mut index = store::load_hash_index(&self.data).index;
+        let index = store::load_hash_index(&self.data).index;
+        self.lookup_in_index(track, &index)
+    }
+    fn track_ref_in_index(&self, target: &TrackTarget, index: &mut store::HashIndex) -> Result<TrackRef, CommandError> {
         let path = PathBuf::from(&target.path);
-        let resolved = store::resolve_library_file(&path, &mut index).map_err(|_| error("identity_unavailable"))?;
+        let resolved = store::resolve_library_file(&path, index).map_err(|_| error("identity_unavailable"))?;
         if target.expected_hash.as_ref().is_some_and(|h| h != &resolved.hash) { return Err(error("identity_changed")); }
         Ok(TrackRef { content_hash: resolved.hash, preferred_path: path.clone(),
             title: resolved.title.unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into()), artist: resolved.artist.unwrap_or_default() })
     }
+    fn track_ref(&self, target: &TrackTarget) -> Result<TrackRef, CommandError> {
+        let _index = crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        let mut index = store::load_hash_index(&self.data).index;
+        self.track_ref_in_index(target, &mut index)
+    }
     pub fn inspect_entries(&mut self, id: &str) -> Result<Details, CommandError> {
-        for entry in self.catalog.definition(id)?.entries.clone() {
+        let entries = self.catalog.definition(id)?.entries.clone();
+        let _index = crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+        let index = store::load_hash_index(&self.data).index;
+        for entry in entries {
             if self.admission_blocked.contains(&(id.into(), entry.entry_id.clone())) {
                 self.availability.insert(entry.entry_id, ("unplayable".into(), "non_funkot".into()));
-            } else if let Err(reason) = self.lookup(&entry.track) {
+            } else if let Err(reason) = self.lookup_in_index(&entry.track, &index) {
                 self.availability.insert(entry.entry_id, ("missing".into(), reason.into()));
             } else if !self.availability.get(&entry.entry_id)
                 .is_some_and(|(_, reason)| reason == "admission_unavailable") {
                 self.availability.remove(&entry.entry_id);
             }
         }
+        drop(_index);
         self.details(id, true)
     }
     pub fn restore_saved_queue(&mut self) -> Result<RestoredPlayback, CommandError> {
@@ -895,6 +911,17 @@ pub fn add_notification_favorite(service: &Shared, track: TrackTarget) -> Result
 /// (an audition, a pending navigation, fewer than [`crate::SWAP_DEADLINE_SECS`]
 /// to the transition). The playback loop calls this every tick to retry.
 pub fn retry_manual_priority(service: &Shared, playback: Option<&crate::Playback>) {
+    if crate::AUDITIONING.load(Ordering::Relaxed) || crate::AUDITION_PREPARING.load(Ordering::Relaxed) {
+        return;
+    }
+    if playback.is_some_and(|p| {
+        let frames = crate::FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
+        p.sample_rate != 0
+            && frames != u64::MAX
+            && (frames as f64 / p.sample_rate as f64) <= crate::SWAP_DEADLINE_SECS
+    }) {
+        return;
+    }
     let target = {
         let owner = service.lock().unwrap_or_else(|e| e.into_inner());
         if owner.active().is_some() || !queue::manual_priority_needed(&owner.queue) { return; }
@@ -999,7 +1026,10 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
         Action::Create { name } => { result.created_id = Some(next.create(name, vec![])?); }
         Action::SaveQueue { name } => {
             if owner.active().is_some() { return Err(error("stale")); }
-            let tracks = normal.iter().map(|item| owner.track_ref(&TrackTarget { path: item.path.to_string_lossy().into(), expected_hash: None })).collect::<Result<Vec<_>,_>>()?;
+            let _index = crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+            let mut index = store::load_hash_index(&owner.data).index;
+            let tracks = normal.iter().map(|item| owner.track_ref_in_index(&TrackTarget { path: item.path.to_string_lossy().into(), expected_hash: None }, &mut index)).collect::<Result<Vec<_>,_>>()?;
+            drop(_index);
             result.created_id = Some(next.create(name, tracks)?);
         }
         Action::Select { id } => { force_source = next.active_id != id; next.select(id)?; }
@@ -1049,11 +1079,15 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
         }
         Action::Append { tracks, mode } => {
             if !["single", "many", "arrivals"].contains(&mode.as_str()) { return Err(error("invalid_input")); }
+            let overrides = (!crate::ALLOW_NON_FUNKOT.load(Ordering::Relaxed)).then(|| store::load_overrides(&owner.data));
+            let active = owner.active().is_some();
+            let _index_guard = active.then(|| crate::INDEX_LOCK.lock().unwrap_or_else(|e|e.into_inner()));
+            let mut index = active.then(|| store::load_hash_index(&owner.data).index);
             let mut accepted = Vec::new();
             for track in tracks {
                 let path = PathBuf::from(&track.path);
-                if !crate::ALLOW_NON_FUNKOT.load(Ordering::Relaxed) && crate::gated_non_funkot(&path, &owner.cache, &owner.data) { result.rejected += 1; continue; }
-                if owner.active().is_some() { accepted.push(owner.track_ref(&track)?); }
+                if overrides.as_ref().is_some_and(|rules| crate::gated_with_overrides(&path, &owner.cache, &owner.data, rules)) { result.rejected += 1; continue; }
+                if let Some(index) = index.as_mut() { accepted.push(owner.track_ref_in_index(&track, index)?); }
                 else {
                     let at = normal.iter().position(|i| i.origin == QueueOrigin::Automatic).unwrap_or(normal.len());
                     let item = QueueItem::manual(path);
@@ -1063,6 +1097,8 @@ fn command_with(service: &Shared, request: Request, playback: Option<&crate::Pla
                 }
                 result.added += 1;
             }
+            drop(index);
+            drop(_index_guard);
             if let Some(id) = next.active_id.clone() { if !accepted.is_empty() {
                 let added = next.append(&id, accepted)?.len();
                 result.skipped += result.added - added;

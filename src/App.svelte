@@ -24,6 +24,17 @@
   let t = $derived(i18n.t);
 
   let panelOpen = $derived(!!tagEditorSession.current || !!libraryView.detailPath);
+  const wideMedia = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(min-width: 48rem)")
+    : null;
+  let wideLayout = $state(wideMedia ? wideMedia.matches : true);
+  $effect(() => {
+    if (!wideMedia) return;
+    const onChange = (e: MediaQueryListEvent) => { wideLayout = e.matches; };
+    wideLayout = wideMedia.matches;
+    wideMedia.addEventListener("change", onChange);
+    return () => wideMedia.removeEventListener("change", onChange);
+  });
   let panesWidth = $state(0);
   let panelWidth = $derived(clampPanel(libraryView.panelWidth, panesWidth));
   let bounds = $derived(panelBounds(panesWidth));
@@ -163,7 +174,7 @@
             <TrackPanel />
           </UiBoundary>
         </div>
-      {:else}
+      {:else if wideLayout}
         <div class="pane dock">
           <UiBoundary>
             <Dock />

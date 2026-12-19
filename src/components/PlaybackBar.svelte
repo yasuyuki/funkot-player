@@ -131,7 +131,7 @@
 {#snippet icon(d: string)}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={d} fill="currentColor" /></svg>{/snippet}
 
 <div class="playback-bar" class:auditioning role="toolbar" aria-label={t.playbackControlsLabel}>
-  <div class="bar" aria-hidden="true"><div class="bar-fill" style={`width: ${progressPct}%`}></div></div>
+  <div class="bar" aria-hidden="true"><div class="bar-fill" style={`transform: scaleX(${progressPct / 100})`}></div></div>
   <div class="inner">
     {#if auditioning}
       <span class="what">{auditionLabel}</span>
@@ -192,7 +192,7 @@
   }
   .playback-bar.auditioning { background: var(--color-audition-banner-bg); }
   .bar { height: 3px; background: var(--color-pressed-bg); }
-  .bar-fill { height: 100%; background: var(--color-text); }
+  .bar-fill { width: 100%; height: 100%; background: var(--color-text); transform-origin: left center; will-change: transform; }
   .inner {
     display: flex;
     flex-wrap: wrap;

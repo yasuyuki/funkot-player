@@ -16,21 +16,41 @@
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    function clearTimer() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
     async function tick() {
+      clearTimer();
+      if (cancelled || document.hidden) return;
       try {
         lines = await pollLog();
       } catch (e) {
         store.lastError = String(e);
       }
-      if (!cancelled) {
-        timer = setTimeout(tick, POLL_INTERVAL_MS);
+      if (!cancelled && !document.hidden) {
+        timer = setTimeout(() => void tick(), POLL_INTERVAL_MS);
       }
     }
+
+    function onVisibilityChange() {
+      if (document.hidden) {
+        clearTimer();
+      } else {
+        void tick();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void tick();
 
     return () => {
       cancelled = true;
-      if (timer !== null) clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   });
 

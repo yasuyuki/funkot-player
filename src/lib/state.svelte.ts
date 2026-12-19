@@ -74,31 +74,30 @@ import {
   nextLibraryRefreshOwed,
   type RefreshAttempt,
 } from "./arrivals";
-import { applyAnalysisProgress, preserveLibraryAddedOrder } from "./library-sort";
+import { applyAnalysisProgressBatch, preserveLibraryAddedOrder } from "./library-sort";
+import { observationSchedule } from "./observation-policy";
 import { TrackTagsClient } from "./track-tags-client";
 import { canSkipNext } from "./transportMode";
 import { toast } from "./toast.svelte";
 import { i18n } from "./i18n.svelte";
 import { isLocale, type Locale } from "./locale";
 
-const POLL_INTERVAL_MS = 500;
-
-const INTERPOLATION_TICK_MS = 250;
+const ANALYSIS_FLUSH_MS = 250;
 
 const PLAY_HISTORY_LIMIT = 200;
 
 const IMPORT_RETRY_MS = 1500;
 
 class PlayerStore {
-  dirs = $state<AppDirs | null>(null);
-  player = $state<PlayerState | null>(null);
-  queue = $state<QueueSnapshot | null>(null);
-  catalog = $state<PlaylistCatalogSnapshot | null>(null);
-  favoriteBusy = $state<Set<string>>(new Set());
+  dirs = $state.raw<AppDirs | null>(null);
+  player = $state.raw<PlayerState | null>(null);
+  queue = $state.raw<QueueSnapshot | null>(null);
+  catalog = $state.raw<PlaylistCatalogSnapshot | null>(null);
+  favoriteBusy = $state.raw<Set<string>>(new Set());
   favoriteHashes = $derived<ReadonlySet<string>>(new Set(this.catalog?.favorite_hashes ?? []));
-  browsedPlaylist = $state<import("./tauri").PlaylistDetails | null>(null);
-  library = $state<Map<string, TrackRow>>(new Map());
-  trackTags = $state<TrackTagsSnapshot | null>(null);
+  browsedPlaylist = $state.raw<import("./tauri").PlaylistDetails | null>(null);
+  library = $state.raw<Map<string, TrackRow>>(new Map());
+  trackTags = $state.raw<TrackTagsSnapshot | null>(null);
   trackTagsError = $state<unknown>(null);
   #tagClient = new TrackTagsClient({
     list: listTrackTags,
@@ -111,24 +110,33 @@ class PlayerStore {
   async saveTrackTags(request: TagUpdateRequest): Promise<TagUpdateResult> {
     return this.#tagClient.save(request);
   }
-  analysis = $state<{ done: number; total: number; name: string } | null>(null);
-  libraryScan = $state<LibraryScanProgress | null>({
+  analysis = $state.raw<{ done: number; total: number; name: string } | null>(null);
+  libraryScan = $state.raw<LibraryScanProgress | null>({
     phase: "walking",
     found: 0,
     done: 0,
   });
   lastError = $state<string | null>(null);
-  flaggedRows = $state<FlaggedTrackRow[]>([]);
+  flaggedRows = $state.raw<FlaggedTrackRow[]>([]);
   allowNonFunkot = $state(true);
   labelingMode = $state(false);
-  playbackRecovery = $state<PlaybackRecoveryStatus | null>(null);
+  playbackRecovery = $state.raw<PlaybackRecoveryStatus | null>(null);
   localeReady = $state(false);
   activeLabelingMode = $state<boolean | null>(null);
-  arrivals = $state<NewArrival[]>([]);
-  playHistory = $state<PlayHistory | null>(null);
+  arrivals = $state.raw<NewArrival[]>([]);
+  playHistory = $state.raw<PlayHistory | null>(null);
 
   #polledAt = $state(0);
   #tickNow = $state(Date.now());
+  #pollTimer: ReturnType<typeof setTimeout> | null = null;
+  #tickTimer: ReturnType<typeof setInterval> | null = null;
+  #tickIntervalMs: number | null = null;
+  #pollInFlight = false;
+  #pollQueued = false;
+  #lastPlayerJson: string | null = null;
+  #lastQueueJson: string | null = null;
+  #pendingAnalysis: AnalysisProgress[] = [];
+  #analysisFlushTimer: ReturnType<typeof setTimeout> | null = null;
   #libraryBusy = false;
   #importBusy = false;
   #importPending = false;
@@ -184,61 +192,161 @@ class PlayerStore {
         this.libraryScan = event.payload;
       });
       await listen<AnalysisProgress>("analysis-progress", (event) => {
-        const update = applyAnalysisProgress(this.library, event.payload);
-        this.library = update.library;
-        this.analysis = update.analysis;
+        this.#pendingAnalysis.push(event.payload);
+        if (this.#analysisFlushTimer === null) {
+          this.#analysisFlushTimer = setTimeout(() => this.#flushAnalysisProgress(), ANALYSIS_FLUSH_MS);
+        }
       });
       await listen("analysis-done", () => {
+        this.#flushAnalysisProgress();
         this.analysis = null;
         void this.#reloadLibraryQuiet();
         void this.#refreshCatalog();
+      });
+      await listen("playback-changed", () => {
+        if (document.visibilityState === "visible") {
+          void this.#pollNow();
+        }
       });
     } catch (e) {
       this.lastError = String(e);
     }
 
     document.addEventListener("visibilitychange", () => {
+      this.#rescheduleTimers();
       if (document.visibilityState === "visible") {
+        void this.#pollNow();
         void this.doTakePendingImport();
         if (this.#libraryRefreshOwed) void this.doRefreshLibrary();
       }
     });
 
     void this.#refreshCatalog();
-    this.#poll();
-    setInterval(() => {
-      this.#tickNow = Date.now();
-    }, INTERPOLATION_TICK_MS);
+    void this.#pollNow();
 
     this.#markLibraryRefreshOwed();
     await this.doRefreshLibrary();
   }
 
-  async #poll() {
-    try {
-      const state = await playerState();
+  #flushAnalysisProgress(): void {
+    if (this.#analysisFlushTimer !== null) {
+      clearTimeout(this.#analysisFlushTimer);
+      this.#analysisFlushTimer = null;
+    }
+    if (this.#pendingAnalysis.length === 0) return;
+    const batch = this.#pendingAnalysis;
+    this.#pendingAnalysis = [];
+    const update = applyAnalysisProgressBatch(this.library, batch);
+    this.library = update.library;
+    this.analysis = update.analysis;
+  }
+
+  #applyPlayer(state: PlayerState): void {
+    const json = JSON.stringify(state);
+    if (json !== this.#lastPlayerJson) {
+      this.#lastPlayerJson = json;
       this.player = state;
-      this.#reconcileSkipNextPending();
-      this.#polledAt = Date.now();
-      const rev = state.history_revision;
-      if (this.#processedHistoryRevision !== rev) {
-        void this.#pullArrivals(rev);
-      }
-    } catch (e) {
-      this.lastError = String(e);
     }
+  }
+
+  #applyQueue(q: QueueSnapshot): void {
+    const json = JSON.stringify(q);
+    if (json !== this.#lastQueueJson) {
+      this.#lastQueueJson = json;
+      this.queue = q;
+    }
+  }
+
+  #clearPollTimer(): void {
+    if (this.#pollTimer !== null) {
+      clearTimeout(this.#pollTimer);
+      this.#pollTimer = null;
+    }
+  }
+
+  #rescheduleTimers(): void {
+    const schedule = observationSchedule({
+      visible: document.visibilityState === "visible",
+      phase: this.player?.phase ?? "idle",
+      paused: this.player?.paused ?? false,
+      auditioning: this.player?.auditioning ?? false,
+      skipPending: this.skipNextPending !== null,
+    });
+    if (schedule.tickMs !== this.#tickIntervalMs) {
+      if (this.#tickTimer !== null) {
+        clearInterval(this.#tickTimer);
+        this.#tickTimer = null;
+      }
+      this.#tickIntervalMs = schedule.tickMs;
+      if (schedule.tickMs !== null) {
+        this.#tickNow = Date.now();
+        this.#tickTimer = setInterval(() => {
+          this.#tickNow = Date.now();
+        }, schedule.tickMs);
+      }
+    }
+    this.#clearPollTimer();
+    if (schedule.pollMs !== null && !this.#pollInFlight) {
+      this.#pollTimer = setTimeout(() => {
+        this.#pollTimer = null;
+        void this.#poll();
+      }, schedule.pollMs);
+    }
+  }
+
+  #pollNow(): Promise<void> {
+    this.#clearPollTimer();
+    if (this.#pollInFlight) {
+      this.#pollQueued = true;
+      return Promise.resolve();
+    }
+    return this.#poll();
+  }
+
+  async #poll() {
+    this.#pollInFlight = true;
+    const queueGen = this.#queueGen;
     try {
-      const gen = this.#queueGen;
-      const q = await queueStateCmd();
-      if (gen === this.#queueGen) {
-        this.queue = q;
+      const [playerRes, queueRes] = await Promise.allSettled([
+        playerState(),
+        queueStateCmd(),
+      ]);
+      if (playerRes.status === "fulfilled") {
+        const state = playerRes.value;
+        this.#applyPlayer(state);
         this.#reconcileSkipNextPending();
-        if (q.catalog_revision !== undefined && q.catalog_revision !== this.#catalogRevision) void this.#refreshCatalog();
+        const now = Date.now();
+        this.#polledAt = now;
+        this.#tickNow = now;
+        const rev = state.history_revision;
+        if (this.#processedHistoryRevision !== rev) {
+          void this.#pullArrivals(rev);
+        }
+      } else {
+        this.lastError = String(playerRes.reason);
       }
-    } catch (e) {
-      this.lastError = String(e);
+      if (queueRes.status === "fulfilled") {
+        const q = queueRes.value;
+        if (queueGen === this.#queueGen) {
+          this.#applyQueue(q);
+          this.#reconcileSkipNextPending();
+          if (q.catalog_revision !== undefined && q.catalog_revision !== this.#catalogRevision) {
+            void this.#refreshCatalog();
+          }
+        }
+      } else {
+        this.lastError = String(queueRes.reason);
+      }
+    } finally {
+      this.#pollInFlight = false;
+      if (this.#pollQueued && document.visibilityState === "visible") {
+        this.#pollQueued = false;
+        void this.#poll();
+      } else {
+        this.#pollQueued = false;
+        this.#rescheduleTimers();
+      }
     }
-    setTimeout(() => this.#poll(), POLL_INTERVAL_MS);
   }
 
   async #loadPlaybackRecovery(): Promise<void> {
@@ -330,23 +438,13 @@ class PlayerStore {
     this.library = next;
   }
 
-  get libraryList(): TrackRow[] {
-    return Array.from(this.library.values());
-  }
+  libraryList = $derived(Array.from(this.library.values()));
 
-  get newArrivalPaths(): Set<string> {
-    return arrivalPathSet(this.arrivals);
-  }
+  newArrivalPaths = $derived(arrivalPathSet(this.arrivals));
 
-  get actionableNewArrivalCount(): number {
-    return this.actionableNewArrivals.length;
-  }
+  activePlaylist = $derived(this.queue?.playlist ?? null);
 
-  get activeArrivalPlaylistName(): string | null {
-    return this.queue?.source?.playlist_id === null ? null : this.destinationName;
-  }
-
-  get actionableNewArrivals(): NewArrival[] {
+  actionableNewArrivals = $derived.by(() => {
     const id = this.queue?.source?.playlist_id;
     const activeRows = id !== undefined && id !== null && this.activePlaylist?.id === id
       ? this.activePlaylist.rows
@@ -364,6 +462,12 @@ class PlayerStore {
       this.queue?.in_flight.map((item) => item.path) ?? [],
       activePlaylistPaths,
     );
+  });
+
+  actionableNewArrivalCount = $derived(this.actionableNewArrivals.length);
+
+  get activeArrivalPlaylistName(): string | null {
+    return this.queue?.source?.playlist_id === null ? null : this.destinationName;
   }
 
   isNewArrival(path: string): boolean {
@@ -400,7 +504,7 @@ class PlayerStore {
     return this.player?.now_playing ?? null;
   }
 
-  get labelProgress(): { current: number; total: number } {
+  labelProgress = $derived.by(() => {
     const total =
       this.queue?.folder_len && this.queue.folder_len > 0
         ? this.queue.folder_len
@@ -409,7 +513,7 @@ class PlayerStore {
     if (!path) return { current: 0, total };
     const idx = this.libraryList.findIndex((r) => r.path === path);
     return { current: idx >= 0 ? idx + 1 : 0, total };
-  }
+  });
 
   get canStart(): boolean {
     return this.playbackRecovery?.kind === "ready" && !this.dirs?.music_dir_needed && this.libraryList.length >= 1;
@@ -473,6 +577,7 @@ class PlayerStore {
     try {
       await startCmd(this.dirs.music_dir, this.dirs.cache_dir);
       this.activeLabelingMode = this.labelingMode;
+      void this.#pollNow();
     } catch (e) {
       this.lastError = String(e);
     }
@@ -482,6 +587,7 @@ class PlayerStore {
     if (this.playbackRecovery?.kind !== "ready") return;
     try {
       await togglePauseCmd();
+      void this.#pollNow();
     } catch (e) {
       this.lastError = String(e);
     }
@@ -512,7 +618,7 @@ class PlayerStore {
     this.skipNextPending = { startedFrames: player.playback_started_frames };
     try {
       await skipNextCmd();
-      void this.#refreshQueueNow();
+      void this.#pollNow();
       return true;
     } catch (e) {
       this.skipNextPending = null;
@@ -710,7 +816,7 @@ class PlayerStore {
     try {
       const q = await queueStateCmd();
       if (gen === this.#queueGen) {
-        this.queue = q;
+        this.#applyQueue(q);
         this.#reconcileSkipNextPending();
         if (q.catalog_revision !== undefined && q.catalog_revision !== this.#catalogRevision) await this.#refreshCatalog();
       }
@@ -763,15 +869,14 @@ class PlayerStore {
     }
   }
 
-  get activePlaylist() { return this.queue?.playlist ?? null; }
-  get destinationName() {
+  destinationName = $derived.by(() => {
     const id = this.queue?.source?.playlist_id;
     if (id === undefined) return i18n.t.playlistLoading;
     if (id === null) return i18n.t.playlistNormal;
     const name = (this.activePlaylist?.id === id ? this.activePlaylist.name : null)
       ?? this.catalog?.lists.find((list) => list.id === id)?.name;
     return name ? this.playlistName(id, name) : i18n.t.playlistLoading;
-  }
+  });
   playlistName(id: string, name: string): string {
     return id === FAVORITES_PLAYLIST_ID ? i18n.t.favoritesTitle : name;
   }
@@ -779,7 +884,7 @@ class PlayerStore {
   isFavoriteBusy(path: string, contentHash: string | null): boolean {
     return this.favoriteBusy.has(contentHash ?? path);
   }
-  get destinationLabel() { return this.destinationName; }
+  destinationLabel = $derived(this.destinationName);
   /** 1-based place of the last entry for `path` among what is still to play at the add target, or null. */
   positionInDestination(path: string): number | null {
     const playlist = this.activePlaylist;
@@ -789,13 +894,13 @@ class PlayerStore {
     const index = paths.lastIndexOf(path);
     return index < 0 ? null : index + 1;
   }
-  get playlistStoreStatus() { return this.queue?.playlist_store_status ?? this.catalog?.store_status ?? "ready"; }
-  get canPlaylistMutate() { return this.playbackRecovery?.kind === "ready" && this.queue?.source !== undefined && ["ready", "missing", "persist_failed"].includes(this.playlistStoreStatus); }
-  get canAddToSource() {
+  playlistStoreStatus = $derived(this.queue?.playlist_store_status ?? this.catalog?.store_status ?? "ready");
+  canPlaylistMutate = $derived(this.playbackRecovery?.kind === "ready" && this.queue?.source !== undefined && ["ready", "missing", "persist_failed"].includes(this.playlistStoreStatus));
+  canAddToSource = $derived.by(() => {
     const id = this.queue?.source?.playlist_id;
     return this.playbackRecovery?.kind === "ready" && (id === null || (id !== undefined && this.canPlaylistMutate && (this.activePlaylist?.id === id || !!this.catalog?.lists.some((list) => list.id === id))));
-  }
-  get canFavoriteMutate() { return this.catalog !== null && this.canPlaylistMutate; }
+  });
+  canFavoriteMutate = $derived(this.catalog !== null && this.canPlaylistMutate);
 
   async doPlaylist(action: PlaylistAction): Promise<PlaylistCommandResult | null> {
     const anchored = ["rename", "duplicate", "delete", "move", "remove"].includes(action.kind)
@@ -1054,17 +1159,20 @@ class PlayerStore {
 
   #applyFlaggedBarUpdate(updated: TrackRow): void {
     let touched = false;
-    for (const row of this.flaggedRows) {
-      if (row.path !== updated.path) continue;
-      row.intro_bars = updated.intro_bars;
-      row.outro_structure_bars = updated.outro_structure_bars;
-      row.outro_bars = updated.outro_bars;
-      row.intro_manual = updated.intro_manual;
-      row.outro_manual = updated.outro_manual;
-      row.analyzed = updated.analyzed;
+    const next = this.flaggedRows.map((row) => {
+      if (row.path !== updated.path) return row;
       touched = true;
-    }
-    if (touched) this.flaggedRows = [...this.flaggedRows];
+      return {
+        ...row,
+        intro_bars: updated.intro_bars,
+        outro_structure_bars: updated.outro_structure_bars,
+        outro_bars: updated.outro_bars,
+        intro_manual: updated.intro_manual,
+        outro_manual: updated.outro_manual,
+        analyzed: updated.analyzed,
+      };
+    });
+    if (touched) this.flaggedRows = next;
   }
 
   async doSetBars(
@@ -1116,8 +1224,11 @@ class PlayerStore {
 
   async #refreshPlayerNow(): Promise<void> {
     try {
-      this.player = await playerState();
-      this.#polledAt = Date.now();
+      this.#applyPlayer(await playerState());
+      const now = Date.now();
+      this.#polledAt = now;
+      this.#tickNow = now;
+      this.#rescheduleTimers();
     } catch (e) {
       this.lastError = String(e);
     }
@@ -1164,6 +1275,7 @@ class PlayerStore {
     try {
       await resumeAutodjCmd();
       await this.#refreshPlayerNow();
+      void this.#pollNow();
       return true;
     } catch (e) {
       this.lastError = String(e);

@@ -19,6 +19,8 @@ import androidx.webkit.WebViewFeature
 class MainActivity : TauriActivity() {
   private var playerView: WebView? = null
   private var statusTopScript: ScriptHandler? = null
+  private var lastStatusTop: Int? = null
+  private var webViewPaused = false
 
   // env(safe-area-inset-top) is the whole status bar, but some bars (the HiBy
   // R4's is 96px of 1280) are much taller than the icons drawn in them, which
@@ -34,12 +36,15 @@ class MainActivity : TauriActivity() {
       val cutout = insets.displayCutout?.safeInsetTop ?: 0
       val density = resources.displayMetrics.density
       val top = if (bar <= 0) 0 else maxOf(cutout, minOf(bar, bar / 2 + (12 * density).toInt()))
-      val script = "document.documentElement.style.setProperty('--status-top','${top / density}px')"
-      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-        statusTopScript?.remove()
-        statusTopScript = WebViewCompat.addDocumentStartJavaScript(view as WebView, script, setOf("*"))
+      if (top != lastStatusTop) {
+        lastStatusTop = top
+        val script = "document.documentElement.style.setProperty('--status-top','${top / density}px')"
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+          statusTopScript?.remove()
+          statusTopScript = WebViewCompat.addDocumentStartJavaScript(view as WebView, script, setOf("*"))
+        }
+        (view as WebView).evaluateJavascript(script, null)
       }
-      (view as WebView).evaluateJavascript(script, null)
       ViewCompat.onApplyWindowInsets(view, insets)
     }
   }
@@ -94,6 +99,26 @@ class MainActivity : TauriActivity() {
     if (savedInstanceState == null) {
       Import.onIntent(this, intent)
     }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (webViewPaused) {
+      playerView?.let {
+        it.resumeTimers()
+        it.onResume()
+      }
+      webViewPaused = false
+    }
+  }
+
+  override fun onStop() {
+    playerView?.let {
+      it.onPause()
+      it.pauseTimers()
+      webViewPaused = true
+    }
+    super.onStop()
   }
 
   override fun onResume() {

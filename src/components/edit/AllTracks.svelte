@@ -13,6 +13,17 @@
   let openChipKey = $state<string | null>(null);
   let editorOpener: HTMLButtonElement | null = null;
   let busy = $state(false);
+  const wideMedia = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(min-width: 48rem)")
+    : null;
+  let wideLayout = $state(wideMedia ? wideMedia.matches : true);
+  $effect(() => {
+    if (!wideMedia) return;
+    const onChange = (e: MediaQueryListEvent) => { wideLayout = e.matches; };
+    wideLayout = wideMedia.matches;
+    wideMedia.addEventListener("change", onChange);
+    return () => wideMedia.removeEventListener("change", onChange);
+  });
 
   let rows = $derived(store.libraryList);
   let labelingPath = $derived(store.labelingPath);
@@ -248,6 +259,7 @@
 
 <div class="wrap">
   <p class="destination">{t.playlistDestination(store.destinationLabel || t.playlistNormal)} · {t.editImmediate}</p>
+  {#if wideLayout}
   <table class="table">
     <thead>
       <tr>
@@ -360,6 +372,7 @@
       {/each}
     </tbody>
   </table>
+  {:else}
   <div class="cards">
     {#each groups as group (group.key)}
       <section class="group">
@@ -403,6 +416,7 @@
       </section>
     {/each}
   </div>
+  {/if}
 </div>
 
 <style>

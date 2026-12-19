@@ -303,6 +303,8 @@
   {:else}
     <ul class="list">
       {#each rows as row (row.path)}
+        {@const mark = marks.get(row.path)}
+        {@const year = yearOf(row.path)}
         <li
           class="row"
           class:non-funkot={isNonFunkot(row)}
@@ -336,9 +338,9 @@
             {/if}
             <div class="sub">
               <span class="artist">{row.artist || t.noLabel}</span>
-              {#if marks.get(row.path)?.sameName}<span class="mark name">{t.rowSameName(marks.get(row.path)!.format, marks.get(row.path)!.sameName)}</span>{/if}
-              {#if marks.get(row.path)?.sameContent}<span class="mark copy">{t.rowSameContent(marks.get(row.path)!.sameContent)}</span>{/if}
-              <span class="year" aria-label={yearOf(row.path) ? undefined : t.tagUnset}>{yearOf(row.path) ?? "—"}</span>
+              {#if mark?.sameName}<span class="mark name">{t.rowSameName(mark.format, mark.sameName)}</span>{/if}
+              {#if mark?.sameContent}<span class="mark copy">{t.rowSameContent(mark.sameContent)}</span>{/if}
+              <span class="year" aria-label={year ? undefined : t.tagUnset}>{year ?? "—"}</span>
               <span class="dur">{formatDuration(row.duration_secs)}</span>
             </div>
           </button>
@@ -351,7 +353,9 @@
               aria-label={t.playlistAddLabel(row.title, store.destinationLabel || t.playlistNormal)}
             >{#if libraryView.feedbackAt("row", row.path)?.tone === "ok"}<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 16.2 5.3 12l-1.1 1.1 5.3 5.3L20 7.9l-1.1-1.1z" fill="currentColor" /></svg>{:else}<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11.25 4h1.5v7.25H20v1.5h-7.25V20h-1.5v-7.25H4v-1.5h7.25z" fill="currentColor" /></svg>{/if}</button>
           {/if}
-          <NearFeedback at="row" path={row.path} />
+          {#if libraryView.feedback?.at === "row" && libraryView.feedback.path === row.path}
+            <NearFeedback at="row" path={row.path} />
+          {/if}
         </li>
       {/each}
     </ul>
@@ -439,6 +443,8 @@
     border-bottom: 1px solid var(--color-border);
     user-select: none;
     -webkit-user-select: none;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
   }
   .row.non-funkot { color: var(--color-text-dim); }
   .row.current { background: var(--color-panel-bg); box-shadow: inset 3px 0 0 var(--color-ink-pink); }
