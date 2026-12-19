@@ -369,7 +369,7 @@ test("source label and add target stay normal while a stale catalog reply is del
     store.queue = { ...store.queue, playlist: null, source: { playlist_id: null, generation: 3, revision: 5 }, catalog_revision: 5 };
     window.__uiFixture.setReply("queue_state", store.queue);
   });
-  await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_catalog").length), { timeout: 10000 }).toBeGreaterThan(baseline);
+  await expect.poll(() => page.evaluate(() => window.__uiFixture.calls.filter((call) => call.command === "playlist_catalog").length)).toBeGreaterThan(baseline);
   const add = page.locator("section.library li.row").first().getByRole("button", { name: "Add Pulse to Queue" });
   await expect(add).toBeEnabled();
   await add.click();

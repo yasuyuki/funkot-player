@@ -1,3 +1,4 @@
+import { type EventCallback, type EventName } from "@tauri-apps/api/event";
 import { installIpcForTesting, type TrackRow, type TrackTagsSnapshot, type TauriIpc } from "../../src/lib/tauri";
 
 const titles = ["Pulse", "Midnight on the coast — extended festival reconstruction with a very long title", "Dawn", "Afterglow", "帰り道のリミックス", "Last train"];
@@ -69,9 +70,31 @@ const calls: Array<{ command: string; args: unknown }> = [];
 const delayed = new Set<string>();
 const nextFailures = new Map<string, unknown>();
 const pending = new Map<string, Array<{ resolve: (value: unknown) => void; reject: (reason: unknown) => void }>>();
+const listeners = new Map<EventName, Set<EventCallback<unknown>>>();
+let nextEventId = 1;
+let playbackChangeQueued = false;
+function emit(event: EventName, payload: unknown) {
+  const id = nextEventId++;
+  for (const handler of [...(listeners.get(event) ?? [])]) {
+    handler({ event, id, payload });
+  }
+}
+function schedulePlaybackChanged() {
+  if (playbackChangeQueued) return;
+  playbackChangeQueued = true;
+  queueMicrotask(() => {
+    playbackChangeQueued = false;
+    emit("playback-changed", null);
+  });
+}
 const fixtureControl = {
   calls,
-  setReply(command: string, value: unknown) { replies[command] = JSON.parse(JSON.stringify(value)); },
+  setReply(command: string, value: unknown) {
+    replies[command] = JSON.parse(JSON.stringify(value));
+    if (command === "player_state" || command === "queue_state") {
+      schedulePlaybackChanged();
+    }
+  },
   delayNext(command: string) { delayed.add(command); },
   failNext(command: string, reason: unknown) { nextFailures.set(command, reason); },
   resolve(command: string, value: unknown) { pending.get(command)?.shift()?.resolve(value); },
@@ -115,7 +138,13 @@ const ipc: TauriIpc = {
     if (command === "playlist_entries" && (args as { id?: string } | undefined)?.id === "favorites") return structuredClone(replies.playlist_entries_favorites ?? { id: "favorites", name: "Favorites", revision: 1, run_id: 1, total: 0, ended: false, skipped: 0, rows: [] }) as T;
     return structuredClone(replies[command]) as T;
   },
-  async listen() { return () => {}; },
+  async listen<T>(event: EventName, handler: EventCallback<T>) {
+    const set = listeners.get(event) ?? new Set<EventCallback<unknown>>();
+    const wrapped = handler as EventCallback<unknown>;
+    set.add(wrapped);
+    listeners.set(event, set);
+    return () => { set.delete(wrapped); };
+  },
 };
 installIpcForTesting(ipc);
 const initialView = new URLSearchParams(location.search).get("view");
