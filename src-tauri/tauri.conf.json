@@ -15,7 +15,8 @@
       {
         "title": "Funkot",
         "width": 1024,
-        "height": 760
+        "height": 760,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite"
       }
     ],
     "security": {
