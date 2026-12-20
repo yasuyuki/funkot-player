@@ -25,6 +25,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "iOS": {
+      "frameworks": ["AVFoundation", "AudioToolbox"]
+    },
     "android": {
       "minSdkVersion": 26
     }

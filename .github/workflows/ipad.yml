@@ -42,6 +42,11 @@ jobs:
           rustup toolchain install "${{ steps.versions.outputs.rust }}" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           rustup override set "${{ steps.versions.outputs.rust }}"
           command -v xcodegen || brew install xcodegen
+          # Xcode launches Cargo outside src-tauri. Give bindgen Clang's simulator triple.
+          cat >> "$HOME/.cargo/config.toml" <<'EOF'
+          [env]
+          BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim = "--target=arm64-apple-ios-simulator"
+          EOF
           npm ci
           npm run tauri -- ios init --ci
       - name: Build unsigned app
