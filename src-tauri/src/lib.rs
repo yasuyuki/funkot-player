@@ -3985,7 +3985,7 @@ mod manual_next_discard_tests {
         let frames = RATE as u64 * 120;
         PreparedTrack {
             path: PathBuf::from(format!("synthetic-{index}.wav")), playlist_index: index,
-            samples: Arc::new(vec![0.25; frames as usize * 2]), frames,
+            samples: Arc::new(vec![0.25; frames as usize * 2].into()), frames,
             first_downbeat_out: 0, outro_start_out: frames - RATE as u64 * 16,
             outro_end_anchored_out: frames,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,

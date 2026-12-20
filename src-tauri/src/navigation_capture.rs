@@ -635,7 +635,7 @@ mod tests {
         std::fs::write(&input, b"diagnostic input bytes").unwrap();
         let options = EngineOptions { cache_dir: directory.path().join("cache"), ..EngineOptions::default() };
         let track = funkot_core::engine::PreparedTrack {
-            path: input.clone(), playlist_index: 0, samples: Arc::new(vec![0.25; 256]), frames: 128,
+            path: input.clone(), playlist_index: 0, samples: Arc::new(vec![0.25; 256].into()), frames: 128,
             first_downbeat_out: 0, outro_start_out: 128, outro_end_anchored_out: 128,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
         };
@@ -671,7 +671,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let options = EngineOptions { cache_dir: directory.path().join("cache"), ..EngineOptions::default() };
         let track = funkot_core::engine::PreparedTrack {
-            path: PathBuf::from("silent-header.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 256]), frames: 128,
+            path: PathBuf::from("silent-header.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 256].into()), frames: 128,
             first_downbeat_out: 0, outro_start_out: 128, outro_end_anchored_out: 128,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
         };
@@ -755,7 +755,7 @@ mod tests {
         let mut output = [0.5; 8];
         let options = EngineOptions::default();
         let track = funkot_core::engine::PreparedTrack {
-            path: PathBuf::from("gate-test.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16]), frames: 8,
+            path: PathBuf::from("gate-test.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16].into()), frames: 8,
             first_downbeat_out: 0, outro_start_out: 8, outro_end_anchored_out: 8,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
         };
@@ -777,7 +777,7 @@ mod tests {
         let mut output = [0.0; 8];
         let options = EngineOptions::default();
         let track = funkot_core::engine::PreparedTrack {
-            path: PathBuf::from("silent-render-test.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16]), frames: 8,
+            path: PathBuf::from("silent-render-test.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16].into()), frames: 8,
             first_downbeat_out: 0, outro_start_out: 8, outro_end_anchored_out: 8,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
         };
@@ -842,7 +842,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let options = EngineOptions { cache_dir: directory.path().join("cache"), ..EngineOptions::default() };
         let track = funkot_core::engine::PreparedTrack {
-            path: PathBuf::from("writer-gate.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16]), frames: 8,
+            path: PathBuf::from("writer-gate.wav"), playlist_index: 0, samples: Arc::new(vec![0.25; 16].into()), frames: 8,
             first_downbeat_out: 0, outro_start_out: 8, outro_end_anchored_out: 8,
             intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
         };

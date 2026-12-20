@@ -710,7 +710,7 @@ fn playback(tracks: &[(usize, PathBuf)], frames: usize) -> crate::Playback {
     use funkot_core::engine::{Engine, PreparedTrack};
     use std::sync::atomic::AtomicBool;
     let prepared = tracks.iter().map(|(index,path)| PreparedTrack {
-        path: path.clone(), playlist_index: *index, samples: Arc::new(vec![0.25; frames * 2]),
+        path: path.clone(), playlist_index: *index, samples: Arc::new(vec![0.25; frames * 2].into()),
         frames: frames as u64, first_downbeat_out: 0, outro_start_out: frames as u64, outro_end_anchored_out: frames as u64,
         intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
     }).collect();

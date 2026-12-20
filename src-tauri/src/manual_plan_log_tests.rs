@@ -36,7 +36,7 @@ fn callback_keeps_rendering_while_manual_plan_log_is_written() {
     log::set_max_level(log::LevelFilter::Info);
     let track = PreparedTrack {
         path: PathBuf::from("synthetic-log-probe.wav"), playlist_index: 0,
-        samples: Arc::new(vec![0.25; 88_200]), frames: 44_100,
+        samples: Arc::new(vec![0.25; 88_200].into()), frames: 44_100,
         first_downbeat_out: 0, outro_start_out: 44_100, outro_end_anchored_out: 44_100,
         intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
     };

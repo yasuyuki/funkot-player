@@ -22,7 +22,7 @@ impl TrackSource for FiniteSource {
 fn track(index: usize) -> PreparedTrack {
     PreparedTrack {
         path: PathBuf::from(format!("synthetic-{index}.wav")), playlist_index: index,
-        samples: Arc::new(vec![0.25; 4096]), frames: 2048,
+        samples: Arc::new(vec![0.25; 4096].into()), frames: 2048,
         first_downbeat_out: 0, outro_start_out: 2048, outro_end_anchored_out: 2048,
         intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
     }
