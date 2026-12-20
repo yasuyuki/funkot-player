@@ -2720,7 +2720,12 @@ fn audio_thread(
     let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
     let source = playlist_service::configure(&source_owner, source);
     let capture_options = options.clone();
-    let mut engine = match Engine::new_with_source(options, Box::new(source)) {
+    let create_engine = if labeling_mode || capture_requested {
+        Engine::new_with_source
+    } else {
+        Engine::new_forward_only
+    };
+    let mut engine = match create_engine(options, Box::new(source)) {
         Ok(e) => e,
         Err(e) => {
             say!("FAIL: Engine::new_with_source: {e}");
