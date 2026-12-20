@@ -2,34 +2,37 @@
   import { store } from "../lib/state.svelte";
   import { i18n } from "../lib/i18n.svelte";
   import PlaylistSource from "./PlaylistSource.svelte";
+  import { queueAddPoint } from "../lib/add-point";
 
-  /// Beside the library on wide screens: where + puts a track, and what is already at the end there.
+  /// Beside the library on wide screens: where + puts a track, and the tracks just before it there.
   const TAIL = 5;
   let t = $derived(i18n.t);
   let playlist = $derived(store.activePlaylist);
-  let queued = $derived([...(store.queue?.reserved ? [store.queue.reserved] : []), ...(store.queue?.pending ?? [])]);
-  let manual = $derived(queued.filter((item) => item.origin === "manual").length);
+  let point = $derived(queueAddPoint(store.queue?.reserved, store.queue?.pending ?? []));
   let remaining = $derived(playlist ? playlist.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").length : 0);
   let tail = $derived(
     playlist
       ? playlist.rows.slice(-TAIL).map((row) => ({ key: row.entry_id, title: row.title, artist: row.artist }))
-      : queued.slice(-TAIL).map((item) => ({ key: item.entry_id, title: store.titleForPath(item.path), artist: store.artistForPath(item.path) })),
+      : point.before.slice(-TAIL).map((item) => ({ key: item.entry_id, title: store.titleForPath(item.path), artist: store.artistForPath(item.path) })),
   );
 </script>
 
 <aside class="dock" aria-labelledby="dock-heading">
   <p class="kicker"><span id="dock-heading">{t.dockHeading}</span> <span class="hint">{t.dockHint}</span></p>
   <div class="target"><PlaylistSource /></div>
-  <p class="counts">{playlist ? t.dockRemaining(remaining) : t.dockCounts(manual, queued.length - manual)}</p>
-  <h3 class="tail-heading">{t.dockTail}</h3>
+  <p class="counts">{playlist ? t.dockRemaining(remaining) : t.dockCounts(point.before.length, point.automaticAfter)}</p>
+  <h3 class="tail-heading">{playlist ? t.dockTail : t.dockBefore}</h3>
   {#if tail.length === 0}
-    <p class="empty">{t.dockEmpty}</p>
+    <p class="empty">{playlist ? t.dockEmpty : t.dockFirst}</p>
   {:else}
     <ol class="tail">
       {#each tail as row (row.key)}
         <li><span class="title">{row.title}</span><span class="artist">{row.artist}</span></li>
       {/each}
     </ol>
+  {/if}
+  {#if !playlist && point.automaticAfter > 0}
+    <p class="empty">{t.dockAutomaticAfter}</p>
   {/if}
 </aside>
 
