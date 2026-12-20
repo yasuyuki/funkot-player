@@ -59,9 +59,7 @@ jobs:
           udid=$(xcrun simctl list devices available -j | jq -er '[.devices[] | .[] | select(.name | startswith("iPad"))][0].udid')
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          app=$(find src-tauri/gen/apple -type d -name '*.app' -path '*/Products/Applications/*' -print -quit)
-          test -n "$app"
-          xcrun simctl install "$udid" "$app"
+          xcrun simctl install "$udid" src-tauri/gen/apple/build/arm64-sim/Funkot.app
           cd tests/ios
           xcodegen generate
           xcodebuild test -project Smoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO
