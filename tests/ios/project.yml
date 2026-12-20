@@ -1,0 +1,16 @@
+name: Smoke
+targets:
+  Smoke:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Smoke.swift]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: jp.hatsuboshi.funkotplayer.smoke
+schemes:
+  Smoke:
+    build:
+      targets:
+        Smoke: [test]
+    test:
+      targets: [Smoke]
