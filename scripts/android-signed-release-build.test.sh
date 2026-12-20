@@ -341,6 +341,17 @@ role_install_accepts_explicit_address() {
 role_install_rejects() {
     label=$1
     role_install_fixture "$label"
+    if [ "$label" = host-adb-not-executable ]; then
+        # Git Bash on Windows cannot clear the execute bit, so the case cannot
+        # be built there; the Linux checks still run it.
+        probe=$case_dir/execute-bit-probe
+        cp "$tmp/bin/adb" "$probe"
+        chmod a-x "$probe"
+        if [ -x "$probe" ]; then
+            echo "SKIP install refuses $label: this platform keeps the execute bit"
+            return 0
+        fi
+    fi
     status=0
     (
         case "$label" in
