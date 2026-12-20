@@ -3,3 +3,7 @@
 # (Tauri's bundleVCRuntime config is not in @tauri-apps/cli 2.11.x yet.)
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# bindgen 0.70 passes Rust's "-sim" suffix to Clang, which expects "-simulator".
+BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim = "--target=arm64-apple-ios-simulator"

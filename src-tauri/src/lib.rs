@@ -399,25 +399,6 @@ fn platform_dirs() -> Result<AppDirs, String> {
     Ok(dirs)
 }
 
-#[cfg(target_os = "ios")]
-fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
-    use tauri::Manager;
-
-    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let music = data.join("Music");
-    let cache = data.join("funkot-cache");
-    ensure_dirs(Some(&music), &cache, &data)?;
-    Ok(AppDirs {
-        music_dir: music.to_string_lossy().into_owned(),
-        cache_dir: cache.to_string_lossy().into_owned(),
-        data_dir: data.to_string_lossy().into_owned(),
-        music_dir_custom: None,
-        music_dir_unavailable: false,
-        music_dir_needed: false,
-        music_dir_configurable: false,
-    })
-}
-
 #[cfg(desktop)]
 fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
     use tauri::Manager;
@@ -772,9 +753,8 @@ fn open_music_dir(app: tauri::AppHandle) -> Result<String, String> {
     }
     #[cfg(all(
         not(target_os = "windows"),
-        not(target_os = "android"),
-        not(target_os = "macos"),
-        not(target_os = "ios")
+        desktop,
+        not(target_os = "macos")
     ))]
     {
         std::process::Command::new("xdg-open")
@@ -8511,4 +8491,23 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(target_os = "ios")]
+fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
+    use tauri::Manager;
+
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let music = data.join("Music");
+    let cache = data.join("funkot-cache");
+    ensure_dirs(Some(&music), &cache, &data)?;
+    Ok(AppDirs {
+        music_dir: music.to_string_lossy().into_owned(),
+        cache_dir: cache.to_string_lossy().into_owned(),
+        data_dir: data.to_string_lossy().into_owned(),
+        music_dir_custom: None,
+        music_dir_unavailable: false,
+        music_dir_needed: false,
+        music_dir_configurable: false,
+    })
 }

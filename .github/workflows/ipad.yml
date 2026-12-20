@@ -12,6 +12,10 @@ permissions:
 jobs:
   ipad:
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-sim, aarch64]
     defaults:
       run:
         working-directory: funkot-player
@@ -40,9 +44,10 @@ jobs:
           command -v xcodegen || brew install xcodegen
           npm ci
           npm run tauri -- ios init --ci
-      - name: Build for iPad Simulator without signing
-        run: npm run tauri -- ios build --debug --no-sign --target aarch64-sim
+      - name: Build unsigned app
+        run: npm run tauri -- ios build --debug --no-sign --target ${{ matrix.target }}
       - name: Install and exercise the app on an iPad
+        if: matrix.target == 'aarch64-sim'
         run: |
           udid=$(xcrun simctl list devices available -j | jq -er '[.devices[] | .[] | select(.name | startswith("iPad"))][0].udid')
           xcrun simctl boot "$udid"
@@ -53,5 +58,3 @@ jobs:
           cd tests/ios
           xcodegen generate
           xcodebuild test -project Smoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO
-      - name: Build for physical iPad without signing
-        run: npm run tauri -- ios build --debug --no-sign --target aarch64
