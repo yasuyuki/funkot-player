@@ -43,7 +43,9 @@ jobs:
           rustup override set "${{ steps.versions.outputs.rust }}"
           command -v xcodegen || brew install xcodegen
           # Xcode launches Cargo outside src-tauri. Give bindgen Clang's simulator triple.
-          cat >> "$HOME/.cargo/config.toml" <<'EOF'
+          cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
+          mkdir -p "$cargo_home"
+          cat >> "$cargo_home/config.toml" <<'EOF'
           [env]
           BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim = "--target=arm64-apple-ios-simulator"
           EOF
