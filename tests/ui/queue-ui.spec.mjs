@@ -513,6 +513,17 @@ test("save dialog remains usable with a long Japanese name, delayed save, and fa
   await expect(trigger).toBeFocused();
 });
 
+// Only rows near the view are mounted: scroll the pane to its end and wait for the last row.
+async function scrollToLastRow(section, count) {
+  await expect(section.locator(".playlist-row").first()).toHaveAttribute("aria-setsize", String(count));
+  await section.evaluate((el) => {
+    let scroller = el.parentElement;
+    while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await expect(section.locator(`.playlist-row[aria-posinset="${count}"]`)).toBeInViewport();
+}
+
 test("the list menu opens in view after the list has been scrolled", async ({ page }) => {
   await page.evaluate(async () => {
     const { store } = await import("/src/lib/state.svelte.ts");
@@ -521,8 +532,7 @@ test("the list menu opens in view after the list has been scrolled", async ({ pa
     window.__uiFixture.setReply("queue_state", store.queue);
   });
   const queue = page.locator("section.queue");
-  await expect(queue.locator(".playlist-row")).toHaveCount(60);
-  await queue.locator(".playlist-row").last().scrollIntoViewIfNeeded();
+  await scrollToLastRow(queue, 60);
   await queue.getByRole("button", { name: "Playlist actions" }).click();
   await expect(queue.getByRole("button", { name: "Duplicate", exact: true })).toBeInViewport();
 });
@@ -535,9 +545,9 @@ test("a failed save is reported in view while a long list is scrolled", async ({
     window.__uiFixture.setReply("queue_state", store.queue);
   });
   const queue = page.locator("section.queue");
-  await expect(queue.locator(".playlist-row")).toHaveCount(60);
+  await expect(queue.locator(".playlist-row").first()).toHaveAttribute("aria-setsize", "60");
   await expect(queue.getByRole("alert")).toBeInViewport();
-  await queue.locator(".playlist-row").last().scrollIntoViewIfNeeded();
+  await scrollToLastRow(queue, 60);
   await expect(queue.getByRole("alert")).toBeInViewport();
   await expect(queue.getByRole("alert")).toHaveText("The latest playlist change could not be saved. Check storage and try again.");
 });
@@ -565,4 +575,28 @@ test("the dock beside the library lists exactly what the Up next tab lists", asy
   expect(docked).toEqual(tab);
   expect(docked[0].badge).toBe("Switch in 2:45");
   expect(docked.map((row) => row.automatic)).toEqual([false, false, false, false, false, false, false, true, true]);
+});
+
+test("a long Up next mounts only the rows near the view and still reaches every entry", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const item = (i) => ({ entry_id: `long-${i}`, path: `/long/Entry ${i}.mp3`, origin: "automatic" });
+    store.queue = { ...store.queue, source: { playlist_id: null, generation: 9, revision: 9 }, playlist: null, reserved: null,
+      pending: Array.from({ length: 1500 }, (_, i) => item(i)) };
+    window.__uiFixture.setReply("queue_state", store.queue);
+  });
+  await openView(page, "queue");
+  const queue = page.locator("section.queue");
+  const rows = queue.locator(".list .row");
+  await expect(rows.first()).toHaveAttribute("aria-setsize", "1500");
+  expect(await rows.count()).toBeLessThan(120);
+  await queue.evaluate((el) => {
+    let scroller = el.parentElement;
+    while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  const last = queue.locator('.list .row[aria-posinset="1500"]');
+  await expect(last).toBeInViewport();
+  await expect(last.locator(".title")).toHaveText("Entry 1499.mp3");
+  expect(await rows.count()).toBeLessThan(120);
 });

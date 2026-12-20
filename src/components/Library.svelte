@@ -18,6 +18,7 @@
     toggleSelected,
   } from "../lib/selection";
   import SelectionBar from "./SelectionBar.svelte";
+  import { WindowedList } from "../lib/list-window.svelte";
   import PlaylistSource from "./PlaylistSource.svelte";
   import TrackMenu from "./TrackMenu.svelte";
   import { createLongPress, type MenuPoint } from "../lib/track-menu";
@@ -88,12 +89,23 @@
   });
   $effect(() => { libraryView.resultCount = rows.length; });
   let filtered = $derived(newOnly || hasActive(active(libraryView.query)));
+  // Hundreds of tracks: mount only the rows near the view.
+  const win = new WindowedList(48);
+  let shown = $derived(win.range(rows.map((row) => row.path)));
   function yearOf(path: string): string | null {
     return tagIndex.tracks.get(path)?.state?.effective.find((tag) => tag.kind === "year")?.value ?? null;
   }
 
+  const firstRowOpen = () => document.querySelector<HTMLElement>('.library li.row[aria-posinset="1"] .row-open');
+
   function focusFirstRow() {
-    (document.querySelector<HTMLElement>(".library .row-open") ?? document.querySelector<HTMLElement>(".library .search"))?.focus();
+    if (rows.length > 0 && !firstRowOpen()) {
+      // Only rows near the view are mounted: bring the top of the list back first.
+      document.querySelector(".library .list")?.scrollIntoView({ block: "start" });
+      requestAnimationFrame(() => requestAnimationFrame(() => (firstRowOpen() ?? document.querySelector<HTMLElement>(".library .search"))?.focus()));
+      return;
+    }
+    (firstRowOpen() ?? document.querySelector<HTMLElement>(".library .search"))?.focus();
   }
 
   let enqueuePaths = $derived(enqueueSelection(sortLibraryRows(store.libraryList, sortKey), selected, store.allowNonFunkot));
@@ -301,11 +313,14 @@
       {/if}
     </div>
   {:else}
-    <ul class="list">
-      {#each rows as row (row.path)}
+    <ul class="list" {@attach win.list} style:padding-top="{shown.before}px" style:padding-bottom="{shown.after}px">
+      {#each rows.slice(shown.first, shown.last) as row, offset (row.path)}
         {@const mark = marks.get(row.path)}
         {@const year = yearOf(row.path)}
         <li
+          {@attach win.row(row.path)}
+          aria-setsize={rows.length}
+          aria-posinset={shown.first + offset + 1}
           class="row"
           class:non-funkot={isNonFunkot(row)}
           class:current={libraryView.detailPath === row.path}
@@ -443,8 +458,6 @@
     border-bottom: 1px solid var(--color-border);
     user-select: none;
     -webkit-user-select: none;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 48px;
   }
   .row.non-funkot { color: var(--color-text-dim); }
   .row.current { background: var(--color-panel-bg); box-shadow: inset 3px 0 0 var(--color-ink-pink); }

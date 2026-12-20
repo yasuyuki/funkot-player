@@ -3,6 +3,7 @@
   import { i18n } from "../lib/i18n.svelte";
   import { formatDuration } from "../lib/playlist-duration";
   import { reservedBadge, upNextItems } from "../lib/up-next";
+  import { WindowedList } from "../lib/list-window.svelte";
   import PlaylistSource from "./PlaylistSource.svelte";
 
   /// Beside the library on wide screens: where + puts a track, and everything already there,
@@ -13,6 +14,10 @@
   let reserved = $derived(store.queue?.reserved ?? null);
   let manual = $derived(items.filter((item) => item.origin === "manual").length);
   let remaining = $derived(playlist ? playlist.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").length : 0);
+  // The whole Up next can run past a thousand entries; mount only those near the view.
+  const win = new WindowedList(56);
+  let keys = $derived(playlist ? playlist.rows.map((row) => row.entry_id) : items.map((item) => item.entry_id));
+  let shown = $derived(win.range(keys));
 </script>
 
 <aside class="dock" aria-labelledby="dock-heading">
@@ -23,9 +28,9 @@
     {#if playlist.rows.length === 0}
       <p class="empty">{t.dockEmpty}</p>
     {:else}
-      <ol class="list">
-        {#each playlist.rows as row (row.entry_id)}
-          <li>
+      <ol class="list" {@attach win.list} style:padding-top="{shown.before}px" style:padding-bottom="{shown.after}px">
+        {#each playlist.rows.slice(shown.first, shown.last) as row, offset (row.entry_id)}
+          <li {@attach win.row(row.entry_id)} aria-setsize={playlist.rows.length} aria-posinset={shown.first + offset + 1}>
             <span class="title-line"><span class="title">{row.title}</span>{#if row.status === "preparing" || row.status === "prepared"}<span class="mark status">{t.playlistStatus(row.status)}</span>{/if}</span>
             <span class="artist">{row.artist}</span><span class="dur">{formatDuration(store.trackForPath(row.path)?.duration_secs)}</span>
           </li>
@@ -35,9 +40,10 @@
   {:else if items.length === 0}
     <p class="empty">{t.dockEmpty}</p>
   {:else}
-    <ol class="list">
-      {#each items as item, index (item.entry_id)}
-        <li class:reserved={reserved !== null && index === 0}>
+    <ol class="list" {@attach win.list} style:padding-top="{shown.before}px" style:padding-bottom="{shown.after}px">
+      {#each items.slice(shown.first, shown.last) as item, offset (item.entry_id)}
+        {@const index = shown.first + offset}
+        <li {@attach win.row(item.entry_id)} class:reserved={reserved !== null && index === 0} aria-setsize={items.length} aria-posinset={index + 1}>
           <span class="title-line"><span class="title">{store.titleForPath(item.path)}</span>{#if item.origin === "automatic"}<span class="mark">{t.automaticSelection}</span>{/if}{#if reserved !== null && index === 0 && store.queue}<span class="mark status">{reservedBadge(store.queue, t)}</span>{/if}</span>
           <span class="artist">{store.artistForPath(item.path)}</span><span class="dur">{formatDuration(store.trackForPath(item.path)?.duration_secs)}</span>
         </li>
