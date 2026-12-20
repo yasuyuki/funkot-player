@@ -8340,8 +8340,34 @@ fn on_desktop_run_event(app: &tauri::AppHandle, event: &tauri::RunEvent) {
             event: tauri::WindowEvent::CloseRequested { .. },
             ..
         } if label == "main" => persist_desktop_window(app),
+        #[cfg(windows)]
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(_),
+            ..
+        } if label == "main" => hide_webview_while_minimized(app),
         tauri::RunEvent::ExitRequested { .. } => persist_desktop_window(app),
         _ => {}
+    }
+}
+
+/// WebView2 keeps a minimized window's page `visible`: its timers, polling and
+/// GPU tiles keep running. Telling the controller lets the page see `hidden`,
+/// which stops the UI's observation and frees the tiles until it is restored.
+#[cfg(windows)]
+fn hide_webview_while_minimized(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let visible = !w.is_minimized().unwrap_or(false);
+    if let Err(e) = w.with_webview(move |webview| {
+        // SAFETY: called on the UI thread that owns the controller.
+        if let Err(e) = unsafe { webview.controller().SetIsVisible(visible) } {
+            log::warn!("webview visibility({visible}): {e}");
+        }
+    }) {
+        log::warn!("webview visibility({visible}): {e}");
     }
 }
 
