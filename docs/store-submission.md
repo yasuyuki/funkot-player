@@ -267,9 +267,9 @@ intro / outro の手直し
 不適切なつなぎのフラグと意見 ZIP
 ```
 
-**このバージョンの新機能（0.13.0）:**
+**このバージョンの新機能（1.0.0）:**
 ```text
-ライブラリと履歴の曲メニューから、再生待ちや選択中のプレイリストへ曲を追加できるようになりました。プレイリスト名の隣に、つなぎ込みで実際に鳴る再生時間を表示します。手動で選んだ曲が、準備済みの自動選曲と入れ替わらずに後回しになる不具合と、再生されないまま予約に残り続ける不具合を直しました。
+画面を3つのタブと下部のドックに作り直し、一覧に表示できる曲数を増やしました。検索はひとつの入力欄にまとめ、曲の詳細パネルからタグを直接編集できます。再生中の曲を押すと詳細を開き、プレイリストには残りの再生時間を表示します。Android の戻る操作は画面内で先に処理されるようになりました。低性能な Android 端末での電力消費・発熱・メモリ使用を減らし、再生待ちへ多数の曲を一度に追加したときに音が途切れる不具合を直しました。
 ```
 
 ### English
@@ -315,9 +315,9 @@ Adjust intro / outro
 Flag a bad transition and keep a feedback ZIP
 ```
 
-**What's new in this version (0.13.0):**
+**What's new in this version (1.0.0):**
 ```text
-Add a track to Up next or the selected playlist from its menu in Library and History. Each playlist now shows how long it plays with transitions, next to its name. Fixed manually picked tracks waiting behind an already prepared automatic pick instead of replacing it, and staying reserved without ever playing.
+A redesigned layout with three tabs and a bottom dock fits more tracks on screen. Search now uses a single field, and you can edit tags directly in the track detail panel. Tap the playing track to open its details; playlists show their remaining play time. Android Back now acts within the current screen first. Lower power use, heat and memory on low-end Android devices, and fixed a gap of silence when adding many tracks to Up next at once.
 ```
 
 ### Bahasa Indonesia
@@ -363,9 +363,9 @@ Sesuaikan intro / outro
 Tandai transisi yang tidak pas dan simpan ZIP masukan
 ```
 
-**Yang baru di versi ini (0.13.0):**
+**Yang baru di versi ini (1.0.0):**
 ```text
-Tambahkan lagu ke Diputar berikutnya atau playlist yang dipilih dari menu lagu di Pustaka dan Riwayat. Setiap playlist kini menampilkan durasi putarnya dengan transisi di samping namanya. Memperbaiki lagu pilihan manual yang menunggu di belakang pilihan otomatis yang sudah disiapkan alih-alih menggantikannya, dan yang tetap tercadang tanpa pernah diputar.
+Tata letak baru dengan tiga tab dan dok di bawah menampilkan lebih banyak lagu di layar. Pencarian kini memakai satu kolom, dan tag dapat disunting langsung di panel detail lagu. Ketuk lagu yang sedang diputar untuk membuka detailnya; playlist menampilkan sisa waktu putarnya. Tombol Kembali Android kini bekerja di layar saat ini lebih dulu. Konsumsi daya, panas, dan memori pada perangkat Android kelas bawah berkurang, dan memperbaiki jeda hening saat menambahkan banyak lagu ke Diputar berikutnya sekaligus.
 ```
 
 ---
