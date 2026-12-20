@@ -399,7 +399,7 @@ fn platform_dirs() -> Result<AppDirs, String> {
     Ok(dirs)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
     use tauri::Manager;
 
@@ -753,7 +753,7 @@ fn open_music_dir(app: tauri::AppHandle) -> Result<String, String> {
     }
     #[cfg(all(
         not(target_os = "windows"),
-        not(target_os = "android"),
+        desktop,
         not(target_os = "macos")
     ))]
     {
@@ -803,12 +803,12 @@ fn set_music_dir(
     state: tauri::State<AppState>,
     title: String,
 ) -> Result<SetMusicDirResult, String> {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = (&app, &state, &title);
         return Err("unsupported_platform".into());
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     {
         use tauri::Manager;
 
@@ -8271,7 +8271,7 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentLocaleT
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn restore_desktop_window(app: &tauri::AppHandle, data: &Path) {
     use tauri::{LogicalSize, Manager, Size};
 
@@ -8305,7 +8305,7 @@ fn restore_desktop_window(app: &tauri::AppHandle, data: &Path) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn persist_desktop_window(app: &tauri::AppHandle) {
     use tauri::Manager;
 
@@ -8332,7 +8332,7 @@ fn persist_desktop_window(app: &tauri::AppHandle) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn on_desktop_run_event(app: &tauri::AppHandle, event: &tauri::RunEvent) {
     match event {
         tauri::RunEvent::WindowEvent {
@@ -8390,6 +8390,7 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             match handle.path().app_data_dir() {
                 Ok(data) => {
+                    #[cfg(desktop)]
                     restore_desktop_window(&handle, &data);
                     let cache = data.join("funkot-cache");
                     preload_queue_tab(&handle, data, &cache);
@@ -8412,7 +8413,7 @@ pub fn run() {
             // Linux GUI debug: open the WebKit inspector with the window so a
             // render throw is visible. Svelte 5 does not catch throws during
             // an effect flush; production minifies the message to a URL.
-            #[cfg(all(debug_assertions, not(target_os = "android")))]
+            #[cfg(all(debug_assertions, desktop))]
             if let Some(w) = app.get_webview_window("main") {
                 w.open_devtools();
             }
@@ -8473,7 +8474,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(target_os = "ios")]
+            let _ = (app, event);
+            #[cfg(desktop)]
             on_desktop_run_event(app, &event);
             #[cfg(target_os = "android")]
             {
@@ -8493,4 +8496,23 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(target_os = "ios")]
+fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
+    use tauri::Manager;
+
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let music = data.join("Music");
+    let cache = data.join("funkot-cache");
+    ensure_dirs(Some(&music), &cache, &data)?;
+    Ok(AppDirs {
+        music_dir: music.to_string_lossy().into_owned(),
+        cache_dir: cache.to_string_lossy().into_owned(),
+        data_dir: data.to_string_lossy().into_owned(),
+        music_dir_custom: None,
+        music_dir_unavailable: false,
+        music_dir_needed: false,
+        music_dir_configurable: false,
+    })
 }
