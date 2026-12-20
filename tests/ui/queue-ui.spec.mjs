@@ -542,30 +542,27 @@ test("a failed save is reported in view while a long list is scrolled", async ({
   await expect(queue.getByRole("alert")).toHaveText("The latest playlist change could not be saved. Check storage and try again.");
 });
 
-test("the dock lists the manual picks an added track follows, not the automatic picks after it", async ({ page }, testInfo) => {
+test("the dock beside the library lists exactly what the Up next tab lists", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "the dock stands beside the library only on wide screens");
   await page.setViewportSize({ width: 1024, height: 900 });
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const item = (id, origin) => ({ entry_id: id, path: `/dock/${id}.mp3`, origin });
+    store.queue = { ...store.queue, source: { playlist_id: null, generation: 9, revision: 9 }, playlist: null,
+      reserved: item("Prepared", "manual"), reserved_prepared: true, reserved_swappable: true, transition_in_secs: 165,
+      pending: ["One", "Two", "Three", "Four", "Five", "Six"].map((id) => item(id, "manual")).concat([item("Auto A", "automatic"), item("Auto B", "automatic")]) };
+    window.__uiFixture.setReply("queue_state", store.queue);
+  });
+  const read = (rows, badge) => rows.evaluateAll((list, badge) => list.map((row) => {
+    const text = (selector) => row.querySelector(selector)?.textContent.trim() ?? null;
+    return { title: text(".title"), artist: text(".artist"), length: text(".dur"), automatic: row.textContent.includes("Automatic selection"), badge: text(badge) };
+  }), badge);
   await openView(page, "library");
-  const dock = page.locator("aside.dock");
-  const setQueue = (reserved, pending) => page.evaluate(([reserved, pending]) => {
-    const item = ([id, origin]) => ({ entry_id: id, path: `/dock/${id}.mp3`, origin });
-    window.__store.queue = { ...window.__store.queue, source: { playlist_id: null, generation: 9, revision: 9 }, playlist: null,
-      reserved: reserved && item(reserved), pending: pending.map(item) };
-  }, [reserved, pending]);
-  await page.evaluate(async () => { window.__store = (await import("/src/lib/state.svelte.ts")).store; });
-
-  await setQueue(["Picked One", "manual"], [["Picked Two", "manual"], ["Auto One", "automatic"], ["Auto Two", "automatic"]]);
-  await expect(dock.getByRole("heading", { name: "Goes after these" })).toBeVisible();
-  await expect(dock.locator(".tail li .title")).toHaveText([/Picked One/, /Picked Two/]);
-  await expect(dock.getByText("2 picked · 2 automatic")).toBeVisible();
-  await expect(dock.getByText("Automatic picks play after it")).toBeVisible();
-
-  await setQueue(null, [["Auto One", "automatic"]]);
-  await expect(dock.locator(".tail")).toHaveCount(0);
-  await expect(dock.getByText("Goes first in Up next")).toBeVisible();
-  await expect(dock.getByText("Automatic picks play after it")).toBeVisible();
-
-  await setQueue(null, [["Picked One", "manual"]]);
-  await expect(dock.locator(".tail li .title")).toHaveText([/Picked One/]);
-  await expect(dock.getByText("Automatic picks play after it")).toHaveCount(0);
+  const docked = await read(page.locator("aside.dock .list li"), ".mark.status");
+  await openView(page, "queue");
+  const tab = await read(page.locator("section.queue .list .row"), ".badge");
+  expect(tab).toHaveLength(9);
+  expect(docked).toEqual(tab);
+  expect(docked[0].badge).toBe("Switch in 2:45");
+  expect(docked.map((row) => row.automatic)).toEqual([false, false, false, false, false, false, false, true, true]);
 });

@@ -7,16 +7,16 @@
   import type { QueueItem, PlaylistEntryView } from "../lib/tauri";
   import { clock, formatDuration } from "../lib/playlist-duration";
   import PlaylistSource from "./PlaylistSource.svelte";
+  import { reservedBadge, upNextItems } from "../lib/up-next";
 
   /// In the playlists tab this shows the opened playlist only, without the up-next heading and destination picker.
   let { browsing = false }: { browsing?: boolean } = $props();
   let t = $derived(i18n.t);
   let reserved = $derived(store.queue?.reserved ?? null);
-  let pending = $derived(store.queue?.pending ?? []);
   let reservedSwappable = $derived(store.queue?.reserved_swappable ?? false);
   let reservedPrepared = $derived(store.queue?.reserved_prepared ?? true);
   let transitionInSecs = $derived(store.queue?.transition_in_secs ?? null);
-  let items = $derived(reserved !== null ? [reserved, ...pending] : pending);
+  let items = $derived(upNextItems(store.queue));
   let playlist = $derived(store.activePlaylist);
   let editor = $derived(store.browsedPlaylist);
   let target = $derived(editor ?? playlist);
@@ -94,7 +94,6 @@
   function selectPlaylist(row: PlaylistEntryView) { selectedQueue = null; selectedPlaylist = target ? { id: target.id, scope: editor ? "all" : "remaining", entryId: row.entry_id } : null; }
   function clearSelection() { selectedQueue = null; selectedPlaylist = null; }
   function retainFocus(control: EventTarget | null) { const element = control instanceof HTMLElement ? control : null; queueMicrotask(() => element?.focus()); }
-  function transitionBadge(secs: number): string { const n = Math.max(0, Math.floor(secs)); return t.transitionIn(`${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`); }
   function reservedBlocksMove(from: number, to: number): boolean { return reserved !== null && !reservedSwappable && (from === 0 || to === 0); }
   function reservedBlocksRemove(index: number): boolean { return reserved !== null && !reservedSwappable && index === 0; }
   function originBlocksMove(from: number, to: number): boolean { return items[from]?.origin !== items[to]?.origin; }
@@ -166,7 +165,7 @@
     {#if shownRows.length === 0}{#if target.ended && target.total > 0}<button type="button" class="quiet" disabled={!store.canPlaylistMutate} onclick={() => void restart(target.id)}>{t.playlistRestart}</button>{:else}<p class="empty">{t.playlistEmpty}</p>{/if}
     {:else}<ul class="list">{#each shownRows as row (row.entry_id)}<li class="row playlist-row" class:selected={selectedPlaylist?.entryId === row.entry_id}><button type="button" class="row-select" disabled={busy} aria-label={t.selectTrackLabel(row.title)} aria-pressed={selectedPlaylist?.entryId === row.entry_id} onclick={() => selectPlaylist(row)}><span class="text"><span class="title">{row.title}</span><span class="artist">{row.artist}</span><span class="dur">{formatDuration(store.trackForPath(row.path)?.duration_secs)}</span>{#if editor || row.status === "preparing" || row.status === "prepared"}<span class="row-status">{t.playlistStatus(row.status)}</span>{/if}{#if editor && row.reason}<span class="row-reason">{t.playlistFailureReason(row.reason)}</span>{/if}</span></button></li>{/each}</ul>{/if}
   {:else if items.length === 0}<p class="empty">{t.queueEmpty}</p>
-  {:else}<ul class="list">{#each items as item, index (item.entry_id)}<li class="row" class:reserved={reserved !== null && index === 0} class:selected={selectedQueueIndex === index}><button type="button" class="row-select" disabled={busy} aria-label={t.selectTrackLabel(store.titleForPath(item.path))} aria-pressed={selectedQueueIndex === index} onclick={() => selectQueue(item)}><span class="text"><span class="title-line"><span class="title">{store.titleForPath(item.path)}</span>{#if item.origin === "automatic"}<span class="automatic">{t.automaticSelection}</span>{/if}</span><span class="artist">{store.artistForPath(item.path)}</span><span class="dur">{formatDuration(store.trackForPath(item.path)?.duration_secs)}</span>{#if reserved !== null && index === 0}<span class="badge" class:preparing={!reservedPrepared}>{!reservedPrepared ? t.queuePreparing : reservedSwappable && transitionInSecs !== null ? transitionBadge(transitionInSecs) : t.queuePrepared}</span>{/if}</span></button></li>{/each}</ul>{/if}
+  {:else}<ul class="list">{#each items as item, index (item.entry_id)}<li class="row" class:reserved={reserved !== null && index === 0} class:selected={selectedQueueIndex === index}><button type="button" class="row-select" disabled={busy} aria-label={t.selectTrackLabel(store.titleForPath(item.path))} aria-pressed={selectedQueueIndex === index} onclick={() => selectQueue(item)}><span class="text"><span class="title-line"><span class="title">{store.titleForPath(item.path)}</span>{#if item.origin === "automatic"}<span class="automatic">{t.automaticSelection}</span>{/if}</span><span class="artist">{store.artistForPath(item.path)}</span><span class="dur">{formatDuration(store.trackForPath(item.path)?.duration_secs)}</span>{#if reserved !== null && index === 0}<span class="badge" class:preparing={!reservedPrepared}>{store.queue ? reservedBadge(store.queue, t) : ""}</span>{/if}</span></button></li>{/each}</ul>{/if}
   {#if selectedPlaylistRow || selectedQueueItem}
     <div class="selection-toolbar edit-footer" bind:this={toolbar} aria-label={t.selectModeLabel}>
       <p class="selection-target">
