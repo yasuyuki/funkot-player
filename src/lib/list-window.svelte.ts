@@ -50,9 +50,16 @@ export class WindowedList {
     update();
     const target: EventTarget = scroller ?? window;
     target.addEventListener("scroll", schedule, { passive: true });
+    // Content above the list (a sheet that opens or closes) moves it without a scroll
+    // or a change to the list's own size; the boxes between it and the scroller change.
     const resize = new ResizeObserver(schedule);
     if (scroller) resize.observe(scroller);
-    resize.observe(element);
+    for (let box: Element | null = element; box && box !== scroller; box = box.parentElement) {
+      resize.observe(box);
+      for (let before = box.previousElementSibling; before; before = before.previousElementSibling) {
+        resize.observe(before);
+      }
+    }
     return () => {
       target.removeEventListener("scroll", schedule);
       resize.disconnect();

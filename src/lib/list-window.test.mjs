@@ -21,16 +21,19 @@ test("a row cut by either edge is mounted", () => {
   assert.deepEqual(listWindow(100, uniform(50), 1025, 1075), { first: 20, last: 22, before: 1000, after: 78 * 50 });
 });
 
-test("a range before the list starts at the first row", () => {
-  assert.deepEqual(listWindow(10, uniform(50), -400, 120), { first: 0, last: 3, before: 0, after: 7 * 50 });
+test("a range before the list keeps its length from the first row", () => {
+  assert.deepEqual(listWindow(20, uniform(50), -400, 120), { first: 0, last: 11, before: 0, after: 9 * 50 });
+  assert.deepEqual(listWindow(20, uniform(50), -3000, -2000), { first: 0, last: 20, before: 0, after: 0 });
+  assert.deepEqual(listWindow(100, uniform(50), -3000, -2000), { first: 0, last: 20, before: 0, after: 80 * 50 });
 });
 
-test("a range past the end mounts nothing and keeps the height above", () => {
-  assert.deepEqual(listWindow(10, uniform(50), 600, 900), { first: 10, last: 10, before: 500, after: 0 });
+test("a range past the end keeps its length back from the last row", () => {
+  assert.deepEqual(listWindow(20, uniform(50), 1100, 1400), { first: 14, last: 20, before: 700, after: 0 });
 });
 
 test("a range reaching the end mounts through the last row", () => {
-  assert.deepEqual(listWindow(10, uniform(50), 420, 2000), { first: 8, last: 10, before: 400, after: 0 });
+  assert.deepEqual(listWindow(100, uniform(50), 4920, 5100), { first: 96, last: 100, before: 4800, after: 0 });
+  assert.deepEqual(listWindow(10, uniform(50), 420, 2000), { first: 0, last: 10, before: 0, after: 0 });
 });
 
 test("an empty list mounts nothing", () => {
