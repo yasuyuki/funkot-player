@@ -4872,13 +4872,13 @@ mod cache_state_tests {
     }
 
     #[test]
-    fn adopted_core_reanalyzes_v14_without_losing_player_manual_edits_or_undo() {
-        let cache = TempDir::new("v14-player-cache");
-        let data = TempDir::new("v14-player-data");
+    fn adopted_core_reanalyzes_previous_version_without_losing_player_manual_edits_or_undo() {
+        let cache = TempDir::new("previous-version-player-cache");
+        let data = TempDir::new("previous-version-player-data");
         let (track, mut old) = track_with_analysis(&cache.0);
         let hash = funkot_core::cache::content_hash(&track).unwrap();
         let cache_file = cache.0.join(format!("{hash}.json"));
-        old.version = 14;
+        old.version = funkot_core::cache::CACHE_VERSION - 1;
         old.intro_bars = 8;
         old.outro_structure_bars = 8;
         std::fs::write(&cache_file, serde_json::to_vec(&old).unwrap()).unwrap();
@@ -4901,7 +4901,7 @@ mod cache_state_tests {
             sample_rate: sample_rate as u32, frames: frames as u64, samples,
         };
         let fresh = funkot_core::cache::get_or_analyze(&track, &cache.0, &buffer).unwrap();
-        assert_eq!(fresh.version, 15);
+        assert_eq!(fresh.version, funkot_core::cache::CACHE_VERSION);
         assert_eq!((fresh.intro_bars, fresh.outro_structure_bars, fresh.outro_bars), (8, 8, 24));
         std::fs::remove_file(&cache_file).unwrap();
         let rebuilt = funkot_core::cache::get_or_analyze(&track, &cache.0, &buffer).unwrap();
