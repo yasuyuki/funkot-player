@@ -44,7 +44,7 @@ jobs:
 
       - name: Restore npm cache
         id: npm-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -52,7 +52,7 @@ jobs:
 
       - name: Restore pinned npm
         id: npm-bin
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: win-npm-${{ steps.core.outputs.npm }}
@@ -71,7 +71,7 @@ jobs:
 
       - name: Save pinned npm
         if: github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: ${{ steps.npm-bin.outputs.cache-primary-key }}
@@ -131,7 +131,7 @@ jobs:
 
       - name: Save npm cache
         if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}

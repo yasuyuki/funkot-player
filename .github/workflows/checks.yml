@@ -118,12 +118,12 @@ jobs:
         if: env.ANY_TLC == 'true'
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: env.ANY_TLC == 'true'
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         if: env.ANY_TLC == 'true'
         with:
           path: ~/.cache/funkot-verification
@@ -358,7 +358,7 @@ jobs:
       - name: Restore npm cache
         id: npm-cache
         if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/npm-cache
           key: npm-cache-Linux-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -377,7 +377,7 @@ jobs:
           npm run build
       - name: Save npm cache
         if: env.BUILD == 'true' && needs.core-pin.outputs.native != 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
@@ -411,7 +411,7 @@ jobs:
       - name: Restore the Cargo output
         id: cargo-target
         if: needs.core-pin.outputs.native == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/cargo-target
           key: linux-cargo-release-${{ needs.core-pin.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ needs.core-pin.outputs.sha }}
@@ -455,7 +455,7 @@ jobs:
           done
       - name: Save the Cargo output
         if: needs.core-pin.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/cargo-target
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
@@ -491,7 +491,7 @@ jobs:
       - name: Restore npm cache
         id: npm-cache
         if: env.BUILD == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -499,7 +499,7 @@ jobs:
       - name: Restore pinned npm
         id: npm-bin
         if: env.BUILD == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: win-npm-${{ needs.core-pin.outputs.npm }}
@@ -518,7 +518,7 @@ jobs:
           $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Save pinned npm
         if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: ${{ steps.npm-bin.outputs.cache-primary-key }}
@@ -581,7 +581,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save npm cache
         if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
@@ -620,7 +620,7 @@ jobs:
       - name: Restore npm cache
         id: npm-cache
         if: needs.core-pin.outputs.frontend == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -628,7 +628,7 @@ jobs:
       - name: Restore pinned npm
         id: npm-bin
         if: needs.core-pin.outputs.frontend == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: win-npm-${{ needs.core-pin.outputs.npm }}
@@ -647,14 +647,14 @@ jobs:
           $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Save pinned npm
         if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: ${{ steps.npm-bin.outputs.cache-primary-key }}
       - name: Restore Playwright browser
         id: pw-cache
         if: needs.core-pin.outputs.frontend == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\ms-playwright
           key: playwright-win-shell-${{ needs.core-pin.outputs.playwright }}
@@ -682,13 +682,13 @@ jobs:
           path: funkot-player/artifacts/ui-review/report/
       - name: Save npm cache
         if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Save Playwright browser
         if: needs.core-pin.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.pw-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\ms-playwright
           key: ${{ steps.pw-cache.outputs.cache-primary-key }}
@@ -721,7 +721,7 @@ jobs:
       - name: Restore npm cache
         id: npm-cache
         if: env.BUILD == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -729,7 +729,7 @@ jobs:
       - name: Restore pinned npm
         id: npm-bin
         if: env.BUILD == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: win-npm-${{ needs.core-pin.outputs.npm }}
@@ -748,7 +748,7 @@ jobs:
           $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Save pinned npm
         if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-pinned
           key: ${{ steps.npm-bin.outputs.cache-primary-key }}
@@ -795,7 +795,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save npm cache
         if: env.BUILD == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
