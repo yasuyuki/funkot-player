@@ -29,9 +29,7 @@ printf '%s' "$expected" | grep -Eq '^[0-9a-f]{40}$' ||
     die "FUNKOT_CORE_CANDIDATE_SHA must be a lowercase 40-character SHA"
 
 actual=$(git -C "$core" rev-parse HEAD) || die "cannot resolve core HEAD: $core"
-# Without optional locks, status does not refresh .git/index, whose mtime
-# would make the cached funkot-core build stale (scripts/sync-core-mtimes.ps1).
-core_status=$(GIT_OPTIONAL_LOCKS=0 git -C "$core" status --porcelain) || die "cannot inspect core checkout: $core"
+core_status=$(git -C "$core" status --porcelain) || die "cannot inspect core checkout: $core"
 [ -n "$core_status" ] &&
     die "core checkout is dirty; official and candidate builds require a clean commit"
 [ "$(git -C "$core" cat-file -t "$expected" 2>/dev/null)" = commit ] ||

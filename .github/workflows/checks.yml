@@ -526,18 +526,6 @@ jobs:
         if: needs.core-pin.outputs.native == 'true'
         with:
           toolchain: ${{ needs.core-pin.outputs.rust }}
-      # rust-cache ignores key when shared-key is set. It hashes this
-      # comment-only Cargo config into the full key but not the restore key,
-      # so a core bump still restores the last cache.
-      - name: Key the Rust cache by the core commit
-        if: needs.core-pin.outputs.native == 'true'
-        working-directory: ${{ github.workspace }}
-        shell: pwsh
-        env:
-          FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
-        run: |
-          New-Item -ItemType Directory -Force .cargo | Out-Null
-          Set-Content -LiteralPath .cargo/config.toml -Value "# funkot-core $env:FUNKOT_CORE_SHA"
       - uses: Swatinem/rust-cache@v2
         if: needs.core-pin.outputs.native == 'true'
         with:
@@ -545,6 +533,7 @@ jobs:
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
+          key: ${{ needs.core-pin.outputs.sha }}
           cache-all-crates: true
           save-if: false
       - name: Record Windows toolchain
@@ -605,10 +594,10 @@ jobs:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
         run: |
           if ($env:CYCLE_REFERENCE -eq 'true') {
-            cargo test -v --locked --release --features custom-protocol,verified-capture --lib --examples
+            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            cargo test -v --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
+            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -767,18 +756,6 @@ jobs:
         if: env.BUILD == 'true'
         with:
           toolchain: ${{ needs.core-pin.outputs.rust }}
-      # rust-cache ignores key when shared-key is set. It hashes this
-      # comment-only Cargo config into the full key but not the restore key,
-      # so a core bump still restores the last cache.
-      - name: Key the Rust cache by the core commit
-        if: env.BUILD == 'true'
-        working-directory: ${{ github.workspace }}
-        shell: pwsh
-        env:
-          FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
-        run: |
-          New-Item -ItemType Directory -Force .cargo | Out-Null
-          Set-Content -LiteralPath .cargo/config.toml -Value "# funkot-core $env:FUNKOT_CORE_SHA"
       - uses: Swatinem/rust-cache@v2
         if: env.BUILD == 'true'
         with:
@@ -786,8 +763,9 @@ jobs:
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
+          key: ${{ needs.core-pin.outputs.sha }}
           cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci-windows-native-248' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Sync core source timestamps for Rust cache
         if: env.BUILD == 'true'
         shell: pwsh

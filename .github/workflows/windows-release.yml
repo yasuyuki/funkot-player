@@ -84,17 +84,6 @@ jobs:
       - name: Assert pinned toolchain versions
         run: ./scripts/assert-toolchain-versions.ps1
 
-      # rust-cache ignores key when shared-key is set. It hashes this
-      # comment-only Cargo config into the full key but not the restore key,
-      # so a core bump still restores the last cache.
-      - name: Key the Rust cache by the core commit
-        working-directory: ${{ github.workspace }}
-        env:
-          FUNKOT_CORE_SHA: ${{ steps.core.outputs.sha }}
-        run: |
-          New-Item -ItemType Directory -Force .cargo | Out-Null
-          Set-Content -LiteralPath .cargo/config.toml -Value "# funkot-core $env:FUNKOT_CORE_SHA"
-
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -102,6 +91,7 @@ jobs:
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
+          key: ${{ steps.core.outputs.sha }}
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
