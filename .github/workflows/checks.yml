@@ -585,7 +585,8 @@ jobs:
         with:
           path: ${{ runner.temp }}\npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
-      - name: Test native library and check the shipped feature set
+      # Windows app window builds the shipped feature set with tauri build.
+      - name: Test native library
         if: needs.core-pin.outputs.native == 'true'
         working-directory: funkot-player/src-tauri
         shell: pwsh
@@ -599,8 +600,6 @@ jobs:
             cargo test --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo check --locked --release --features custom-protocol
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-ui:
     name: Windows browser UI regressions
