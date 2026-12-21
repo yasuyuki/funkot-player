@@ -775,7 +775,7 @@ jobs:
           add-rust-environment-hash-key: false
           env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci-windows-native-248' }}
       - name: Sync core source timestamps for Rust cache
         if: env.BUILD == 'true'
         shell: pwsh
