@@ -528,12 +528,17 @@ jobs:
           toolchain: ${{ needs.core-pin.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         if: needs.core-pin.outputs.native == 'true'
+        env:
+          FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
-          key: ${{ needs.core-pin.outputs.sha }}
+          # rust-cache ignores key when shared-key is set. The core commit
+          # enters the full key through env-vars; the restore key is the prefix.
+          add-rust-environment-hash-key: false
+          env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
           save-if: false
       - name: Record Windows toolchain
@@ -758,12 +763,17 @@ jobs:
           toolchain: ${{ needs.core-pin.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         if: env.BUILD == 'true'
+        env:
+          FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
-          key: ${{ needs.core-pin.outputs.sha }}
+          # rust-cache ignores key when shared-key is set. The core commit
+          # enters the full key through env-vars; the restore key is the prefix.
+          add-rust-environment-hash-key: false
+          env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Sync core source timestamps for Rust cache

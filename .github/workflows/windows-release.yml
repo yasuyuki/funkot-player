@@ -86,12 +86,17 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        env:
+          FUNKOT_CORE_SHA: ${{ steps.core.outputs.sha }}
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
-          key: ${{ steps.core.outputs.sha }}
+          # rust-cache ignores key when shared-key is set. The core commit
+          # enters the full key through env-vars; the restore key is the prefix.
+          add-rust-environment-hash-key: false
+          env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
