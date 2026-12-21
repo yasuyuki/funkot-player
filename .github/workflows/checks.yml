@@ -592,6 +592,7 @@ jobs:
         shell: pwsh
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: |
           if ($env:CYCLE_REFERENCE -eq 'true') {
             cargo test --locked --release --features custom-protocol,verified-capture --lib --examples
@@ -788,6 +789,7 @@ jobs:
         shell: pwsh
         env:
           npm_config_cache: ${{ runner.temp }}\npm-cache
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
