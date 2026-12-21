@@ -8410,6 +8410,7 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             current_track_http::start(current_track_http_snapshot);
+            #[cfg(not(target_os = "android"))]
             use tauri::Manager;
             let handle = app.handle().clone();
             let _ = APP_HANDLE.set(handle.clone());

@@ -32,6 +32,7 @@ const DISMISSED_FILE: &str = "dismissed.json";
 const META_FILE: &str = "meta.json";
 const SESSION_FILE: &str = "session.json";
 const SETTINGS_FILE: &str = "settings.json";
+#[cfg(desktop)]
 const WINDOW_FILE: &str = "window.json";
 const HASH_INDEX_FILE: &str = "hash-index.json";
 const PLAY_LOG_FILE: &str = "play-log.jsonl";
@@ -223,6 +224,7 @@ pub fn save_session(dir: &Path, session: &Session) -> io::Result<()> {
         .map_err(persistence_io_error)
 }
 
+#[cfg(desktop)]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowFrame {
     pub width: f64,
@@ -231,10 +233,13 @@ pub struct WindowFrame {
     pub maximized: bool,
 }
 
+#[cfg(desktop)]
 pub const WINDOW_FRAME_MIN: f64 = 200.0;
 
+#[cfg(desktop)]
 pub const WINDOW_FRAME_MAX: f64 = 8192.0;
 
+#[cfg(desktop)]
 impl WindowFrame {
     pub fn new(width: f64, height: f64, maximized: bool) -> Option<Self> {
         if !width.is_finite() || !height.is_finite() {
@@ -261,6 +266,7 @@ impl WindowFrame {
     }
 }
 
+#[cfg(desktop)]
 pub fn load_window_frame(dir: &Path) -> Option<WindowFrame> {
     let bytes = match fs::read(dir.join(WINDOW_FILE)) {
         Ok(b) => b,
@@ -275,6 +281,7 @@ pub fn load_window_frame(dir: &Path) -> Option<WindowFrame> {
     }
 }
 
+#[cfg(desktop)]
 pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(frame)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -3077,6 +3084,7 @@ mod tests {
         assert_eq!(load_settings(&dir.0), Settings::default());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_round_trip() {
         let dir = TempDir::new("window-roundtrip");
@@ -3085,6 +3093,7 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), Some(frame));
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_round_trip_maximized() {
         let dir = TempDir::new("window-maximized");
@@ -3093,12 +3102,14 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), Some(frame));
     }
 
+    #[cfg(desktop)]
     #[test]
     fn missing_window_file_is_none() {
         let dir = TempDir::new("window-missing");
         assert_eq!(load_window_frame(&dir.0), None);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn corrupt_window_file_is_none_not_a_panic() {
         let dir = TempDir::new("window-corrupt");
@@ -3106,6 +3117,7 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), None);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_json_without_maximized_defaults_false() {
         let dir = TempDir::new("window-legacy");
@@ -3120,6 +3132,7 @@ mod tests {
         assert!(!loaded.maximized);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_rejects_too_small() {
         assert!(WindowFrame::new(199.0, 760.0, false).is_none());
@@ -3127,12 +3140,14 @@ mod tests {
         assert!(WindowFrame::new(0.0, 760.0, false).is_none());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_rejects_non_finite() {
         assert!(WindowFrame::new(f64::NAN, 760.0, false).is_none());
         assert!(WindowFrame::new(1024.0, f64::INFINITY, false).is_none());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_clamps_oversized_on_new() {
         let frame = WindowFrame::new(20_000.0, 760.0, false).unwrap();
@@ -3140,6 +3155,7 @@ mod tests {
         assert_eq!(frame.height, 760.0);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_clamp_to_monitor() {
         let frame = WindowFrame::new(2000.0, 1200.0, true).unwrap();

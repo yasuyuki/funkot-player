@@ -1,9 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "verified-capture")]
+use std::path::PathBuf;
+#[cfg(feature = "verified-capture")]
 use std::time::{Duration, Instant};
+#[cfg(feature = "verified-capture")]
 use tauri::Manager;
 #[path = "verified_capture_cycle.rs"]
 mod cycle;
 
+// Tests build this module for the helpers below; the capture runtime exists
+// only in verified-capture builds.
+#[cfg(feature = "verified-capture")]
 pub(super) struct Control {
     input: PathBuf,
     capture: PathBuf,
@@ -31,6 +38,7 @@ fn regular_control(path: &Path, expected: &[u8]) -> Result<bool, String> {
     Ok(true)
 }
 
+#[cfg(feature = "verified-capture")]
 pub(super) fn prepare(app: &tauri::AppHandle) -> Result<Option<Control>, String> {
     let Some(input) = std::env::var_os("FUNKOT_NAVIGATION_AUTOMATION_INPUT_DIR") else { return Ok(None); };
     let finite_audible = std::env::var_os("FUNKOT_NAVIGATION_AUTOMATION_CYCLE_PLAN").is_some()
@@ -67,6 +75,7 @@ pub(super) fn prepare(app: &tauri::AppHandle) -> Result<Option<Control>, String>
     Ok(Some(Control { input, capture, data, deadline, cycle }))
 }
 
+#[cfg(feature = "verified-capture")]
 pub(super) fn start(app: tauri::AppHandle, mut control: Control) -> Result<(), String> {
     std::thread::Builder::new().name("verified-capture-control".into()).spawn(move || {
         if let Err(error) = run(&app, &mut control) {
@@ -77,6 +86,7 @@ pub(super) fn start(app: tauri::AppHandle, mut control: Control) -> Result<(), S
     Ok(())
 }
 
+#[cfg(feature = "verified-capture")]
 fn run(app: &tauri::AppHandle, control: &mut Control) -> Result<(), String> {
     super::inspect_picked_music_dir(&control.input, &control.data).map_err(str::to_owned)?;
     super::store_picked_music_dir(&control.data, &control.input)?;
@@ -104,6 +114,7 @@ fn run(app: &tauri::AppHandle, control: &mut Control) -> Result<(), String> {
     Err("automated capture deadline expired".into())
 }
 
+#[cfg(feature = "verified-capture")]
 fn run_cycle(app: &tauri::AppHandle, control: &mut Control) -> Result<(), String> {
     let mut completed = false;
     while Instant::now() < control.deadline {
