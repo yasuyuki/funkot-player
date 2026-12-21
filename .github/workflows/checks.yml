@@ -526,19 +526,25 @@ jobs:
         if: needs.core-pin.outputs.native == 'true'
         with:
           toolchain: ${{ needs.core-pin.outputs.rust }}
-      - uses: Swatinem/rust-cache@v2
+      # rust-cache ignores key when shared-key is set. It hashes this
+      # comment-only Cargo config into the full key but not the restore key,
+      # so a core bump still restores the last cache.
+      - name: Key the Rust cache by the core commit
         if: needs.core-pin.outputs.native == 'true'
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
         env:
           FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
+        run: |
+          New-Item -ItemType Directory -Force .cargo | Out-Null
+          Set-Content -LiteralPath .cargo/config.toml -Value "# funkot-core $env:FUNKOT_CORE_SHA"
+      - uses: Swatinem/rust-cache@v2
+        if: needs.core-pin.outputs.native == 'true'
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
-          # rust-cache ignores key when shared-key is set. The core commit
-          # enters the full key through env-vars; the restore key is the prefix.
-          add-rust-environment-hash-key: false
-          env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
           save-if: false
       - name: Record Windows toolchain
@@ -761,19 +767,25 @@ jobs:
         if: env.BUILD == 'true'
         with:
           toolchain: ${{ needs.core-pin.outputs.rust }}
-      - uses: Swatinem/rust-cache@v2
+      # rust-cache ignores key when shared-key is set. It hashes this
+      # comment-only Cargo config into the full key but not the restore key,
+      # so a core bump still restores the last cache.
+      - name: Key the Rust cache by the core commit
         if: env.BUILD == 'true'
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
         env:
           FUNKOT_CORE_SHA: ${{ needs.core-pin.outputs.sha }}
+        run: |
+          New-Item -ItemType Directory -Force .cargo | Out-Null
+          Set-Content -LiteralPath .cargo/config.toml -Value "# funkot-core $env:FUNKOT_CORE_SHA"
+      - uses: Swatinem/rust-cache@v2
+        if: env.BUILD == 'true'
         with:
           workspaces: funkot-player/src-tauri
           prefix-key: v1-rust
           shared-key: windows-release
           add-job-id-key: false
-          # rust-cache ignores key when shared-key is set. The core commit
-          # enters the full key through env-vars; the restore key is the prefix.
-          add-rust-environment-hash-key: false
-          env-vars: FUNKOT_CORE_SHA
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci-windows-native-248' }}
       - name: Sync core source timestamps for Rust cache
