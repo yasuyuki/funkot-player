@@ -141,10 +141,11 @@ passing mutation fails the run.
 `verification/queue_progress.rs` imports production
 `src-tauri/src/queue_progress.rs`. `membership_update` quantifies an arbitrary
 `u64` occurrence ID, before-membership, and every event variant. Only an
-authorized add, automatic fill, delete, admission rejection, or accepted
-playback start may change membership. Reservation, preparation rejection,
+authorized add, automatic fill, delete, admission rejection, failed preparation
+of an automatic pick, or accepted playback start may change membership. A
+manual entry whose preparation failed, reservation, preparation rejection,
 reordering, and passive events preserve it. Repeating an event is idempotent.
-Its ten covers check both progress and preservation.
+Its twelve covers check both progress and preservation.
 
 `distinct_occurrences` assumes two different arbitrary IDs and checks that one
 event cannot change both. Its two covers require each occurrence to be
@@ -305,6 +306,10 @@ by real-file tests, not an OS/power-loss theorem. Numeric wrap, mixed manual and
 automatic priority, arbitrary queue lengths, multiple concurrent future loads,
 unbounded crashes/requests, thread scheduling and startup control publication
 are outside this model. The last boundary has a real busy-refusal regression.
+Preparation failure is not a model action either. An automatic pick that fails
+to prepare leaves the queue under the membership proof's `PreparationFailed`
+cause; `automatic_picks_that_fail_to_prepare_leave_the_queue_instead_of_piling_up`
+checks that repeated failures add no second copy.
 
 This proof does not establish audio quality, click freedom, actual device output,
 Android lifecycle, storage hardware guarantees, or the complete preview/full

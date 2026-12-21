@@ -78,6 +78,7 @@ import { applyAnalysisProgressBatch, preserveLibraryAddedOrder } from "./library
 import { observationSchedule } from "./observation-policy";
 import { TrackTagsClient } from "./track-tags-client";
 import { canSkipNext } from "./transportMode";
+import { addedPosition } from "./up-next";
 import { toast } from "./toast.svelte";
 import { i18n } from "./i18n.svelte";
 import { isLocale, type Locale } from "./locale";
@@ -885,12 +886,11 @@ class PlayerStore {
     return this.favoriteBusy.has(contentHash ?? path);
   }
   destinationLabel = $derived(this.destinationName);
-  /** 1-based place of the last entry for `path` among what is still to play at the add target, or null. */
+  /** 1-based place of the last entry the user added for `path` among what is still to play at the add target, or null. */
   positionInDestination(path: string): number | null {
     const playlist = this.activePlaylist;
-    const paths = playlist
-      ? playlist.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").map((row) => row.path)
-      : [...(this.queue?.reserved ? [this.queue.reserved] : []), ...(this.queue?.pending ?? [])].map((item) => item.path);
+    if (!playlist) return addedPosition(this.queue, path);
+    const paths = playlist.rows.filter((row) => row.status === "pending" || row.status === "preparing" || row.status === "prepared").map((row) => row.path);
     const index = paths.lastIndexOf(path);
     return index < 0 ? null : index + 1;
   }

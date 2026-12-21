@@ -62,7 +62,7 @@ Loom runs `publish` and `read`. `build.rs` rewrites only the atomic import to `l
 
 - `proofs::occurrence_update` cover count 8, unwind 8
 - `proofs::initial_and_seven_occurrences` cover count 2, unwind 8
-- `proofs::membership_update` cover count 10
+- `proofs::membership_update` cover count 12
 - `proofs::distinct_occurrences` cover count 2
 - `proofs::automatic_fill_requires_exhausted_selection` cover count 3
 

@@ -155,6 +155,20 @@ pub(crate) fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -
     true
 }
 
+/// Drops an automatic pick the engine could not prepare, so the next request
+/// walks on through the folder instead of adding a second copy behind it.
+pub(crate) fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> bool {
+    let mut q = queue.lock().unwrap();
+    let Some(index) = q.pending.iter().position(|entry| entry.entry_id == item.entry_id) else { return false; };
+    let automatic = q.pending[index].origin == QueueOrigin::Automatic;
+    let update = transition(item.entry_id.as_str(), true, Event::PreparationFailed { entry: item.entry_id.as_str(), automatic });
+    if update.present { return false; }
+    q.pending.remove(index);
+    q.cancel(&item.entry_id);
+    q.blocked.remove(&item.entry_id);
+    true
+}
+
 pub(crate) fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
     if !q.pending.iter().any(|entry| entry.entry_id == item.entry_id) { return false; }

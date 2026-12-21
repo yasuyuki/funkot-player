@@ -6,7 +6,7 @@ mod proofs {
     use super::queue_progress::*;
 
     fn event() -> Event<u64> {
-        match kani::any::<u8>() % 9 {
+        match kani::any::<u8>() % 10 {
             0 => Event::UserAdd(kani::any()),
             1 => Event::AutomaticFill {
                 entry: kani::any(),
@@ -23,6 +23,10 @@ mod proofs {
             5 => Event::Reserve(kani::any()),
             6 => Event::Reject(kani::any()),
             7 => Event::Reorder,
+            8 => Event::PreparationFailed {
+                entry: kani::any(),
+                automatic: kani::any(),
+            },
             _ => Event::Passive,
         }
     }
@@ -46,6 +50,7 @@ mod proofs {
         let removal = match e {
             Event::UserDelete(id) | Event::AdmissionDisabled(id) => id == target,
             Event::PlaybackStarted { entry, accepted } => entry == target && accepted,
+            Event::PreparationFailed { entry, automatic } => entry == target && automatic,
             _ => false,
         };
         assert_eq!(after.accepted.is_some(), addition || removal);
@@ -58,6 +63,7 @@ mod proofs {
             Some(Cause::AutomaticFill) => assert!(matches!(e, Event::AutomaticFill { .. })),
             Some(Cause::UserDelete) => assert!(matches!(e, Event::UserDelete(_))),
             Some(Cause::AdmissionDisabled) => assert!(matches!(e, Event::AdmissionDisabled(_))),
+            Some(Cause::PreparationFailed) => assert!(matches!(e, Event::PreparationFailed { automatic: true, .. })),
             Some(Cause::PlaybackStarted) => assert!(matches!(e, Event::PlaybackStarted { .. })),
             None => assert_eq!(after.present, before),
         }
@@ -80,6 +86,14 @@ mod proofs {
         kani::cover!(
             before && !after.present && matches!(e, Event::AdmissionDisabled(id) if id == target),
             "admission off removes known non-Funkot"
+        );
+        kani::cover!(
+            before && !after.present && matches!(e, Event::PreparationFailed { entry, automatic: true } if entry == target),
+            "failed automatic pick leaves"
+        );
+        kani::cover!(
+            before && after.present && matches!(e, Event::PreparationFailed { entry, automatic: false } if entry == target),
+            "failed manual entry stays"
         );
         kani::cover!(
             before

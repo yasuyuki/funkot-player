@@ -345,6 +345,11 @@ impl Service {
             Observation::Failed { index, reason_present: false }, Some(message));
         claim.live = false;
         if claim.restoring { self.catalog.current = None; claim.restoring = false; }
+        let item = claim.item.clone();
+        if claim.source.is_none() && queue::remove_failed_automatic(&self.queue, &item) {
+            self.claims.remove(&index);
+            crate::retire_started_in_flight_in_memory(&item);
+        }
         self.save_progress();
     }
     pub fn reconcile(&mut self) { self.reconcile_with(crate::PLAYBACK.get()); }

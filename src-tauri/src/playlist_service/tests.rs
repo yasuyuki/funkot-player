@@ -3256,3 +3256,37 @@ fn only_bulk_queue_additions_yield_to_first_track_preparation() {
     crate::set_phase(crate::Phase::Paused);
     wait_for_first_track(&bulk, || panic!("waiting for paused playback"));
 }
+
+#[test]
+fn automatic_picks_that_fail_to_prepare_leave_the_queue_instead_of_piling_up() {
+    if isolated_source_fixture("playlist_service::tests::automatic_picks_that_fail_to_prepare_leave_the_queue_instead_of_piling_up") { return; }
+    let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = crate::ALLOW_NON_FUNKOT.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let fixture = Fixture::new();
+    let folder: Vec<_> = ["folder-a.wav", "folder-b.wav", "folder-c.wav"].iter().map(|name| fixture.file(name)).collect();
+    let normal = HostSource::new(
+        fixture.queue.clone(),
+        queue::DrainPolicy::ContinueFolder { tracks: folder.clone(), pos: 0 },
+    );
+    let mut source = configure(&fixture.service, normal);
+
+    // The share is unreachable: every preparation fails, twice around the folder.
+    for round in 0..2 {
+        for expected in &folder {
+            let (index, path) = source.next().unwrap();
+            assert_eq!(&path, expected, "round {round} walks the folder in order");
+            fixture.service.lock().unwrap().failed(index, "cannot open file");
+        }
+    }
+    assert!(queue::snapshot(&fixture.queue).is_empty(),
+        "an automatic pick that failed to prepare does not stay waiting: {:?}", queue::snapshot(&fixture.queue));
+
+    // The share is back: the next pick starts, and no failed pick remains behind it.
+    let (index, path) = source.next().unwrap();
+    assert_eq!(path, folder[0]);
+    fixture.service.lock().unwrap().observe_started(index, None);
+    assert!(queue::snapshot(&fixture.queue).is_empty());
+    crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
+}

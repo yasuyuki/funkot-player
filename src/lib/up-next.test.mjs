@@ -7,7 +7,7 @@ import { transformWithEsbuild } from "vite";
 const sourceUrl = new URL("./up-next.ts", import.meta.url);
 const source = await readFile(sourceUrl, "utf8");
 const transformed = await transformWithEsbuild(source, sourceUrl.pathname, { loader: "ts", format: "esm" });
-const { upNextItems, reservedBadge } = await import(`data:text/javascript;base64,${Buffer.from(transformed.code).toString("base64")}`);
+const { upNextItems, reservedBadge, addedPosition } = await import(`data:text/javascript;base64,${Buffer.from(transformed.code).toString("base64")}`);
 
 const item = (id, origin = "manual") => ({ entry_id: id, path: `/m/${id}.mp3`, origin });
 const t = { queuePreparing: "preparing", queuePrepared: "prepared", transitionIn: (time) => `in ${time}` };
@@ -27,4 +27,11 @@ test("the first entry reads preparing, prepared, or the time left until the tran
   assert.equal(reservedBadge({ reserved, pending: [], reserved_prepared: false }, t), "preparing");
   assert.equal(reservedBadge({ reserved, pending: [], reserved_prepared: true, reserved_swappable: false, transition_in_secs: 30 }, t), "prepared");
   assert.equal(reservedBadge({ reserved, pending: [], reserved_prepared: true, reserved_swappable: true, transition_in_secs: 165.9 }, t), "in 2:45");
+});
+
+test("the added position is the user's entry, not a later automatic pick of the same track", () => {
+  const same = (id, origin) => ({ entry_id: id, path: "/m/same.mp3", origin });
+  const queue = { reserved: item("r", "automatic"), pending: [same("added", "manual"), item("x", "automatic"), same("pick", "automatic")] };
+  assert.equal(addedPosition(queue, "/m/same.mp3"), 2);
+  assert.equal(addedPosition({ reserved: null, pending: [same("pick", "automatic")] }, "/m/same.mp3"), null);
 });

@@ -9,6 +9,12 @@ pub enum Event<I> {
     },
     UserDelete(I),
     AdmissionDisabled(I),
+    /// The engine could not prepare the entry. Only an automatic pick leaves:
+    /// the folder offers it again later, while a manual entry waits for retry.
+    PreparationFailed {
+        entry: I,
+        automatic: bool,
+    },
     PlaybackStarted {
         entry: I,
         accepted: bool,
@@ -31,6 +37,7 @@ pub enum Cause {
     AutomaticFill,
     UserDelete,
     AdmissionDisabled,
+    PreparationFailed,
     PlaybackStarted,
 }
 
@@ -55,6 +62,10 @@ pub fn transition<I: Copy + Eq>(target: I, present: bool, event: Event<I>) -> Up
         } if entry == target => Some(Cause::AutomaticFill),
         Event::UserDelete(entry) if entry == target => Some(Cause::UserDelete),
         Event::AdmissionDisabled(entry) if entry == target => Some(Cause::AdmissionDisabled),
+        Event::PreparationFailed {
+            entry,
+            automatic: true,
+        } if entry == target => Some(Cause::PreparationFailed),
         Event::PlaybackStarted {
             entry,
             accepted: true,
@@ -63,7 +74,7 @@ pub fn transition<I: Copy + Eq>(target: I, present: bool, event: Event<I>) -> Up
     };
     let present = match accepted {
         Some(Cause::UserAdd | Cause::AutomaticFill) => true,
-        Some(Cause::UserDelete | Cause::AdmissionDisabled | Cause::PlaybackStarted) => false,
+        Some(Cause::UserDelete | Cause::AdmissionDisabled | Cause::PreparationFailed | Cause::PlaybackStarted) => false,
         None => present,
     };
     Update { present, accepted }
