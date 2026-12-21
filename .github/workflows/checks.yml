@@ -592,13 +592,12 @@ jobs:
         shell: pwsh
         env:
           CYCLE_REFERENCE: ${{ needs.core-pin.outputs.cycle_reference }}
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: |
           if ($env:CYCLE_REFERENCE -eq 'true') {
-            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples
+            cargo test -v --locked --release --features custom-protocol,verified-capture --lib --examples
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
-            cargo test --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
+            cargo test -v --locked --release --features custom-protocol,verified-capture --lib --examples '--' --skip $env:CYCLE_REFERENCE_TEST
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -789,7 +788,6 @@ jobs:
         shell: pwsh
         env:
           npm_config_cache: ${{ runner.temp }}\npm-cache
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
