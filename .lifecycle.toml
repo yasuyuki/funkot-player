@@ -3,6 +3,11 @@
 # GitHub runners; these steps check the merged commit before it reaches main.
 slot_cache = ["node_modules", "src-tauri/target"]
 
+# Cargo never removes superseded units: each core pin or feature change adds
+# new hashes of the two local crates. Drop them at retire; dependencies stay.
+[[slot_prune]]
+argv = ["cargo", "clean", "--manifest-path", "src-tauri/Cargo.toml", "-p", "funkot-player", "-p", "funkot-core"]
+
 [[validation]]
 argv = ["./scripts/check-release-invariants.sh"]
 where = "any"
