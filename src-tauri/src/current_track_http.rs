@@ -1,14 +1,9 @@
-//! Opt-in, loopback-only current-track endpoint for local companion tools.
-//!
-//! This deliberately is a tiny HTTP reader rather than a Tauri command: the
-//! consumer is a separate local process. It has no controls and is started
-//! only on Windows when `FUNKOT_CURRENT_TRACK_PORT` names a valid port.
-
-use std::env;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(target_os = "windows")]
+use std::{env, net::SocketAddrV4};
 
 use serde::Serialize;
 
@@ -28,8 +23,6 @@ impl CurrentTrackSnapshot {
         Self { version: 1, title: String::new(), artist: String::new(), playing: false }
     }
 
-    /// Maps the player state to the public contract. Keep this pure so the
-    /// transport-state rules do not depend on TCP handling.
     pub(crate) fn from_state(
         metadata: Option<(String, String)>,
         phase_is_playing: bool,
@@ -48,9 +41,7 @@ impl CurrentTrackSnapshot {
     }
 }
 
-/// Starts the endpoint if the operator opted in with a valid non-zero port.
-/// Startup failure is intentionally non-fatal: playback must never depend on
-/// an optional display integration.
+#[cfg(target_os = "windows")]
 pub(crate) fn start(snapshot: fn() -> CurrentTrackSnapshot) {
     let Some(port) = configured_port() else { return; };
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
@@ -68,6 +59,7 @@ pub(crate) fn start(snapshot: fn() -> CurrentTrackSnapshot) {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn configured_port() -> Option<u16> {
     match env::var("FUNKOT_CURRENT_TRACK_PORT") {
         Ok(raw) => configured_port_value(Some(&raw)),
@@ -80,10 +72,7 @@ fn configured_port() -> Option<u16> {
 }
 
 fn configured_port_value(raw: Option<&str>) -> Option<u16> {
-    let raw = match raw {
-        Some(raw) => raw,
-        None => return None,
-    };
+    let raw = raw?;
     match raw.parse::<u16>() {
         Ok(0) => None,
         Ok(port) => Some(port),
@@ -91,6 +80,7 @@ fn configured_port_value(raw: Option<&str>) -> Option<u16> {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn serve(listener: TcpListener, port: u16, snapshot: fn() -> CurrentTrackSnapshot) {
     for stream in listener.incoming() {
         match stream { Ok(stream) => serve_connection(stream, port, snapshot), Err(err) => log::warn!("current-track API accept failed: {err}"), }

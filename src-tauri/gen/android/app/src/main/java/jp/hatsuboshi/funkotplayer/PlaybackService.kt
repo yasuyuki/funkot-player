@@ -5,11 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -21,6 +27,14 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import java.util.Locale
+import org.json.JSONObject
+
+/** MediaSession advertises toggle and dedicated play/pause transport callbacks with these bits. */
+internal val MEDIA_SESSION_ACTIONS: Long =
+    PlaybackState.ACTION_PLAY_PAUSE or
+        PlaybackState.ACTION_PLAY or
+        PlaybackState.ACTION_PAUSE or
+        PlaybackState.ACTION_SKIP_TO_NEXT
 
 /**
  * Foreground service whose only job is to keep this process foreground-
@@ -62,7 +76,11 @@ class PlaybackService : Service() {
         private const val CHANNEL_ID = "playback"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_TOGGLE = "jp.hatsuboshi.funkotplayer.action.TOGGLE"
+        private const val ACTION_PLAY = "jp.hatsuboshi.funkotplayer.action.PLAY"
+        private const val ACTION_PAUSE = "jp.hatsuboshi.funkotplayer.action.PAUSE"
         private const val ACTION_NEXT = "jp.hatsuboshi.funkotplayer.action.NEXT"
+        private const val ACTION_FAVORITE = "jp.hatsuboshi.funkotplayer.action.FAVORITE"
+        private const val EXTRA_FAVORITE_TARGET = "favorite_target"
         private const val ACTION_FLAG = "jp.hatsuboshi.funkotplayer.action.FLAG"
         private const val ACTION_SYNC = "jp.hatsuboshi.funkotplayer.action.SYNC"
 
@@ -71,11 +89,13 @@ class PlaybackService : Service() {
         private const val CONTROL_NEXT = 1
         private const val CONTROL_QUERY = 2
         private const val CONTROL_FLAG = 3
+        private const val CONTROL_PLAY = 4
+        private const val CONTROL_PAUSE = 5
 
         /** Must match Rust `Phase::Disconnected as u8`. */
         private const val PHASE_DISCONNECTED = 6
 
-        private const val FLAG_FEEDBACK_MS = 4_000L
+        private const val ACTION_FEEDBACK_MS = 4_000L
 
         init {
             // Same native library the rest of the app loads (see generated
@@ -118,7 +138,14 @@ class PlaybackService : Service() {
 
         /** Re-read the paused flag after the app's own buttons changed it. */
         @JvmStatic
-        fun syncFrom(context: Context) = startService(context, ACTION_SYNC)
+        fun syncFrom(context: Context) {
+            val live = instance
+            if (live != null) {
+                live.mainHandler.post { live.syncInPlace() }
+                return
+            }
+            startService(context, ACTION_SYNC)
+        }
 
         /**
          * Put the foreground service back after Android took it away.
@@ -135,6 +162,7 @@ class PlaybackService : Service() {
         fun reassertIfPlaying(context: Context) {
             if (!playbackAlive()) return
             if ((onNativeControl(CONTROL_QUERY) and 1) != 0) return
+            if (instance?.isForeground == true) return
             startFrom(context)
         }
 
@@ -151,10 +179,8 @@ class PlaybackService : Service() {
             appContext = app
             val created = MediaSession(app, "funkot-player").apply {
                 setCallback(object : MediaSession.Callback() {
-                    // The media UI shows play or pause depending on the state
-                    // we publish, so both callbacks mean the same: toggle.
-                    override fun onPlay() = toggleFromSession()
-                    override fun onPause() = toggleFromSession()
+                    override fun onPlay() = setPausedFromSession(false)
+                    override fun onPause() = setPausedFromSession(true)
                     override fun onSkipToNext() {
                         val svc = instance
                         if (svc == null) {
@@ -163,16 +189,13 @@ class PlaybackService : Service() {
                             onNativeControl(CONTROL_NEXT)
                         }
                     }
-                    // Android 13+ media controls read PlaybackState custom
-                    // actions, not Notification.Action. ACTION_FLAG is that
-                    // custom action.
                     override fun onCustomAction(action: String, extras: Bundle?) {
-                        if (action != ACTION_FLAG) return
+                        if (action != ACTION_FLAG && action != ACTION_FAVORITE) return
                         val svc = instance
                         if (svc == null) {
-                            // Let the started service do the flag, so it also
-                            // gets to show the ⚑ feedback it owns.
-                            startService(app, ACTION_FLAG)
+                            startService(app, action, extras)
+                        } else if (action == ACTION_FAVORITE) {
+                            svc.saveFavorite(extras?.getString(EXTRA_FAVORITE_TARGET))
                         } else {
                             onNativeControl(CONTROL_FLAG)
                             svc.showFlagFeedback(lastFlagOk())
@@ -185,12 +208,15 @@ class PlaybackService : Service() {
             return created
         }
 
-        private fun toggleFromSession() {
+        /** Apply a dedicated MediaSession play or pause request idempotently. */
+        private fun setPausedFromSession(paused: Boolean) {
             val svc = instance
+            val action = if (paused) ACTION_PAUSE else ACTION_PLAY
+            val control = if (paused) CONTROL_PAUSE else CONTROL_PLAY
             if (svc == null) {
-                startService(appContext ?: return, ACTION_TOGGLE)
+                startService(appContext ?: return, action)
             } else {
-                svc.applyControlState(onNativeControl(CONTROL_TOGGLE))
+                svc.applyControlState(onNativeControl(control))
             }
         }
 
@@ -202,9 +228,10 @@ class PlaybackService : Service() {
             session = null
         }
 
-        private fun startService(context: Context, action: String?) {
+        private fun startService(context: Context, action: String?, extras: Bundle? = null) {
             val intent = Intent(context, PlaybackService::class.java)
             if (action != null) intent.action = action
+            if (extras != null) intent.putExtras(extras)
             try {
                 androidx.core.content.ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
@@ -237,49 +264,151 @@ class PlaybackService : Service() {
         @JvmStatic
         external fun lastFlagOk(): Boolean
 
-        /** Resolved track title for the notification / MediaSession. */
         @JvmStatic
-        external fun currentTitle(): String
+        external fun currentTrack(): String
 
-        /** Resolved track artist for MediaSession (empty when absent). */
         @JvmStatic
-        external fun currentArtist(): String
+        external fun addFavorite(target: String): Boolean
 
         /** Stored UI locale, or empty to follow the device locale. */
         @JvmStatic
         external fun currentLocaleTag(): String
     }
 
-    /**
-     * Transient feedback after tapping ⚑; cleared after [FLAG_FEEDBACK_MS].
-     * Android 13+ media UI ignores [Notification.Builder.setSubText], so we
-     * also flash it via MediaMetadata artist + a Toast.
-     */
-    private var flagFeedback: String? = null
+    private var actionFeedback: String? = null
 
     /** Whether [startForeground] currently holds, so we detach exactly once. */
+    @Volatile
     private var isForeground = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var clearFlagFeedback: Runnable? = null
+    private var clearActionFeedback: Runnable? = null
+    private var channelCreatedForTag: String? = null
+    private var cachedLocaleTag: String? = null
+    private var cachedLocaleContext: Context? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var pausedForTransientFocus = false
+    private var noisyReceiverRegistered = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (!playbackAlive()) return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedForTransientFocus = false
+                abandonAudioFocus()
+                applyControlState(onNativeControl(CONTROL_PAUSE))
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val currentlyPaused = (onNativeControl(CONTROL_QUERY) and 1) != 0
+                if (!currentlyPaused) {
+                    pausedForTransientFocus = true
+                    applyControlState(onNativeControl(CONTROL_PAUSE))
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedForTransientFocus) {
+                    pausedForTransientFocus = false
+                    applyControlState(onNativeControl(CONTROL_PLAY))
+                }
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            if (!playbackAlive()) return
+            pausedForTransientFocus = false
+            applyControlState(onNativeControl(CONTROL_PAUSE))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun localizedContext(): Context {
-        val tag = currentLocaleTag()
-        if (tag.isBlank()) return this
+    private fun localizedContext(tag: String = currentLocaleTag()): Context {
+        if (tag.isBlank()) {
+            cachedLocaleTag = tag
+            cachedLocaleContext = this
+            return this
+        }
+        val cached = cachedLocaleContext
+        if (cached != null && cachedLocaleTag == tag) return cached
         val config = Configuration(resources.configuration)
         config.setLocale(Locale.forLanguageTag(tag))
-        return createConfigurationContext(config)
+        val created = createConfigurationContext(config)
+        cachedLocaleTag = tag
+        cachedLocaleContext = created
+        return created
     }
 
-    private fun text(resourceId: Int): String = localizedContext().getString(resourceId)
+    private fun text(resourceId: Int, ctx: Context = localizedContext(cachedLocaleTag ?: currentLocaleTag())): String =
+        ctx.getString(resourceId)
+
+    private fun ensureAudioFocus() {
+        if (hasAudioFocus) return
+        val manager = audioManager ?: getSystemService(AudioManager::class.java).also { audioManager = it } ?: return
+        val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+            .build()
+            .also { audioFocusRequest = it }
+        if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            hasAudioFocus = true
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        val manager = audioManager ?: getSystemService(AudioManager::class.java)
+        val request = audioFocusRequest
+        if (manager != null && request != null) {
+            manager.abandonAudioFocusRequest(request)
+        }
+        hasAudioFocus = false
+    }
+
+    private fun setNoisyReceiver(active: Boolean) {
+        if (active && !noisyReceiverRegistered) {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(becomingNoisyReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(becomingNoisyReceiver, filter)
+            }
+            noisyReceiverRegistered = true
+        } else if (!active && noisyReceiverRegistered) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver)
+            } catch (_: IllegalArgumentException) {
+            }
+            noisyReceiverRegistered = false
+        }
+    }
+
+    private fun syncInPlace() {
+        if (instance !== this) {
+            startService(applicationContext, ACTION_SYNC)
+            return
+        }
+        if (!playbackAlive()) {
+            retireStaleNotification()
+            return
+        }
+        publishState(onNativeControl(CONTROL_QUERY), fromStart = false)
+    }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        audioManager = getSystemService(AudioManager::class.java)
         ensureSession(this)
-        setSessionMetadata(currentTitle(), currentArtist())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -293,10 +422,24 @@ class PlaybackService : Service() {
         }
 
         val packed = when (intent?.action) {
-            ACTION_TOGGLE -> onNativeControl(CONTROL_TOGGLE)
+            ACTION_TOGGLE -> {
+                pausedForTransientFocus = false
+                onNativeControl(CONTROL_TOGGLE)
+            }
+            ACTION_PLAY -> {
+                pausedForTransientFocus = false
+                onNativeControl(CONTROL_PLAY)
+            }
+            ACTION_PAUSE -> {
+                pausedForTransientFocus = false
+                onNativeControl(CONTROL_PAUSE)
+            }
             ACTION_NEXT -> onNativeControl(CONTROL_NEXT)
+            ACTION_FAVORITE -> onNativeControl(CONTROL_QUERY).also {
+                saveFavorite(intent.getStringExtra(EXTRA_FAVORITE_TARGET), publishNow = false)
+            }
             ACTION_FLAG -> onNativeControl(CONTROL_FLAG).also {
-                showFlagFeedback(lastFlagOk())
+                showFlagFeedback(lastFlagOk(), publishNow = false)
             }
             // Also covers the first start (null action): query, never assume.
             else -> onNativeControl(CONTROL_QUERY)
@@ -311,8 +454,10 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        clearFlagFeedback?.let { mainHandler.removeCallbacks(it) }
-        clearFlagFeedback = null
+        clearActionFeedback?.let { mainHandler.removeCallbacks(it) }
+        clearActionFeedback = null
+        setNoisyReceiver(false)
+        abandonAudioFocus()
         instance = null
         // Android destroys this service about a minute after it leaves the
         // foreground, which for us means "the listener paused a while ago".
@@ -341,24 +486,27 @@ class PlaybackService : Service() {
     private fun publishState(packed: Int, fromStart: Boolean = false) {
         val paused = (packed and 1) != 0
         val phase = packed ushr 1
-        val title = currentTitle()
+        val localeTag = currentLocaleTag()
+        val localeCtx = localizedContext(localeTag)
+        val track = JSONObject(currentTrack())
+        val title = track.getString("title")
 
-        ensureChannel()
-        setPlaybackState(paused, phase)
-        setSessionMetadata(title, currentArtist())
-        val notification = buildNotification(paused, phase, title)
+        ensureChannel(localeTag, localeCtx)
+        setPlaybackState(paused, phase, track, localeCtx)
+        setSessionMetadata(title, track.getString("artist"))
+        val notification = buildNotification(paused, phase, track, localeCtx)
 
         if (!paused) {
+            ensureAudioFocus()
+            setNoisyReceiver(true)
             enterForeground(notification)
             return
         }
 
-        // Paused: no foreground service (see the class comment). A start that
-        // came through startForegroundService still owes the system one
-        // startForeground within five seconds whatever the outcome — omitting
-        // it is itself a crash (ForegroundServiceDidNotStartInTimeException) —
-        // so take the foreground and hand it straight back, keeping the
-        // notification. Anything else just updates the notification in place.
+        setNoisyReceiver(false)
+        if (!pausedForTransientFocus) {
+            abandonAudioFocus()
+        }
         if (fromStart) {
             enterForeground(notification)
         } else {
@@ -410,38 +558,49 @@ class PlaybackService : Service() {
      * applies here too.
      */
     private fun retireStaleNotification() {
-        ensureChannel()
-        enterForeground(buildNotification(true, 0, currentTitle()))
+        val localeTag = currentLocaleTag()
+        val localeCtx = localizedContext(localeTag)
+        ensureChannel(localeTag, localeCtx)
+        enterForeground(buildNotification(true, 0, JSONObject(currentTrack()), localeCtx))
         leaveForeground(remove = true)
         releaseSession()
         stopSelf()
     }
 
-    private fun showFlagFeedback(ok: Boolean) {
-        val msg = text(if (ok) R.string.notification_flag_saved else R.string.notification_flag_failed)
-        flagFeedback = msg
-        Log.i("funkot", "flag feedback: $msg")
+    private fun showFlagFeedback(ok: Boolean, publishNow: Boolean = true) {
+        showFeedback(if (ok) R.string.notification_flag_saved else R.string.notification_flag_failed, publishNow)
+    }
+
+    private fun saveFavorite(target: String?, publishNow: Boolean = true) {
+        val ok = target != null && addFavorite(target)
+        showFeedback(if (ok) R.string.notification_favorite_saved else R.string.notification_favorite_failed, publishNow)
+    }
+
+    private fun showFeedback(resourceId: Int, publishNow: Boolean = true) {
+        val msg = text(resourceId)
+        actionFeedback = msg
+        Log.i("funkot", "notification feedback: $msg")
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
-        clearFlagFeedback?.let { mainHandler.removeCallbacks(it) }
-        // Publish now; callers may also refresh — setSessionMetadata keeps
-        // flagFeedback on the artist line until the timer clears it.
-        val packed = onNativeControl(CONTROL_QUERY)
-        applyControlState(packed)
+        clearActionFeedback?.let { mainHandler.removeCallbacks(it) }
+        if (publishNow) {
+            val packed = onNativeControl(CONTROL_QUERY)
+            applyControlState(packed)
+        }
 
         val clear = Runnable {
-            flagFeedback = null
-            clearFlagFeedback = null
+            actionFeedback = null
+            clearActionFeedback = null
             applyControlState(onNativeControl(CONTROL_QUERY))
         }
-        clearFlagFeedback = clear
-        mainHandler.postDelayed(clear, FLAG_FEEDBACK_MS)
+        clearActionFeedback = clear
+        mainHandler.postDelayed(clear, ACTION_FEEDBACK_MS)
     }
 
     private fun setSessionMetadata(title: String, artist: String) {
         // Android 13+ media UI ignores Notification.setSubText; while feedback
         // is active, surface it on the artist line the controls already show.
-        val displayArtist = flagFeedback ?: artist
+        val displayArtist = actionFeedback ?: artist
         val session = session ?: return
         session.setMetadata(
             MediaMetadata.Builder()
@@ -451,28 +610,33 @@ class PlaybackService : Service() {
         )
     }
 
-    private fun setPlaybackState(paused: Boolean, phase: Int) {
+    private fun setPlaybackState(paused: Boolean, phase: Int, track: JSONObject, localeCtx: Context) {
         val state = when {
             phase == PHASE_DISCONNECTED -> PlaybackState.STATE_BUFFERING
             paused -> PlaybackState.STATE_PAUSED
             else -> PlaybackState.STATE_PLAYING
         }
-        // Android 13+ derives media-control buttons from PlaybackState, not
-        // from Notification.Action. With PLAY_PAUSE + SKIP_TO_NEXT and no
-        // SKIP_TO_PREVIOUS, the custom ⚑ fills compact slot 2 (pause | ⚑ | next).
         val session = session ?: return
+        val builder = PlaybackState.Builder().setActions(MEDIA_SESSION_ACTIONS)
+        track.optJSONObject("target")?.let { target ->
+            builder.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    ACTION_FAVORITE,
+                    text(if (track.getBoolean("favorite")) R.string.notification_favorite_saved else R.string.notification_favorite_add, localeCtx),
+                    if (track.getBoolean("favorite")) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+                ).setExtras(Bundle().apply {
+                    putString(EXTRA_FAVORITE_TARGET, target.toString())
+                }).build(),
+            )
+        }
         session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(
-                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT,
-                )
-                .addCustomAction(
-                    PlaybackState.CustomAction.Builder(
-                        ACTION_FLAG,
-                        "⚑",
-                        R.drawable.ic_flag,
-                    ).build(),
-                )
+            builder.addCustomAction(
+                PlaybackState.CustomAction.Builder(
+                    ACTION_FLAG,
+                    "⚑",
+                    R.drawable.ic_flag,
+                ).build(),
+            )
                 .setState(
                     state,
                     PlaybackState.PLAYBACK_POSITION_UNKNOWN,
@@ -482,18 +646,17 @@ class PlaybackService : Service() {
         )
     }
 
-    private fun ensureChannel() {
+    private fun ensureChannel(localeTag: String, localeCtx: Context) {
+        if (channelCreatedForTag == localeTag) return
         val manager = getSystemService(NotificationManager::class.java)
-        // Re-creating an existing channel updates its user-visible name, so a
-        // language switch also updates Android Settings without changing the
-        // channel's stable identity or importance.
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                text(R.string.notification_channel_playback),
+                text(R.string.notification_channel_playback, localeCtx),
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )
+        channelCreatedForTag = localeTag
     }
 
     /**
@@ -503,15 +666,22 @@ class PlaybackService : Service() {
      * service is what the tap is allowed to do — [onStartCommand] holds up
      * its end by calling startForeground on every path.
      */
-    private fun selfIntent(action: String, requestCode: Int): PendingIntent =
+    private fun selfIntent(action: String, requestCode: Int, target: JSONObject? = null): PendingIntent =
         PendingIntent.getForegroundService(
             this,
             requestCode,
-            Intent(this, PlaybackService::class.java).setAction(action),
+            Intent(this, PlaybackService::class.java).setAction(action).apply {
+                if (target != null) {
+                    data = Uri.Builder().scheme("funkot-favorite").authority("track")
+                        .appendPath(target.getString("expected_hash"))
+                        .appendPath(target.getString("path")).build()
+                    putExtra(EXTRA_FAVORITE_TARGET, target.toString())
+                }
+            },
             PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun buildNotification(paused: Boolean, phase: Int, title: String): Notification {
+    private fun buildNotification(paused: Boolean, phase: Int, track: JSONObject, localeCtx: Context): Notification {
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
@@ -520,19 +690,14 @@ class PlaybackService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
 
-        // Own drawables rather than android.R.drawable.*: a framework resource
-        // id handed out under this app's package name is a mismatch the system
-        // UI has to resolve, and it is not worth the risk for three tiny paths.
-        // Pre-Android 13 still paints these Notification.Actions; 13+ uses the
-        // PlaybackState custom action instead (see setPlaybackState).
         val toggle = Notification.Action.Builder(
             Icon.createWithResource(this, if (paused) R.drawable.ic_play else R.drawable.ic_pause),
-            text(if (paused) R.string.notification_play else R.string.notification_pause),
+            text(if (paused) R.string.notification_play else R.string.notification_pause, localeCtx),
             selfIntent(ACTION_TOGGLE, 0),
         ).build()
         val next = Notification.Action.Builder(
             Icon.createWithResource(this, R.drawable.ic_next),
-            text(R.string.notification_next),
+            text(R.string.notification_next, localeCtx),
             selfIntent(ACTION_NEXT, 1),
         ).build()
         val flag = Notification.Action.Builder(
@@ -542,17 +707,25 @@ class PlaybackService : Service() {
         ).build()
 
         val contentText = when {
-            phase == PHASE_DISCONNECTED -> text(R.string.notification_output_disconnected)
-            paused -> text(R.string.notification_paused)
-            else -> text(R.string.notification_playing)
+            phase == PHASE_DISCONNECTED -> text(R.string.notification_output_disconnected, localeCtx)
+            paused -> text(R.string.notification_paused, localeCtx)
+            else -> text(R.string.notification_playing, localeCtx)
         }
 
+        val target = track.optJSONObject("target")
+        val favorite = target?.let {
+            Notification.Action.Builder(
+                Icon.createWithResource(this, if (track.getBoolean("favorite")) R.drawable.ic_favorite else R.drawable.ic_favorite_border),
+                text(if (track.getBoolean("favorite")) R.string.notification_favorite_saved else R.string.notification_favorite_add, localeCtx),
+                selfIntent(ACTION_FAVORITE, 3, it),
+            ).build()
+        }
         val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
         session?.let { style.setMediaSession(it.sessionToken) }
 
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_play)
-            .setContentTitle(title)
+            .setContentTitle(track.getString("title"))
             .setContentText(contentText)
             // Ongoing only while playing: paused, this is no longer a
             // foreground-service notification and may outlive the process, so
@@ -563,9 +736,9 @@ class PlaybackService : Service() {
             .setContentIntent(contentIntent)
             .addAction(toggle)
             .addAction(next)
-            .addAction(flag)
-            .setStyle(style)
-        flagFeedback?.let { builder.setSubText(it) }
+        favorite?.let { builder.addAction(it) }
+        builder.addAction(flag).setStyle(style)
+        actionFeedback?.let { builder.setSubText(it) }
         return builder.build()
     }
 }

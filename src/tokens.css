@@ -1,147 +1,322 @@
-/* Design tokens: CSS custom properties shared by every component.
- * Names use the --color-* / --space-* / --radius-* / --font-* prefixes.
- * Shared accent (#369) is defined once as --color-accent-* and referenced
- * by transport secondary, active tabs, and current chips. */
+/* Liner (#201): the One Entry Liner / Overprint Liner palette. Two inks on paper:
+   pink marks small things (the selected tab, a condition, what is playing), blue is focus and links,
+   and the title type carries the screen. Light is the default; dark keeps the same roles. */
 :root {
-  /* Surface / text */
-  --color-bg: #111;
-  --color-text: #eee;
-  --color-text-dim: #999;
-  --color-text-dimmer: #777;
-  --color-border: #333;
+  color-scheme: light;
+  --liner-paper: #f1f2f6; --liner-paper-2: #e5e7f0; --liner-paper-3: #d9dce8; --liner-card: #fbfbfd;
+  --liner-ink: #1d1b4b; --liner-ink-2: #45436e; --liner-ink-3: #5f5d86; --liner-rule: #cfd1df;
+  --liner-pink: #ff3ea5; --liner-pink-soft: #ffd3ea; --liner-pink-text: #b5005f;
+  --liner-blue: #1f5fd6; --liner-blue-soft: #d6e2fa; --liner-mark: #ffe14d; --liner-mark-soft: #fff4b8;
+  --liner-warn: #7a4f00; --liner-danger: #b3122b; --liner-ok: #006e60; --liner-focus: #1f5fd6;
 
-  /* Shared accent (transport secondary / active tab / current chip) */
-  --color-accent-bg: #369;
-  --color-accent-text: #fff;
+  --font-text: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
+  --font-display: "Dela Gothic One", var(--font-text);
+  --gutter: 1.75rem;
+  --dock-width: 19.5rem;
+  --radius-pill: 999px;
+  --radius-field: 0.75rem;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --liner-paper: #17163a; --liner-paper-2: #211f4a; --liner-paper-3: #2c2a5c; --liner-card: #1c1b44;
+  --liner-ink: #efeefa; --liner-ink-2: #c3c1e2; --liner-ink-3: #a3a1c9; --liner-rule: #3a3870;
+  --liner-pink: #ff4fae; --liner-pink-soft: #4a2152; --liner-pink-text: #ff8ac8;
+  --liner-blue: #7aa2ff; --liner-blue-soft: #26305e; --liner-mark: #ffe14d; --liner-mark-soft: #4a4220;
+  --liner-warn: #ffc861; --liner-danger: #ff7a8a; --liner-ok: #3fd2bd; --liner-focus: #9cbaff;
+}
+:root {
+  --color-bg: var(--liner-paper);
+  --color-panel-bg: var(--liner-card);
+  --color-side-bg: var(--liner-card);
+  --color-input-bg: var(--liner-card);
+  --color-hover-bg: var(--liner-paper-2);
+  --color-pressed-bg: var(--liner-paper-3);
+  --color-selected-bg: var(--liner-blue-soft);
+  --color-text: var(--liner-ink);
+  --color-text-dim: var(--liner-ink-2);
+  --color-text-dimmer: var(--liner-ink-3);
+  --color-placeholder: var(--liner-ink-3);
+  --color-disabled-text: var(--liner-ink-3);
+  --color-border: var(--liner-rule);
+  --color-input-border: var(--liner-ink-3);
+  --color-selected-border: var(--liner-blue);
+  --color-focus: var(--liner-focus);
+  --color-backdrop: rgba(13, 12, 40, 0.45);
+  --color-tap-highlight: rgba(31, 95, 214, 0.2);
+  --color-ink-pink: var(--liner-pink);
+  --color-ink-pink-text: var(--liner-pink-text);
+  --color-ink-blue: var(--liner-blue);
+  --color-mark: var(--liner-mark);
 
-  /* Phase / status colours */
-  --color-status-idle: #777;
-  --color-status-starting: #fa6;
-  --color-status-paused: #fa6;
-  --color-status-stalled: #fa6;
-  --color-status-playing: #6c9;
-  --color-status-failed: #f66;
-  --color-status-disconnected: #f66;
+  --color-accent-bg: var(--liner-ink);
+  --color-accent-hover-bg: var(--liner-ink-2);
+  --color-accent-pressed-bg: var(--liner-ink-3);
+  --color-accent-text: var(--liner-paper);
+  --color-danger-bg: var(--liner-danger);
+  --color-danger-hover-bg: var(--liner-danger);
+  --color-danger-text: var(--liner-paper);
 
-  /* Transport buttons */
-  --color-transport-primary-bg: #2b6;
-  --color-transport-primary-text: #000;
-  --color-transport-paused-bg: #b83;
-  --color-transport-paused-text: #000;
+  --color-status-idle: var(--liner-ink-3);
+  --color-status-starting: var(--liner-warn);
+  --color-status-paused: var(--liner-warn);
+  --color-status-stalled: var(--liner-warn);
+  --color-status-playing: var(--liner-ok);
+  --color-status-failed: var(--liner-danger);
+  --color-status-disconnected: var(--liner-danger);
+
+  --color-transport-primary-bg: var(--liner-ink);
+  --color-transport-primary-text: var(--liner-paper);
+  --color-transport-paused-bg: var(--liner-mark);
+  --color-transport-paused-text: #1d1b4b;
   --color-transport-secondary-bg: var(--color-accent-bg);
   --color-transport-secondary-text: var(--color-accent-text);
-  --color-transport-disabled-bg: #444;
-  --color-transport-disabled-text: #777;
+  --color-transport-disabled-bg: var(--liner-paper-2);
+  --color-transport-disabled-text: var(--color-disabled-text);
 
-  /* Record operation (flag): outline, not fill -- filled amber would collide
-   * with the paused colour above (#b83). */
-  --color-flag-amber: #e6a417;
-
-  /* Overflow menu (⋮) */
-  --color-menu-bg: #222;
-  --color-menu-border: #444;
-
-  /* Inline text links (toast 取消, NowCard's ログを表示) */
-  --color-link: #6af;
-
-  /* Queue reserved row (next-up, not editable) */
-  --color-queue-reserved-bg: #1a2a1f;
-
-  /* Fixed mini bar (scroll-away transport replacement) */
-  --color-minibar-bg: #1a1a1a;
-  --minibar-height: 3.2rem;
-
-  /* Mode / edit tabs */
-  --color-tab-bg: #333;
-  --color-tab-text: #aaa;
-  --color-tab-active-bg: var(--color-accent-bg);
-  --color-tab-active-text: var(--color-accent-text);
-
-  /* Audition banner (takes NowCard's slot while auditioning) */
-  --color-audition-banner-bg: #332;
-
-  /* New-arrival row badge (gate-independent NEW chip) */
-  --color-new-arrival-badge-bg: var(--color-accent-bg);
-  --color-new-arrival-badge-text: var(--color-accent-text);
-
-  /* Chip / flagged edit accents */
-  --color-chip-current-bg: var(--color-accent-bg);
-  --color-chip-current-text: var(--color-accent-text);
-  --color-flagged-warn: #fa6;
-
-  /* Log panel */
-  --color-log-bg: #000;
-
-  /* Library / queue row heights — fixed so a virtual list can drop in later */
-  --library-row-height: 3.4rem;
-  --queue-row-height: 3.2rem;
-
-  /* Desktop shell: first-launch width is 1024 (tauri.conf.json), under this
-   * 1200px cap. Wider windows centre the column. */
-  --shell-max-width: 1200px;
-
-  /* Two-column browse area (play mode). The 48rem switch point is spelled out
-   * in App.svelte's @container -- a container query cannot read a custom
-   * property -- and comes from these two: 2 x 360px + 1.5rem = 744px. */
-  --browse-col-min: 360px;
+  --color-flag-amber: var(--liner-warn);
+  --color-menu-bg: var(--liner-card);
+  --color-menu-border: var(--liner-ink);
+  --color-link: var(--liner-blue);
+  --color-queue-reserved-bg: var(--liner-blue-soft);
+  --color-playback-bar-bg: var(--liner-card);
+  --color-tab-bg: transparent;
+  --color-tab-text: var(--liner-ink-2);
+  --color-tab-active-bg: var(--liner-ink);
+  --color-tab-active-text: var(--liner-paper);
+  --color-audition-banner-bg: var(--liner-mark-soft);
+  --color-new-arrival-badge-bg: var(--color-mark);
+  --color-new-arrival-badge-text: #1d1b4b;
+  --color-chip-current-bg: var(--liner-ink);
+  --color-chip-current-text: var(--liner-paper);
+  --color-flagged-warn: var(--liner-warn);
+  --color-log-bg: var(--liner-card);
   --browse-gutter: 1.5rem;
 
-  /* Spacing */
   --space-xs: 0.3rem;
   --space-sm: 0.4rem;
   --space-md: 0.6rem;
   --space-lg: 0.8rem;
   --space-xl: 1rem;
 
-  /* Radius */
   --radius-sm: 0.3rem;
-  --radius-md: 0.4rem;
+  --radius-md: 0.5rem;
 
-  /* Font sizes */
   --font-size-sm: 0.85rem;
   --font-size-md: 0.95rem;
   --font-size-lg: 1.2rem;
 
-  --transport-btn-min-height: 2.8rem;
+  --control-target: max(28px, 1.75rem);
+  --control-font: var(--font-size-sm);
+  --control-pad-block: 0.15rem;
+  --control-pad-inline: 0.75rem;
+  --control-line-height: 1.5;
+  --row-min: 2.5rem;
+  --shell-pad: 0.75rem;
+
+  /* The part of the viewport that no system bar or cutout covers. Tauri on
+     Android draws edge-to-edge, and a touch on the status bar or navigation
+     bar goes to the system; elsewhere the insets are 0. Anything placed
+     against the viewport (fixed panels, modal dialogs, the track menu) keeps
+     inside this area, an overlay gap away from its edges. On Android the top
+     edge is --status-top, set by MainActivity: the bottom of the status bar's
+     icons rather than of the bar, so a tall bar leaves no empty band. */
+  --safe-top: var(--status-top, env(safe-area-inset-top, 0px));
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --overlay-gap: var(--space-lg);
+  --overlay-top: calc(var(--safe-top) + var(--overlay-gap));
+  --overlay-right: calc(var(--safe-right) + var(--overlay-gap));
+  --overlay-bottom: calc(var(--safe-bottom) + var(--overlay-gap));
+  --overlay-left: calc(var(--safe-left) + var(--overlay-gap));
+  --overlay-max-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
+  --overlay-max-width: calc(100vw - var(--overlay-left) - var(--overlay-right));
 }
 
+:root[data-density="touch"] {
+  --control-target: max(44px, 2.75rem);
+  --control-font: var(--font-size-md);
+  --control-pad-block: var(--space-sm);
+  --control-pad-inline: var(--space-md);
+  --row-min: 3rem;
+  --shell-pad: 0.5rem;
+}
+@media (pointer: coarse) {
+  :root:not([data-density="mouse"]) {
+    --control-target: max(44px, 2.75rem);
+    --control-font: var(--font-size-md);
+    --control-pad-block: var(--space-sm);
+    --control-pad-inline: var(--space-md);
+    --row-min: 3rem;
+    --shell-pad: 0.5rem;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --color-text-dim: var(--liner-ink);
+    --color-text-dimmer: var(--liner-ink);
+    --color-placeholder: var(--liner-ink);
+    --color-input-border: var(--liner-ink);
+  }
+}
+html { background: var(--color-bg); }
 body {
-  font: 16px/1.5 system-ui, sans-serif;
+  box-sizing: border-box;
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font: 16px/1.5 var(--font-text);
+  font-feature-settings: "palt" 1;
+  -webkit-font-smoothing: antialiased;
   margin: 0;
   /* Tauri on Android draws edge-to-edge: without this the first control sits
      under the status bar / cutout and the system eats the touch. */
-  padding: calc(var(--space-xl) + env(safe-area-inset-top, 3rem)) var(--space-xl)
-    calc(var(--space-xl) + env(safe-area-inset-bottom, 2rem));
+  padding: var(--safe-top) 0 0;
   background: var(--color-bg);
   color: var(--color-text);
 }
 
-/* Centred shell. `body` carries symmetric side padding, so `margin-inline:
- * auto` lands the app in the middle of the viewport; below the cap nothing
- * changes and the column is still full width. */
+/* The browser centres a modal dialog in the whole viewport; centre it in the
+   safe area instead, and let taller content scroll inside it. */
+dialog:modal {
+  box-sizing: border-box;
+  inset: var(--overlay-top) var(--overlay-right) var(--overlay-bottom) var(--overlay-left);
+  max-height: var(--overlay-max-height);
+  max-width: var(--overlay-max-width);
+}
+
 #app {
-  max-width: var(--shell-max-width);
-  margin-inline: auto;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  container-type: inline-size;
+  container-name: shell;
+  display: flex;
+  flex-direction: column;
+}
+@container shell not (min-width: 48rem) {
+  #app > * { --gutter: 1rem; }
+}
+
+/* Element defaults stay at zero specificity so a component class always wins. */
+:where(button, input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--control-font);
+  line-height: var(--control-line-height);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  min-height: var(--control-target);
+  min-width: var(--control-target);
+  max-width: 100%;
+  background: var(--color-menu-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-field);
 }
 
 button {
-  font-size: var(--font-size-lg);
-  padding: var(--space-lg) 1.6rem;
-  width: 100%;
-  background: var(--color-transport-primary-bg);
-  color: var(--color-transport-primary-text);
-  border: 0;
-  border-radius: var(--radius-md);
-  /* No transition: a tap must show up immediately, not after a fade. */
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+  width: auto;
+  overflow-wrap: anywhere;
   touch-action: manipulation;
-  -webkit-tap-highlight-color: rgba(255, 255, 255, 0.25);
+  -webkit-tap-highlight-color: var(--color-tap-highlight);
 }
 
-button:active {
-  filter: brightness(1.4);
+button:hover:not(:disabled) {
+  background: var(--color-hover-bg);
+  border-color: var(--color-text-dim);
+}
+button:active:not(:disabled) {
+  background: var(--color-pressed-bg);
   transform: scale(0.98);
 }
+button.primary {
+  background: var(--color-accent-bg);
+  color: var(--color-accent-text);
+  font-weight: 700;
+}
+button.primary:hover:not(:disabled) { background: var(--color-accent-hover-bg); }
+button.primary:active:not(:disabled) { background: var(--color-accent-pressed-bg); }
+/* A pressed toggle or a chosen row is tinted, not inked: ink is for the one primary action. */
+button[aria-pressed="true"] {
+  background: var(--color-selected-bg);
+  color: var(--color-text);
+  border-color: var(--color-selected-border);
+  font-weight: 700;
+}
+button.danger { color: var(--color-status-failed); }
+button.primary.danger { background: var(--color-danger-bg); color: var(--color-danger-text); }
+button.primary.danger:hover:not(:disabled), button.primary.danger:active:not(:disabled) { background: var(--color-danger-hover-bg); }
+button.quiet, button.menu-item, button[role="menuitem"] {
+  background: transparent;
+  border-color: transparent;
+}
+button.quiet:hover:not(:disabled), button.menu-item:hover:not(:disabled), button[role="menuitem"]:hover:not(:disabled) {
+  background: var(--color-hover-bg);
+  border-color: var(--color-text-dim);
+}
+button.quiet:active:not(:disabled), button.menu-item:active:not(:disabled), button[role="menuitem"]:active:not(:disabled) {
+  background: var(--color-pressed-bg);
+}
+button.menu-item, button[role="menuitem"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  text-align: start;
+}
+button:disabled {
+  background: var(--color-pressed-bg);
+  color: var(--color-disabled-text);
+  border-color: var(--color-border);
+}
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  background: var(--color-input-bg);
+  border-color: var(--color-input-border);
+}
+input::placeholder, textarea::placeholder { color: var(--color-placeholder); }
+dialog, [role="dialog"] { color: var(--color-text); }
+.icon-button { flex: 0 0 auto; }
+:where(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+summary {
+  box-sizing: border-box;
+  min-height: var(--control-target);
+  padding: var(--control-pad-block) var(--control-pad-inline);
+  font-size: var(--control-font);
+  cursor: pointer;
+}
+.edit-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  background: var(--color-bg);
+  border-top: 1px solid var(--color-border);
+}
 
-button[disabled] {
-  opacity: 0.45;
+@media (forced-colors: active) {
+  html, body, dialog, [role="dialog"] { background: Canvas; color: CanvasText; }
+  button, input, select, textarea { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+  button:disabled { color: GrayText; border-color: GrayText; }
+  :where(button, input, select, textarea, summary):focus-visible { outline: 2px solid Highlight; }
+  .row.selected, [aria-selected="true"] { outline: 2px solid Highlight; }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

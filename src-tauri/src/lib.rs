@@ -1,14 +1,31 @@
-//! funkot-player: drives funkot-core's auto-DJ engine from a Tauri app.
-//!
-//! Still minimal: no library UI. The playback queue (`queue.rs`) is wired to
-//! the engine, and its contents survive a restart via `store.rs`.
 
 mod queue;
+mod queue_progress;
+mod transport_fade;
+mod audio_power;
+mod output_guard;
 mod store;
 mod store_cache;
 mod track_tags;
 mod audio_metadata;
 mod tag_service;
+mod playlists;
+mod playlist_progress;
+mod playlist_service;
+mod mix_duration;
+mod engine_observation;
+mod playback_diagnostics;
+mod navigation_capture;
+#[cfg(all(target_os = "windows", any(test, feature = "verified-capture")))]
+mod verified_capture_control;
+mod playback_recovery;
+mod playback_state;
+#[cfg(test)]
+mod playlist_engine_contract_tests;
+#[cfg(test)]
+mod manual_plan_log_tests;
+#[cfg(test)]
+mod library_scan_tests;
 #[cfg(any(target_os = "windows", test))]
 mod current_track_http;
 
@@ -25,39 +42,47 @@ use funkot_core::engine::{
 };
 use funkot_core::EngineOptions;
 
-use queue::{DrainPolicy, HostSource, QueueEdit, QueueItem, QueueOrigin, SharedQueue};
+use queue::{DrainPolicy, HostSource, QueueItem, QueueOrigin, SharedQueue};
 
-/// Global handle to the running engine's playback controls.
-///
-/// Notification-button JNI callbacks (`onNativeControl`) do not go through
-/// Tauri, so they cannot reach a `tauri::State`; this is set once, from the
-/// audio thread, before the `Engine` moves into the cpal callback closure.
 struct Playback {
     paused: Arc<AtomicBool>,
     nav_tx: SyncSender<NavAction>,
-    /// Shared with the cpal callback so Tauri commands can install / clear an
-    /// audition `Engine` without touching the main one.
     render: Arc<Mutex<RenderState>>,
+    observation: Arc<engine_observation::EngineObservation>,
     sample_rate: u32,
+}
+
+impl Playback {
+    fn publish_engine_observation(&self, engine: &Engine) {
+        self.observation.publish(engine.current_index(), engine.is_finished());
+    }
+
+    fn resume_finished_engine(&self) {
+        let mut render = self.render.lock().unwrap_or_else(|e| e.into_inner());
+        if render.engine.is_finished() { render.engine.resume(); }
+        self.publish_engine_observation(&render.engine);
+    }
 }
 
 static PLAYBACK: OnceLock<Playback> = OnceLock::new();
 
-/// The data dir `resolve_dirs` resolved, for the handful of save paths that
-/// have no `tauri::AppHandle` to resolve it themselves: `flip_paused`
-/// (shared with the Android notification's JNI callback), `events_thread`,
-/// and the loader's `on_reserved` observer inside `audio_thread`. Everything
-/// else still calls `resolve_dirs(app)` directly and ignores this.
-///
-/// Set from `start_impl` right after it resolves `data`, and again from
-/// `run()`'s `setup` (before `start_impl` ever runs, for the startup
-/// preload) — `OnceLock` makes the second `set` a harmless no-op. A command
-/// that runs before either has (there should be none, but nothing enforces
-/// it) finds this empty and just skips saving; see `persist_session`.
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Live copy of `settings.json`'s `allow_non_funkot`. Folder drain reads this
-/// on the loader thread; `set_allow_non_funkot` updates it without restart.
+static STREAM_WAKE: OnceLock<audio_power::StreamWake> = OnceLock::new();
+
+fn stream_wake() -> &'static audio_power::StreamWake {
+    STREAM_WAKE.get_or_init(audio_power::StreamWake::new)
+}
+
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+fn emit_playback_changed() {
+    if let Some(app) = APP_HANDLE.get() {
+        use tauri::Emitter;
+        let _ = app.emit("playback-changed", ());
+    }
+}
+
 static ALLOW_NON_FUNKOT: AtomicBool = AtomicBool::new(true);
 
 /// Whether Android's foreground playback service has been started for this
@@ -65,34 +90,14 @@ static ALLOW_NON_FUNKOT: AtomicBool = AtomicBool::new(true);
 /// `startForegroundService` would otherwise create a ghost notification.
 static SERVICE_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Live copy of `settings.json`'s `locale`, or empty when the listener has
-/// not picked one. Exists for the Android `currentLocaleTag` JNI entry, which
-/// Kotlin calls with no `AppHandle` to reach `settings.json` through — the
-/// same reason `LAST_SESSION_META` exists for `currentTitle`. Empty means
-/// "follow the device locale", which is what Android resource selection does
-/// on its own.
 static LOCALE_TAG: Mutex<String> = Mutex::new(String::new());
 
-/// Bumped after a successful `history.json` persist (`record_heard`, history
-/// wipe). `player_state` exposes it so the UI can re-pull arrivals.
 static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
 
-/// Labeling mode's head window length (seconds), input-side, per the
-/// confirmed design: kept at the same 20s already used for the first-live
-/// preview.
 const LABELING_HEAD_SECS: f64 = 20.0;
 
-/// ラベリングモードの先読みは 20 秒 head を最大 `HEAD_ONLY_PREFETCH + 3` 本
-/// 同時に保持する（48 kHz ステレオ f32 で約 115 MB）。Android の予算ではない。
-/// ⋮ のトグルは `OverflowMenu.svelte` 側で隠すが、それは表示の話でしかない。
-/// これは `settings.json` に居座った `labeling_mode: true` が先読みを起動して
-/// しまわないための、唯一の実効的な関門。
 const LABELING_AVAILABLE: bool = !cfg!(target_os = "android");
 
-/// `settings.json`'s raw `labeling_mode` gated by platform availability. The
-/// mode is fixed at `Engine` construction (no live switch — see
-/// `EngineOptions::head_only_secs`), so this is the one place that decides
-/// whether a session actually runs with labeling prefetch on.
 fn effective_labeling_mode(setting: bool) -> bool {
     setting && LABELING_AVAILABLE
 }
@@ -108,46 +113,35 @@ mod labeling_mode_tests {
         assert!(effective_labeling_mode(true));
         #[cfg(target_os = "android")]
         assert!(!effective_labeling_mode(true));
-        // `LABELING_AVAILABLE` is the only gate: `true` gated by it must
-        // match `effective_labeling_mode(true)` exactly.
         assert_eq!(effective_labeling_mode(true), LABELING_AVAILABLE);
     }
 }
 
-/// Next 0-based folder-drain index (`DrainPolicy::ContinueFolder.pos`).
-/// Written from `start_impl` before spawn and from the loader's
-/// `on_folder_pos` observer; read by `queue_state` for the labeling UI.
 static FOLDER_POS: AtomicUsize = AtomicUsize::new(0);
 
-/// Folder-track count for the current playback session (`paths.len()` at
-/// `start_impl`). Written before spawn so the UI does not flash `0/0`
-/// while Starting.
 static FOLDER_LEN: AtomicUsize = AtomicUsize::new(0);
 
-/// True while an audition `Engine` is installed in [`RenderState::audition`].
-/// `events_thread` uses this only to drop stale audition-tagged events after
-/// resume; origin itself comes from the event payload's `audition` flag.
 static AUDITIONING: AtomicBool = AtomicBool::new(false);
 
-/// True from mute-for-audition until `install_audition` finishes (or prepare
-/// fails). Covers the gap where the main queue is silenced but [`AUDITIONING`]
-/// is still false — pause transport must stay rejected in that window too.
 static AUDITION_PREPARING: AtomicBool = AtomicBool::new(false);
 
-/// Volatile audition session (no persistence). `pair` survives `resume_autodj`
-/// so 「もう一度聴く」 can re-run after returning to the main engine.
-/// `parked_*` snapshot [`NOW`] across an audition so resume restores the
-/// main-engine titles (audition events otherwise overwrite them).
+static AUDITION_LOCK: Mutex<()> = Mutex::new(());
+
+fn try_audition_lock() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    match AUDITION_LOCK.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => Err("audition in progress".into()),
+    }
+}
+
 struct AuditionSession {
     pair: Option<(PathBuf, PathBuf)>,
     parked_now: Option<PathBuf>,
     parked_previous: Option<PathBuf>,
-    parked_in_progress: Option<(PathBuf, PathBuf, Origin, u64)>,
-    /// [`NowTracker::now_started_frames`] at park time. `MAIN_FRAMES` freezes
-    /// for the whole audition (it only advances for the main engine), so
-    /// restoring this on resume is what makes `position_secs` pick up again
-    /// from where the listener left off instead of jumping or going stale.
+    parked_in_progress: Option<(PathBuf, PathBuf, Origin, u64, u64)>,
     parked_now_started_frames: Option<u64>,
+    parked_now_entry_frame_out: u64,
 }
 
 static AUDITION_SESSION: Mutex<AuditionSession> = Mutex::new(AuditionSession {
@@ -156,14 +150,9 @@ static AUDITION_SESSION: Mutex<AuditionSession> = Mutex::new(AuditionSession {
     parked_previous: None,
     parked_in_progress: None,
     parked_now_started_frames: None,
+    parked_now_entry_frame_out: 0,
 });
 
-/// What the transport is doing, as the audio thread sees it. The webview polls
-/// this rather than guessing from which commands it has sent, so the
-/// notification's buttons and a stalled engine both show up in the UI.
-///
-/// Independent of `PLAYBACK`: `start()` needs to record `Starting` before the
-/// audio thread exists to set `PLAYBACK`, so this cannot live inside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Phase {
@@ -173,11 +162,6 @@ enum Phase {
     Paused = 3,
     Stalled = 4,
     Failed = 5,
-    /// The audio callback has stopped running (or the stream reported an
-    /// error). `audio_thread` closes the stream and retries reopen until the
-    /// device returns; see `CallbackWatch`. Distinct from `Stalled`, which
-    /// means the callback is alive but has nothing prepared to play — here
-    /// nothing is calling `render` at all any more.
     Disconnected = 6,
 }
 
@@ -194,10 +178,6 @@ impl Phase {
         }
     }
 
-    /// Unknown values fall back to `Idle` rather than panicking: this only
-    /// ever decodes what `set_phase` itself wrote, but a `static` outliving a
-    /// future refactor that adds a variant should not be able to crash a
-    /// running app over a stale encoding.
     fn from_u8(v: u8) -> Phase {
         match v {
             1 => Phase::Starting,
@@ -221,45 +201,68 @@ fn get_phase() -> Phase {
     Phase::from_u8(PHASE.load(Ordering::Relaxed))
 }
 
-/// Flips a `Playback`'s paused flag and reports the new state. Shared between
-/// `toggle_pause` (in-app button) and `onNativeControl` action 0 (the
-/// notification's play/pause) so the two cannot drift on what pausing or
-/// resuming does to `PHASE` — they used to duplicate this and disagree.
-///
-/// Pausing writes `Phase::Paused` here immediately — except when already
-/// `Disconnected`: the flag still flips (so reconnect resumes paused), but
-/// overwriting `PHASE` would briefly show `paused` in the UI until
-/// `audio_thread`'s ~1s watchdog writes `Disconnected` back.
-///
-/// Resuming writes nothing to `PHASE`. If the callback is alive it publishes
-/// `Playing`, `Starting`, or `Stalled` itself within about one buffer
-/// (~21ms), and if it is not, `audio_thread`'s watchdog (`CallbackWatch`)
-/// catches that within a few seconds and sets `Phase::Disconnected` (then
-/// retries reopen). Writing `Playing` here would assert something nobody has
-/// confirmed yet.
-///
-/// Also records the new state into `SESSION` and persists it — this is the
-/// one place both `toggle_pause` (in-app) and the notification's JNI
-/// callback flip pause, so it is the one place that needs to.
-fn flip_paused(paused: &AtomicBool) -> bool {
-    // fetch_xor(true) returns the *previous* value; the new state is its negation.
-    let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
-    if now_paused && get_phase() != Phase::Disconnected {
-        set_phase(Phase::Paused);
+fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
+    if now_paused {
+        // One read-modify-write: the audio thread can store Disconnected or
+        // Failed between a separate load and store.
+        // Keep the operation named by the transport-phase proof source reference.
+        #[allow(deprecated)]
+        let _ = PHASE.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |p| match Phase::from_u8(p) {
+                Phase::Disconnected | Phase::Failed => None,
+                _ => Some(Phase::Paused as u8),
+            },
+        );
     }
+    persist_pause_state(paused);
+}
+
+fn persist_pause_state(paused: &AtomicBool) {
     {
         let mut session = SESSION
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.paused = now_paused;
+        session.paused = paused.load(Ordering::Relaxed);
     }
     persist_session();
+}
+
+fn resume_finished_engine_before_play() {
+    if let Some(playback) = PLAYBACK.get() {
+        playback.resume_finished_engine();
+    }
+}
+
+fn flip_paused(paused: &AtomicBool) -> bool {
+    if paused.load(Ordering::Relaxed) {
+        resume_finished_engine_before_play();
+    }
+    let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
+    record_pause_change(paused, now_paused);
+    stream_wake().notify();
     now_paused
 }
 
-/// Pause/play transport is refused while auditioning or preparing an
-/// audition — only 〔再開〕 returns. Pure so the guard is unit-testable
-/// without `PLAYBACK` / Android JNI.
+#[cfg(any(target_os = "android", test))]
+fn set_paused(paused: &AtomicBool, desired: bool) -> bool {
+    let prior = paused.load(Ordering::Relaxed);
+    if prior == desired {
+        return false;
+    }
+    if prior && !desired {
+        resume_finished_engine_before_play();
+    }
+    let previous = paused.swap(desired, Ordering::Relaxed);
+    if previous == desired {
+        return false;
+    }
+    record_pause_change(paused, desired);
+    stream_wake().notify();
+    true
+}
+
 fn ensure_pause_allowed(auditioning: bool, preparing: bool) -> Result<(), String> {
     if auditioning || preparing {
         Err("audition in progress".into())
@@ -268,8 +271,6 @@ fn ensure_pause_allowed(auditioning: bool, preparing: bool) -> Result<(), String
     }
 }
 
-/// Pack paused + phase for the Android `onNativeControl` JNI return value.
-/// bit0 = paused; bits 1.. = `Phase as u8`. Must stay in lockstep with Kotlin.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 fn pack_native_control_state(paused: bool, phase: Phase) -> i32 {
     ((phase as i32) << 1) | (paused as i32)
@@ -292,49 +293,19 @@ fn pack_native_control_state(paused: bool, phase: Phase) -> i32 {
 fn playback_session_alive(has_playback: bool, phase: Phase) -> bool {
     match phase {
         Phase::Idle | Phase::Failed => false,
-        // `start_impl` publishes `Starting` before spawning the audio thread
-        // that sets `PLAYBACK`, and it starts the service in the same breath,
-        // so the very first start legitimately has no `PLAYBACK` yet.
         Phase::Starting => true,
         _ => has_playback,
     }
 }
 
-/// Where the app keeps music, the analysis cache, and its own data, as
-/// absolute paths.
-///
-/// Cache and data exist by the time this is returned. `music_dir` is empty
-/// (and not created) on desktop while `music_dir_needed` is `true`.
 #[derive(serde::Serialize, Clone, Debug)]
 struct AppDirs {
-    /// Drop tracks here. On Android this is the app's external files dir, which
-    /// shows up over MTP so a PC can copy into it. Empty on desktop
-    /// when `music_dir_needed` is `true` (no usable configured folder yet).
     music_dir: String,
-    /// `EngineOptions::cache_dir`. Must be absolute: the default in funkot-core
-    /// is the relative `"funkot-cache"`.
     cache_dir: String,
-    /// The queue and the hand-corrected bar counts (see `store`). Held apart
-    /// from `cache_dir` because deleting the cache is a documented repair for
-    /// bad analysis, and it must not take the listener's own work with it.
     data_dir: String,
-    /// The `settings.json` value that produced `music_dir`, if any was set.
-    /// `None` on a fresh install or always on Android (`music_dir_configurable`
-    /// is `false` there). Distinct from `music_dir` itself: this is what the
-    /// UI shows as "currently configured", which stays the listener's choice
-    /// even when it could not be used this launch (see `music_dir_unavailable`
-    /// / `music_dir_needed`).
     music_dir_custom: Option<String>,
-    /// `true` when `music_dir_custom` was set but unusable this launch (could
-    /// not be read). `settings.json` is left untouched — see `resolve_music_dir`.
-    /// Implies `music_dir_needed`.
     music_dir_unavailable: bool,
-    /// Desktop: `true` until settings has a readable `music_dir` (unset or
-    /// unreadable). Android: always `false`. While `true`, the library is not
-    /// scanned and Start must not run.
     music_dir_needed: bool,
-    /// Whether `set_music_dir` can do anything on this platform. `true` on
-    /// desktop, `false` on Android.
     music_dir_configurable: bool,
 }
 
@@ -347,6 +318,11 @@ struct AppDirs {
 /// right ownership, so the app has to be the one to ask.
 #[cfg(target_os = "android")]
 fn platform_dirs() -> Result<AppDirs, String> {
+    static ANDROID_DIRS: OnceLock<AppDirs> = OnceLock::new();
+    if let Some(cached) = ANDROID_DIRS.get() {
+        return Ok(cached.clone());
+    }
+
     use jni::objects::{JObject, JString};
     use jni::{Env, JavaVM};
 
@@ -360,8 +336,6 @@ fn platform_dirs() -> Result<AppDirs, String> {
             )?
             .l()?;
         let s = unsafe { JString::from_raw(env, obj.into_raw()) };
-        // Bound to a local on purpose: the MUTF8Chars view borrows `s`, and
-        // returning the expression directly drops them in the wrong order.
         let path = String::from(s.mutf8_chars(env)?);
         Ok(path)
     }
@@ -389,8 +363,6 @@ fn platform_dirs() -> Result<AppDirs, String> {
                     &[(&music_kind).into()],
                 )?
                 .l()?;
-            // Null when external storage is unavailable (unmounted, or shared
-            // storage still locked on a freshly booted device).
             if music_file.is_null() {
                 return Err(jni::errors::Error::NullPtr("getExternalFilesDir"));
             }
@@ -411,13 +383,10 @@ fn platform_dirs() -> Result<AppDirs, String> {
         })
         .map_err(|e: jni::errors::Error| format!("cannot resolve Android app dirs: {e}"))?;
 
-    // Both are internal: the cache is derived data and the app's own data is
-    // nobody else's business, and keeping them out of the MTP-visible folder
-    // means a PC only ever sees the music.
     let data = PathBuf::from(&files);
     let cache = data.join("funkot-cache");
     ensure_dirs(Some(Path::new(&music)), &cache, &data)?;
-    Ok(AppDirs {
+    let dirs = AppDirs {
         music_dir: music,
         cache_dir: cache.to_string_lossy().into_owned(),
         data_dir: files,
@@ -425,13 +394,12 @@ fn platform_dirs() -> Result<AppDirs, String> {
         music_dir_unavailable: false,
         music_dir_needed: false,
         music_dir_configurable: false,
-    })
+    };
+    let _ = ANDROID_DIRS.set(dirs.clone());
+    Ok(dirs)
 }
 
-/// Desktop: everything under the per-app data directory Tauri resolves for
-/// us, except `music_dir`, which the listener can redirect via
-/// `set_music_dir` (`settings.json`, see `store::Settings`).
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
     use tauri::Manager;
 
@@ -440,6 +408,7 @@ fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
         .app_data_dir()
         .map_err(|e| format!("cannot resolve app data dir: {e}"))?;
     let cache = base.join("funkot-cache");
+    ensure_dirs(None, &cache, &base)?;
     let configured = store::load_settings(&base).music_dir;
     let (music, unavailable, needed) = resolve_music_dir(configured.as_deref(), |p| {
         std::fs::read_dir(p).is_ok()
@@ -450,8 +419,6 @@ fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
             configured.as_deref().unwrap_or(Path::new("")).display()
         );
     }
-    // Unset / unreadable: only cache + data. Do not create a default Music
-    // root or seed demos — the listener must pick a folder first.
     ensure_dirs(music.as_deref(), &cache, &base)?;
     Ok(AppDirs {
         music_dir: music
@@ -467,23 +434,6 @@ fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
     })
 }
 
-/// Resolve the configured music folder for a desktop launch.
-///
-/// Returns `(music_dir, unavailable, needed)`:
-/// - nothing configured → `(None, false, true)`
-/// - configured and readable → `(Some(path), false, false)`
-/// - configured but unreadable → `(None, true, true)` (`settings.json` left
-///   alone; no fallback to a default Music root)
-///
-/// `readable` is injected so this stays testable without touching the
-/// filesystem (same pattern as `store::restored_pending`'s `exists`).
-///
-/// Never returns `configured` unchecked: `ensure_dirs`'s `create_dir_all`
-/// must only ever see a path that `read_dir` just confirmed it can list.
-///
-/// Android's `platform_dirs` never calls this (its `AppDirs` is built by
-/// hand — see its `#[cfg]` split), so this would otherwise be dead code
-/// there.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn resolve_music_dir(
     configured: Option<&Path>,
@@ -496,15 +446,6 @@ fn resolve_music_dir(
     }
 }
 
-/// Rejects a candidate music folder without touching the filesystem: not an
-/// absolute path, or a folder that would itself contain the app's own data
-/// dir (which would put `settings.json`/`queue.json`/the analysis cache
-/// inside the folder the library scanner walks). Filesystem-backed checks
-/// (exists / is a directory / is readable) live in `set_music_dir` itself —
-/// see its doc comment.
-///
-/// Android does not call `set_music_dir`'s real body (see its `#[cfg]`
-/// split), so this would otherwise be dead code there.
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn check_music_dir_shape(candidate: &Path, data_dir: &Path) -> Result<(), &'static str> {
     if !candidate.is_absolute() {
@@ -514,6 +455,40 @@ fn check_music_dir_shape(candidate: &Path, data_dir: &Path) -> Result<(), &'stat
         return Err("contains_app_data");
     }
     Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn inspect_picked_music_dir(path: &Path, data_dir: &Path) -> Result<(), &'static str> {
+    check_music_dir_shape(path, data_dir)?;
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("not_found"),
+        Err(_) => Err("not_readable"),
+        Ok(meta) if !meta.is_dir() => Err("not_a_directory"),
+        Ok(_) => {
+            if std::fs::read_dir(path).is_err() {
+                Err("not_readable")
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn store_picked_music_dir(data_dir: &Path, path: &Path) -> Result<(), String> {
+    let _index = INDEX_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _saving = SAVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut settings = store::load_settings(data_dir);
+    let path_changed = settings.music_dir.as_deref() != Some(path);
+    settings.music_dir = Some(path.to_path_buf());
+    if path_changed {
+        settings.arrivals_baseline_done = false;
+    }
+    store::save_settings(data_dir, &settings).map_err(|e| format!("cannot save settings: {e}"))
 }
 
 #[cfg(test)]
@@ -549,7 +524,6 @@ mod music_dir_tests {
     }
 
     fn shape_data_dir() -> PathBuf {
-        // Shape-only tests do no I/O, but Windows absolute paths require a drive.
         std::env::current_dir().unwrap().join("shape-fixture").join("app")
     }
 
@@ -580,10 +554,6 @@ mod music_dir_tests {
         );
     }
 
-    /// The default music dir (`data_dir.join("Music")`) must never be
-    /// rejected: `platform_dirs` runs it through the exact same shape check
-    /// as a user's choice by construction, so a false rejection here would
-    /// break every fresh install.
     #[test]
     fn check_music_dir_shape_accepts_the_default_music_dir() {
         let data_dir = shape_data_dir();
@@ -599,10 +569,6 @@ mod music_dir_tests {
         );
     }
 
-    /// Pins which path `resolve_music_dir` actually probes: only ever the
-    /// configured one, never the default. A `readable` that ignored its
-    /// argument (e.g. `|_| true`) would pass every other test in this module
-    /// even if the real predicate call site were wrong.
     #[test]
     fn resolve_music_dir_probes_only_the_configured_path() {
         let configured = Path::new("/elsewhere/MyMusic");
@@ -615,11 +581,106 @@ mod music_dir_tests {
         });
         assert_eq!(probed.into_inner(), vec![configured.to_path_buf()]);
     }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn inspect_picked_music_dir_rejects_a_missing_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let data = root.path().join("data");
+        assert_eq!(
+            inspect_picked_music_dir(&missing, &data),
+            Err("not_found")
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn inspect_picked_music_dir_rejects_a_file() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("track.mp3");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(
+            inspect_picked_music_dir(&file, &root.path().join("data")),
+            Err("not_a_directory")
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn inspect_picked_music_dir_accepts_a_readable_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let music = root.path().join("Music");
+        std::fs::create_dir(&music).unwrap();
+        assert_eq!(
+            inspect_picked_music_dir(&music, &root.path().join("data")),
+            Ok(())
+        );
+    }
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn inspect_picked_music_dir_follows_whether_this_process_can_list_the_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let music = root.path().join("Music");
+        std::fs::create_dir(&music).unwrap();
+        std::fs::set_permissions(&music, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&music).is_ok();
+        let result = inspect_picked_music_dir(&music, &root.path().join("data"));
+        std::fs::set_permissions(&music, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if readable {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_eq!(result, Err("not_readable"));
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn store_picked_music_dir_clears_the_baseline_when_the_folder_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        store::save_settings(
+            root.path(),
+            &store::Settings {
+                music_dir: Some(first),
+                arrivals_baseline_done: true,
+                ..store::Settings::default()
+            },
+        )
+        .unwrap();
+        store_picked_music_dir(root.path(), &second).unwrap();
+        let loaded = store::load_settings(root.path());
+        assert_eq!(loaded.music_dir.as_deref(), Some(second.as_path()));
+        assert!(!loaded.arrivals_baseline_done);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn store_picked_music_dir_keeps_the_baseline_for_the_same_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let music = root.path().join("Music");
+        std::fs::create_dir(&music).unwrap();
+        store::save_settings(
+            root.path(),
+            &store::Settings {
+                music_dir: Some(music.clone()),
+                arrivals_baseline_done: true,
+                ..store::Settings::default()
+            },
+        )
+        .unwrap();
+        store_picked_music_dir(root.path(), &music).unwrap();
+        let loaded = store::load_settings(root.path());
+        assert_eq!(loaded.music_dir.as_deref(), Some(music.as_path()));
+        assert!(loaded.arrivals_baseline_done);
+    }
 }
 
-/// Runs `store::migrate_from` once per process rather than once per call.
-/// Only the first caller can find anything to move; the rest would race it and
-/// log a failure for a rename whose source another thread just consumed.
 static MIGRATED: std::sync::Once = std::sync::Once::new();
 
 fn ensure_dirs(
@@ -635,14 +696,10 @@ fn ensure_dirs(
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    // Rescue the queue and the manual bars from where older builds put them.
-    // Hooked in here because every path into the app resolves its directories
-    // through this function, so there is no launch that can skip it.
     MIGRATED.call_once(|| store::migrate_from(cache, data));
     Ok(())
 }
 
-/// Resolve the app's directories, hiding the platform split from callers.
 fn resolve_dirs(#[allow(unused)] app: &tauri::AppHandle) -> Result<AppDirs, String> {
     #[cfg(target_os = "android")]
     let dirs = platform_dirs();
@@ -696,7 +753,7 @@ fn open_music_dir(app: tauri::AppHandle) -> Result<String, String> {
     }
     #[cfg(all(
         not(target_os = "windows"),
-        not(target_os = "android"),
+        desktop,
         not(target_os = "macos")
     ))]
     {
@@ -709,18 +766,10 @@ fn open_music_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dirs.music_dir)
 }
 
-/// Outcome of [`set_music_dir`].
 #[derive(serde::Serialize, Clone, Debug)]
 struct SetMusicDirResult {
-    /// Whether the listener actually picked a folder. `false` on a cancelled
-    /// dialog.
     changed: bool,
-    /// The resolved directories after this call — the same as before the
-    /// call when `changed` is `false`.
     dirs: AppDirs,
-    /// `true` when `changed` and the audio thread has already started this
-    /// launch (`AppState::started`): the running `Engine` keeps scanning the
-    /// old folder until the app restarts.
     restart_required: bool,
 }
 
@@ -746,70 +795,42 @@ struct SetMusicDirResult {
 /// layer takes the string rather than holding a second, unreachable copy of
 /// it per language.
 ///
-/// Always `async`: `blocking_pick_folder` must never run on the main thread.
+/// Always `async`: `FileDialog::pick_folder` blocks, so it must never run
+/// on the main thread.
 #[tauri::command(async)]
 fn set_music_dir(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
     title: String,
 ) -> Result<SetMusicDirResult, String> {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = (&app, &state, &title);
         return Err("unsupported_platform".into());
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     {
         use tauri::Manager;
-        use tauri_plugin_dialog::DialogExt;
 
         let dirs = resolve_dirs(&app)?;
 
-        let mut b = app.dialog().file().set_title(&title);
+        let mut dialog = rfd::FileDialog::new().set_title(&title);
         if !dirs.music_dir.is_empty() {
-            b = b.set_directory(&dirs.music_dir);
+            dialog = dialog.set_directory(&dirs.music_dir);
         }
-        if let Some(w) = app.get_webview_window("main") {
-            b = b.set_parent(&w);
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
         }
-        let picked = b.blocking_pick_folder();
-
-        let Some(fp) = picked else {
+        let Some(path) = dialog.pick_folder() else {
             return Ok(SetMusicDirResult {
                 changed: false,
                 dirs,
                 restart_required: false,
             });
         };
-        let path = fp.into_path().map_err(|_| "not_absolute".to_string())?;
-
-        check_music_dir_shape(&path, Path::new(&dirs.data_dir))?;
-        match std::fs::metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("not_found".into()),
-            Err(_) => return Err("not_readable".into()),
-            Ok(m) if !m.is_dir() => return Err("not_a_directory".into()),
-            Ok(_) => {}
-        }
-        if std::fs::read_dir(&path).is_err() {
-            return Err("not_readable".into());
-        }
-
         let data = Path::new(&dirs.data_dir);
-        // Folder picker is done; take locks only for the Settings RMW.
-        let _index = INDEX_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _saving = SAVE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut settings = store::load_settings(data);
-        let path_changed = settings.music_dir.as_deref() != Some(path.as_path());
-        settings.music_dir = Some(path);
-        if path_changed {
-            settings.arrivals_baseline_done = false;
-        }
-        store::save_settings(data, &settings)
-            .map_err(|e| format!("cannot save settings: {e}"))?;
+        inspect_picked_music_dir(&path, data)?;
+        store_picked_music_dir(data, &path)?;
 
         let dirs = resolve_dirs(&app)?;
         let restart_required = *state.started.lock().unwrap();
@@ -821,22 +842,12 @@ fn set_music_dir(
     }
 }
 
-/// Outcome of [`share_feedback`]: Android opened a chooser, or desktop wrote a path.
 #[derive(serde::Serialize, Clone, Debug)]
 struct ShareFeedbackResult {
-    /// `"shared"` (Android chooser opened) or `"saved"` (desktop path written).
     mode: String,
-    /// Absolute path of the staged ZIP.
     path: String,
 }
 
-/// Stage `library.json` + `flags.json` + `meta.json` into a dated feedback ZIP and share it.
-///
-/// Android: write under `getCacheDir()/funkot-export/` (FileProvider
-/// `<cache-path>`), then open `ACTION_SEND` via [`feedback_share`].
-/// Desktop: write under `cache_dir/funkot-export/` and return the path for a toast.
-///
-/// Does not move or delete anything under `data_dir`.
 #[tauri::command(async)]
 fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackResult, String> {
     let dirs = resolve_dirs(&app)?;
@@ -892,51 +903,14 @@ fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackR
     }
 }
 
-/// Outcome of [`take_pending_import`].
 #[derive(serde::Serialize, Clone, Debug, Default)]
 struct ImportResult {
-    /// Files copied into `music_dir`.
     tracks: u32,
-    /// Staged files whose extension `is_supported_track` does not recognise.
     skipped: u32,
-    /// Staged files that passed `classify_import` but whose copy into
-    /// `music_dir` failed (`copy_atomic`), plus URIs that failed even
-    /// earlier, during staging itself (`Import.kt`'s `onIntent` — see
-    /// `Import.takeFailed`), before a file ever reached this walk.
     failed: u32,
-    /// `true` when `Import.kt` is still copying a file into the staging
-    /// dir. `Import.onIntent`'s copy runs on a background thread and this
-    /// command can easily win the race against it — a multi-MB share is
-    /// still copying by the time the cold-start `take_pending_import` call
-    /// runs. Without this, that call sees an empty (or partial) staging dir
-    /// and never retries: the app is already foregrounded by then, so the
-    /// `visibilitychange` path never fires again either, and the share is
-    /// silently lost. The frontend polls again shortly while this is `true`
-    /// (see `doTakePendingImport` in `state.svelte.ts`). Always `false` on
-    /// desktop.
     in_flight: bool,
 }
 
-/// The receiving half of [`share_feedback`]'s ZIP-out path: walks files
-/// `Import.kt` staged from the system share sheet (`getCacheDir()/
-/// funkot-import/`, filled by `Import.onIntent` — see `AndroidManifest.xml`'s
-/// `ACTION_SEND` / `ACTION_SEND_MULTIPLE` intent filters) into `music_dir`.
-///
-/// Desktop is always a no-op: nothing ever stages anything there, since
-/// those intent filters only exist on Android.
-///
-/// The staging directory's actual contents are the source of truth here —
-/// there is deliberately no separate in-process queue of what was staged
-/// (an earlier version of this command had one; it could both drop a file
-/// that finished copying in the gap between a status check and the drain,
-/// and permanently strand one if the process died between the copy
-/// finishing and the next drain, since the queue does not survive a
-/// restart but the file on disk does).
-///
-/// Every staged file this walk actually looks at (i.e. not a `.part` still
-/// being written) is removed regardless of outcome — copied, skipped for an
-/// unsupported extension, or a failed copy — so `funkot-import/` never
-/// accumulates leftovers across calls.
 #[tauri::command(async)]
 fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
     #[cfg(not(target_os = "android"))]
@@ -949,36 +923,10 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
         let dirs = resolve_dirs(&app)?;
         let music_dir = Path::new(&dirs.music_dir);
 
-        // Read before the walk below, never after: `Import.kt` only ever
-        // creates a `<name>.part` file while a copy thread owns it, and
-        // renames it to its final name once the copy finishes. If a copy
-        // finishes *after* this read but the `<name>.part` -> `<name>` rename
-        // still lands inside the `read_dir` snapshot below, this being read
-        // first means it is still `true`, so the frontend retries and picks
-        // the file up on the next call. Reading it after the walk instead
-        // would let that same file slip through as `in_flight: false` with
-        // nothing telling the frontend to look again.
         let in_flight = android_import_has_in_flight()?;
 
         let staging_dir = android_cache_dir()?.join("funkot-import");
 
-        // Must be read after `in_flight` above, never before: an increment
-        // of `Import`'s `failed` counter always completes, inside the copy
-        // thread's loop, before that thread's `finally` decrements
-        // `inFlight`. So once `in_flight` reads `false`, every failure from
-        // that run is already reflected here. Reading this first instead
-        // risks a failure landing in between the two reads: `in_flight`
-        // would then still report `false` (nothing tells the frontend to
-        // poll again) while the failure that just happened is lost.
-        //
-        // Read after `android_cache_dir()?` above (rather than right after
-        // `in_flight`) so that if that call fails, this destructive read
-        // (see `Import.takeFailed`'s doc comment) never happens and the
-        // failure count survives to be picked up on the next poll instead
-        // of being reset and lost. A later `read_dir` I/O error below can
-        // still lose an already-taken count, but that path returns `Err`
-        // and surfaces to the frontend as `lastError`, unlike a silently
-        // dropped toast.
         let failed = android_import_take_failed()?;
 
         let mut result = ImportResult {
@@ -988,7 +936,6 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
         };
         let entries = match std::fs::read_dir(&staging_dir) {
             Ok(entries) => entries,
-            // Nothing has ever been shared yet — not an error.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
             Err(e) => return Err(format!("cannot read {}: {e}", staging_dir.display())),
         };
@@ -996,12 +943,6 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("part") {
-                // A `.part` file only exists while `Import.onIntent`'s copy
-                // thread owns it (see `copy_atomic`'s Kotlin counterpart).
-                // `in_flight` was read above, before this snapshot, so `false`
-                // here means no such thread was running even before this walk
-                // started -- this one was abandoned (most likely the process
-                // died mid-copy) and will never be finished or claimed.
                 if !in_flight {
                     let _ = std::fs::remove_file(&path);
                 }
@@ -1031,49 +972,14 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
     }
 }
 
-/// Serializes hash-index load–mutate–save and the arrivals-baseline Settings
-/// commit that accompanies a refresh. Held across the music-folder walk so a
-/// concurrent `set_music_dir` cannot swap folders mid-refresh. Does **not**
-/// wrap every hash-index *read* — `load_hash_index` itself takes no lock;
-/// orchestration decides when to hold this.
-///
-/// Lock order (fixed, never reversed): `INDEX_LOCK` → [`SAVE_LOCK`] →
-/// [`SESSION`] → queue (`src-tauri/src/queue.rs`) → render.
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
-/// Serialises writes under `data_dir` (`queue.json`, `flags.json`,
-/// `labels.json`, `library.json`, `history.json`, `session.json`, and Settings
-/// RMW).
-///
-/// The mutating commands run on Tauri's blocking threadpool, so two of them
-/// really do overlap — tapping ✕ on one row and ↑ on another in quick
-/// succession is enough. Each takes its snapshot *inside* this lock, so the
-/// last write is always the latest state; without it the two snapshots can
-/// reach disk in the opposite order and leave the file a revision behind, or
-/// interleave inside a non-atomic write and leave it torn. Settings and
-/// hash-index saves use tmp+rename; this lock still prevents lost updates
-/// across read-modify-write writers.
-///
-/// Process-wide (not on `AppState`) so Android notification JNI can share the
-/// same lock without a Tauri handle.
-///
-/// Lock order (fixed, never reversed): [`INDEX_LOCK`] → `SAVE_LOCK` →
-/// [`SESSION`] → queue (`src-tauri/src/queue.rs`) → render. `persist_session`
-/// and the new-arrivals bulk insert nest `SAVE_LOCK` and `SESSION`; the latter
-/// continues into queue so its exclusion test and insert remain atomic.
-/// Refresh holds `INDEX_LOCK` across the scan and only takes `SAVE_LOCK` at
-/// commit time for the baseline flag — never for the whole walk.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Key last written by `flag_last_transition`, for a single-shot undo.
 static LAST_FLAG_UNDO: Mutex<Option<String>> = Mutex::new(None);
 
-/// Dismiss key last written by `dismiss_flags`, for a single-shot undo.
 static LAST_DISMISS_UNDO: Mutex<Option<String>> = Mutex::new(None);
 
-/// One track's label state as it stood immediately before a
-/// `set_folder_label` wrote over it. `None` means "there was no entry", which
-/// undo restores by removing rather than by writing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FolderLabelUndo {
     hash: String,
@@ -1081,46 +987,10 @@ struct FolderLabelUndo {
     funkot: Option<bool>,
 }
 
-/// What `set_folder_label` overwrote, for a single-shot undo — the bulk
-/// counterpart of [`LAST_FLAG_UNDO`].
-///
-/// The webview used to undo a folder label by replaying `set_label` once per
-/// track, which meant one round trip (and one `labels.json` + `library.json`
-/// rewrite) per track, and could only ever restore the rows the *listing*
-/// knew about. `set_folder_label` walks the folder on *disk*, so anything on
-/// disk but not yet in the listing was labeled and then left labeled.
-/// Snapshotting here keeps what undo touches identical to what the write
-/// touched.
-///
-/// In memory only. The 取消 that reaches this does not outlive the toast
-/// offering it, so there is nothing for a persisted token to be useful for,
-/// and a token reloaded next launch would name a folder that may since have
-/// changed on disk.
 static LAST_FOLDER_LABEL_UNDO: Mutex<Option<Vec<FolderLabelUndo>>> = Mutex::new(None);
 
-/// What the next launch will restore (see `store::Session`). Mutated by its
-/// three save sites directly (each takes only this mutex, the same pattern
-/// `reorder`/`dequeue` use for `queue` — see `persist_queue`), then handed to
-/// `persist_session` to write out. Mutations normally release it before
-/// persisting. The new-arrivals bulk insert may read it under `SAVE_LOCK` and
-/// continue into queue, always in the documented global order.
 static SESSION: Mutex<store::Session> = Mutex::new(store::Session::new());
 
-/// Nonzero generation while an automatic reserved track may still need to
-/// yield to manual work. Compare-and-clear prevents an older watchdog pass
-/// from erasing a concurrent enqueue's newer request.
-static MANUAL_PRIORITY_REQUEST: AtomicU64 = AtomicU64::new(0);
-
-/// Save `SESSION`'s current value under [`DATA_DIR`]. Best-effort: no
-/// `DATA_DIR` yet (nothing has resolved it this launch) or a write failure
-/// is `log::warn!`-only, never propagated — the caller's command or event
-/// must not fail or block on this.
-///
-/// Read `SESSION` fresh under `SAVE_LOCK` rather than taking a value from the
-/// caller, for the same reason `persist_queue` re-reads `queue` instead of
-/// trusting a captured snapshot: two save sites can race (e.g. `flip_paused`
-/// racing an `on_reserved` push), and re-reading under the lock means
-/// whichever finishes last always writes the true latest state.
 fn persist_session() {
     let Some(dir) = DATA_DIR.get() else {
         log::warn!("persist_session: DATA_DIR not resolved yet");
@@ -1158,36 +1028,12 @@ impl Default for AppState {
     }
 }
 
-/// Turns "was this callback's output bit-exact silence?" into a UI phase.
-///
-/// The engine fills the buffer with zeros while it waits for the loader
-/// (see funkot-core engine.rs `render`), and skips the mix bus at bit-exact
-/// silence, so a whole silent buffer is the one signal a host gets that
-/// playback has starved.
-///
-/// It is not a *proof* of one: a track with a real digital-silence break
-/// decodes to bit-exact zeros too, and nothing downstream of the decoder
-/// necessarily disturbs them. Hence [`STALL_AFTER`] rather than reacting to
-/// the first quiet buffer — the stall this exists to report runs for minutes,
-/// so waiting a couple of seconds costs nothing and keeps a produced silence
-/// from being announced as a fault.
-///
-/// Deliberately does no logging of its own: this runs inside the cpal
-/// callback, and `log` formats a string and writes to the logd socket, which
-/// is exactly the kind of unbounded work that turns a reported stall into a
-/// reported stall *plus* a dropout. The audio thread watches [`PHASE`] from
-/// its idle loop instead and logs the edges from there.
 struct StallWatch {
     silent_frames: u64,
     stall_after_frames: u64,
-    /// Whether a non-silent buffer has ever been seen. Distinguishes "still
-    /// warming up for the first track" (`Starting`) from "was playing, went
-    /// quiet" (`Stalled`) — both look like silence to the counter alone.
     started: bool,
 }
 
-/// How long the output has to stay bit-exact silent before it is called a
-/// stall. See [`StallWatch`] for why this is not simply "one buffer".
 const STALL_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl StallWatch {
@@ -1199,8 +1045,6 @@ impl StallWatch {
         }
     }
 
-    /// Feed one callback's frame count and whether its buffer was bit-exact
-    /// silence; returns the phase the UI should show for it.
     fn observe(&mut self, frames: u64, silent: bool) -> Phase {
         if !silent {
             self.silent_frames = 0;
@@ -1218,20 +1062,11 @@ impl StallWatch {
         Phase::Playing
     }
 
-    /// Drop whatever silence has accumulated so far without touching
-    /// `started`. Used when pausing: the buffers written while paused are
-    /// deliberate silence, not starvation, and must not count toward a stall
-    /// that fires the moment playback resumes.
     fn reset_silence(&mut self) {
         self.silent_frames = 0;
     }
 }
 
-/// How long [`CALLBACK_TICKS`] can go unmoved before the callback is declared
-/// dead. At the engine's 1026-frame buffer and 48 kHz, the callback runs
-/// about 47 times a second, so a full second of no movement is already well
-/// past anything a live stream should ever do; three gives scheduling jitter
-/// room without meaningfully delaying the report.
 const STUCK_SECS_BEFORE_LOST: u32 = 3;
 
 /// Turns "is the cpal data callback still being invoked at all" into a UI
@@ -1302,9 +1137,9 @@ mod cb_watch_tests {
     #[test]
     fn stuck_for_the_full_threshold_is_lost() {
         let mut w = CallbackWatch::new(5);
-        assert!(!w.observe(5, false)); // 1
-        assert!(!w.observe(5, false)); // 2
-        assert!(w.observe(5, false)); // 3: STUCK_SECS_BEFORE_LOST reached
+        assert!(!w.observe(5, false));
+        assert!(!w.observe(5, false));
+        assert!(w.observe(5, false));
     }
 
     #[test]
@@ -1313,9 +1148,7 @@ mod cb_watch_tests {
         assert!(!w.observe(5, false));
         assert!(!w.observe(5, false));
         assert!(w.observe(5, false));
-        // Ticks move again: self-recovers, no latching.
         assert!(!w.observe(6, false));
-        // And the stuck counter really was reset, not just skipped this once.
         assert!(!w.observe(6, false));
         assert!(!w.observe(6, false));
     }
@@ -1337,8 +1170,6 @@ mod cb_watch_tests {
 mod stall_watch_tests {
     use super::*;
 
-    /// A 2 Hz "sample rate", so `STALL_AFTER` works out to 4 frames and the
-    /// assertions below can count them by hand.
     fn watch() -> StallWatch {
         let w = StallWatch::new(2);
         assert_eq!(w.stall_after_frames, 4, "tests below assume a 4-frame threshold");
@@ -1362,10 +1193,10 @@ mod stall_watch_tests {
     #[test]
     fn stalls_after_enough_silence_once_started() {
         let mut w = watch();
-        w.observe(4, false); // started
-        assert!(w.observe(3, true) == Phase::Playing); // under the threshold
-        assert!(w.observe(1, true) == Phase::Stalled); // crossed 4 frames
-        assert!(w.observe(100, true) == Phase::Stalled); // stays stalled
+        w.observe(4, false);
+        assert!(w.observe(3, true) == Phase::Playing);
+        assert!(w.observe(1, true) == Phase::Stalled);
+        assert!(w.observe(100, true) == Phase::Stalled);
     }
 
     #[test]
@@ -1377,15 +1208,12 @@ mod stall_watch_tests {
         assert!(w.observe(4, false) == Phase::Playing);
     }
 
-    /// Pausing writes silence deliberately. Without the reset, a long pause
-    /// would bank enough silent frames to report a stall on the very first
-    /// buffer after resuming — while the engine is in fact fine.
     #[test]
     fn pausing_does_not_bank_silence_toward_a_stall() {
         let mut w = watch();
-        w.observe(4, false); // started
+        w.observe(4, false);
         for _ in 0..10 {
-            w.reset_silence(); // what the callback does on every paused buffer
+            w.reset_silence();
         }
         assert!(w.observe(3, true) == Phase::Playing);
     }
@@ -1411,8 +1239,6 @@ mod flip_paused_tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// `PHASE` is process-global; these tests must not interleave with each other
-    /// under cargo's default multi-threaded runner.
     static PHASE_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -1438,8 +1264,104 @@ mod flip_paused_tests {
     }
 
     #[test]
+    fn set_pause_and_play_are_idempotent() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        set_phase(Phase::Playing);
+        let paused = AtomicBool::new(false);
+        assert!(set_paused(&paused, true));
+        assert!(paused.load(Ordering::Relaxed));
+        assert!(!set_paused(&paused, true));
+        assert!(set_paused(&paused, false));
+        assert!(!paused.load(Ordering::Relaxed));
+        assert!(!set_paused(&paused, false));
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn toggle_remains_compatible_with_set_pause() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        set_phase(Phase::Playing);
+        let paused = AtomicBool::new(false);
+        assert!(flip_paused(&paused));
+        assert!(!set_paused(&paused, true));
+        assert!(!flip_paused(&paused));
+        assert!(!set_paused(&paused, false));
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn pause_after_failure_keeps_failed() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        set_phase(Phase::Failed);
+        let paused = AtomicBool::new(false);
+        assert!(flip_paused(&paused));
+        assert!(get_phase() == Phase::Failed);
+        assert!(!playback_session_alive(true, get_phase()));
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn set_pause_after_failure_keeps_failed() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        set_phase(Phase::Failed);
+        let paused = AtomicBool::new(false);
+        assert!(set_paused(&paused, true));
+        assert!(get_phase() == Phase::Failed);
+        assert!(!playback_session_alive(true, get_phase()));
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn set_pause_while_disconnected_keeps_phase() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        set_phase(Phase::Disconnected);
+        let paused = AtomicBool::new(false);
+        assert!(set_paused(&paused, true));
+        assert!(paused.load(Ordering::Relaxed));
+        assert!(get_phase() == Phase::Disconnected);
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn finished_pause_is_mirrored_to_session() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        let paused = AtomicBool::new(false);
+        set_phase(Phase::Playing);
+        persist_pause_state(&paused);
+        assert!(!SESSION.lock().unwrap().paused);
+
+        paused.store(true, Ordering::Relaxed);
+        set_phase(Phase::Paused);
+        persist_pause_state(&paused);
+        assert!(SESSION.lock().unwrap().paused);
+        assert!(get_phase() == Phase::Paused);
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
+    fn delayed_finished_mirror_preserves_newer_play_and_phase() {
+        let _guard = PHASE_LOCK.lock().unwrap();
+        let paused = AtomicBool::new(true);
+        persist_pause_state(&paused);
+        assert!(SESSION.lock().unwrap().paused);
+
+        paused.store(false, Ordering::Relaxed);
+        set_phase(Phase::Playing);
+        persist_pause_state(&paused);
+        assert!(!SESSION.lock().unwrap().paused);
+        assert!(!paused.load(Ordering::Relaxed));
+        assert!(get_phase() == Phase::Playing);
+
+        paused.store(true, Ordering::Relaxed);
+        set_phase(Phase::Disconnected);
+        persist_pause_state(&paused);
+        assert!(SESSION.lock().unwrap().paused);
+        assert!(get_phase() == Phase::Disconnected);
+        set_phase(Phase::Idle);
+    }
+
+    #[test]
     fn pack_native_control_state_encodes_paused_and_phase() {
-        // Pure encoder; does not touch `PHASE`.
         assert!(
             pack_native_control_state(true, Phase::Disconnected)
                 == ((Phase::Disconnected as i32) << 1) | 1
@@ -1451,15 +1373,10 @@ mod flip_paused_tests {
 
     #[test]
     fn stale_notification_has_no_live_playback_session() {
-        // Fresh process started by a leftover notification: no `PLAYBACK`.
         assert!(!playback_session_alive(false, Phase::Idle));
         assert!(!playback_session_alive(false, Phase::Playing));
-        // ... but the first start of a real session precedes `PLAYBACK`.
         assert!(playback_session_alive(false, Phase::Starting));
-        // Audio thread gave up: nothing for the transport to drive either.
         assert!(!playback_session_alive(true, Phase::Failed));
-        // Paused, and the output device dropped out mid-session, both stay
-        // drivable — the notification is how the listener comes back.
         assert!(playback_session_alive(true, Phase::Paused));
         assert!(playback_session_alive(true, Phase::Disconnected));
         assert!(playback_session_alive(true, Phase::Playing));
@@ -1472,11 +1389,35 @@ mod flip_paused_tests {
         assert!(ensure_pause_allowed(true, true).is_err());
         assert!(ensure_pause_allowed(false, false).is_ok());
     }
+
+    #[test]
+    fn failed_audition_prepare_restores_the_listeners_pause() {
+        for before in [true, false] {
+            let paused = AtomicBool::new(before);
+            let built = prepare_audition(
+                &paused,
+                || {
+                    assert!(paused.load(Ordering::Relaxed), "queue muted while preparing");
+                    Err::<(), _>("prepare audition tracks: unreadable".to_string())
+                },
+                |_| Ok(()),
+            );
+            assert!(built.is_err());
+            assert_eq!(paused.load(Ordering::Relaxed), before, "failed build");
+            let installed = prepare_audition(&paused, || Ok(()), |_| Err("not playing".to_string()));
+            assert!(installed.is_err());
+            assert_eq!(paused.load(Ordering::Relaxed), before, "failed install");
+        }
+    }
+
+    #[test]
+    fn overlapping_audition_work_refuses_resume_and_pause() {
+        let _in_flight = AUDITION_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(resume_autodj(), Err("audition in progress".to_string()));
+        assert_eq!(toggle_pause(), Err("audition in progress".to_string()));
+    }
 }
 
-/// Who started a transition. Only distinguishes "should this feed the ⚑
-/// flag work (S5)" — a listener's own skip, or an edit-tab audition mix, is
-/// not a mixing judgement worth reviewing, so it must not be confused for one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Origin {
     Automatic,
@@ -1484,21 +1425,11 @@ enum Origin {
     Audition,
 }
 
-/// What crosses the audio thread's event channel. `EngineEvent` is
-/// everything the engine itself reports; `TransitionEnded` is synthesized by
-/// the cpal callback (see its comment) because the engine has no event of
-/// its own for "the overlap just finished".
-///
-/// `audition` is stamped at send time from whether the callback was rendering
-/// the audition engine — receivers must not re-read [`AUDITIONING`], or a
-/// late event after `resume_autodj` would be mis-attributed.
 enum PlaybackEvent {
     Engine { event: EngineEvent, audition: bool },
     TransitionEnded { audition: bool },
 }
 
-/// A transition that has finished, kept only long enough to answer "what did
-/// the ⚑ flag work (S5) need to know about the last mix".
 struct CompletedTransition {
     from: PathBuf,
     to: PathBuf,
@@ -1506,31 +1437,13 @@ struct CompletedTransition {
     at: Instant,
 }
 
-/// Folds the engine's `TrackStarted`/`TransitionStarted` events (plus the
-/// synthesized `TransitionEnded`) into "what is playing now". Kept free of
-/// channels and mutexes so it can be tested as a plain state machine — the
-/// only clock it reads is the `Instant` stamped on a completed transition,
-/// which no test asserts on.
-///
-/// The display switch happens on transition *end*, not start: a transition
-/// overlaps two tracks for tens of seconds at 180 BPM, and switching at the
-/// start would show the wrong title/notification for most of that overlap.
 struct NowTracker {
     now: Option<PathBuf>,
     previous: Option<PathBuf>,
-    in_progress: Option<(PathBuf, PathBuf, Origin, u64)>,
-    /// The last transition worth flagging — i.e. not a listener-triggered
-    /// skip and not a same-track restart. See `on_transition_ended`.
+    in_progress: Option<(PathBuf, PathBuf, Origin, u64, u64)>,
     last_transition: Option<CompletedTransition>,
-    /// `MAIN_FRAMES` at the moment `now` most recently started being audible.
-    /// Read by `player_state` (together with the live `MAIN_FRAMES` value) to
-    /// derive `PlayerState::position_secs`.
-    ///
-    /// Invariant: every place that changes `now` changes this too, by the
-    /// same rule — see each method below. There is no path that moves `now`
-    /// without also moving this; a stale stamp here would silently misreport
-    /// how far into the track playback actually is.
     now_started_frames: Option<u64>,
+    now_entry_frame_out: u64,
 }
 
 impl NowTracker {
@@ -1541,75 +1454,34 @@ impl NowTracker {
             in_progress: None,
             last_transition: None,
             now_started_frames: None,
+            now_entry_frame_out: 0,
         }
     }
 
-    /// Records the transition as in-progress; `now` does not change until it
-    /// completes (see the struct doc comment) — except when one is already
-    /// in progress, in which case that one is folded into `now`/`previous`
-    /// right here instead.
-    ///
-    /// A transition already being in progress means a nav interrupted it: the
-    /// engine's `begin_transition_to` calls `abort_active_transition()` and
-    /// starts the new transition within the same `render()` call (nav is
-    /// drained frame by frame inside `render`, so an interruption always
-    /// completes inside one buffer). That means `on_transition_ended`'s
-    /// buffer-boundary edge — `transition_frames_into()` going from `Some` to
-    /// `None` — can *never* fire for the interrupted transition; it stays
-    /// `Some` straight through into the new one. Waiting for it here would
-    /// leave `now` on the pre-interruption track for as long as the second
-    /// transition takes to finish, which is exactly the "wrong title for
-    /// tens of seconds" problem switching on transition-end exists to avoid.
-    ///
-    /// The interrupted transition is not recorded as `last_transition`: the
-    /// listener never heard it through to the end, so it is not a mixing
-    /// decision worth flagging.
-    ///
-    /// `at_frames` is `MAIN_FRAMES` at the moment this transition started —
-    /// the frame the incoming `to` began being mixed in. It only becomes
-    /// `now_started_frames` if this call folds an *interrupted* transition
-    /// into `now`/`previous` right here (whose own stamp, not `at_frames`,
-    /// is what applies — the interrupted one is what is actually playing);
-    /// `at_frames` itself is stashed in `in_progress` for `on_transition_ended`
-    /// (or a later interrupt) to use once *this* transition resolves.
-    fn on_transition_started(&mut self, from: PathBuf, to: PathBuf, origin: Origin, at_frames: u64) {
-        if let Some((old_from, old_to, _, stamp)) = self.in_progress.take() {
+    fn on_transition_started(&mut self, from: PathBuf, to: PathBuf, origin: Origin, at_frames: u64, entry_frame_out: u64) {
+        if let Some((old_from, old_to, _, stamp, entry)) = self.in_progress.take() {
             self.previous = Some(old_from);
             self.now = Some(old_to);
             self.now_started_frames = Some(stamp);
+            self.now_entry_frame_out = entry;
         }
-        self.in_progress = Some((from, to, origin, at_frames));
+        self.in_progress = Some((from, to, origin, at_frames, entry_frame_out));
     }
 
-    /// The engine pushes `TransitionStarted` then `TrackStarted` for the
-    /// track it just began mixing in, so a `TrackStarted` that arrives while
-    /// a transition is in progress is that same entry announcing itself —
-    /// not a new track playing solo. Only a `TrackStarted` with nothing in
-    /// progress (the first track, or a track that started without a
-    /// transition) should move `now` — and, in lockstep, `now_started_frames`.
-    fn on_track_started(&mut self, path: PathBuf, at_frames: u64) {
+    fn on_track_started(&mut self, path: PathBuf, at_frames: u64, entry_frame_out: u64) {
         if self.in_progress.is_none() {
             self.now = Some(path);
             self.now_started_frames = Some(at_frames);
+            self.now_entry_frame_out = entry_frame_out;
         }
     }
 
-    /// Applies the completed transition and returns `(from, to, origin)` for
-    /// the caller to log, regardless of whether it also went into
-    /// `last_transition`. A no-op (returns `None`) if nothing was in
-    /// progress. An interrupted transition never reaches here at all — see
-    /// `on_transition_started`, which folds it into `now`/`previous` itself
-    /// the moment the interruption is observed — so by the time this runs,
-    /// `in_progress`, if present, always describes the transition that is
-    /// actually ending.
     fn on_transition_ended(&mut self) -> Option<(PathBuf, PathBuf, Origin)> {
-        let (from, to, origin, stamp) = self.in_progress.take()?;
+        let (from, to, origin, stamp, entry) = self.in_progress.take()?;
         self.previous = Some(from.clone());
         self.now = Some(to.clone());
         self.now_started_frames = Some(stamp);
-        // A listener's own skip (Manual) and a same-track restart (from ==
-        // to) both still switch the displayed title above, but neither is a
-        // mixing decision worth flagging: the operator picked it themselves.
+        self.now_entry_frame_out = entry;
         if origin == Origin::Automatic && from != to {
             self.last_transition = Some(CompletedTransition {
                 from: from.clone(),
@@ -1633,7 +1505,7 @@ mod now_tracker_tests {
     #[test]
     fn first_track_started_sets_now_and_leaves_previous_none() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
+        t.on_track_started(p("a.wav"), 100, 0);
         assert_eq!(t.now, Some(p("a.wav")));
         assert_eq!(t.previous, None);
         assert_eq!(t.now_started_frames, Some(100), "now_started_frames must land on the stamp TrackStarted was reported at");
@@ -1642,8 +1514,8 @@ mod now_tracker_tests {
     #[test]
     fn transition_started_alone_does_not_move_now_until_it_ends() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 0);
         assert_eq!(t.now, Some(p("a.wav")), "TransitionStarted alone must not switch now");
         assert_eq!(t.now_started_frames, Some(100), "nor its stamp");
         t.on_transition_ended();
@@ -1655,43 +1527,30 @@ mod now_tracker_tests {
     #[test]
     fn track_started_mid_transition_does_not_jump_ahead_of_transition_ended() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200);
-        // The engine announces the entry it just mixed in with its own
-        // TrackStarted; that must not be mistaken for a standalone track.
-        t.on_track_started(p("b.wav"), 250);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 0);
+        t.on_track_started(p("b.wav"), 250, 0);
         assert_eq!(t.now, Some(p("a.wav")));
     }
 
-    /// Regression test for a nav interrupting a transition already in
-    /// progress (e.g. ⏭ pressed while an automatic mix is underway).
-    /// `on_transition_ended` can never fire for the interrupted A→B — see
-    /// `on_transition_started`'s doc comment — so this must fold it into
-    /// `now`/`previous` itself, immediately, when B→C starts. Without this,
-    /// `now` would stay on A until the *second* transition finishes.
     #[test]
     fn a_transition_started_while_one_is_in_progress_folds_the_interrupted_one_in() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200);
-        t.on_transition_started(p("b.wav"), p("c.wav"), Origin::Automatic, 300);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 0);
+        t.on_transition_started(p("b.wav"), p("c.wav"), Origin::Automatic, 300, 0);
         assert_eq!(t.now, Some(p("b.wav")), "the interrupted transition's destination is what is actually playing");
         assert_eq!(t.previous, Some(p("a.wav")));
         assert_eq!(t.now_started_frames, Some(200), "now_started_frames must promote to the interrupted transition's own stamp, not the one that interrupted it");
-        // The listener never heard A→B through to the end, so it must not
-        // become a ⚑ candidate.
         assert!(t.last_transition.is_none());
     }
 
-    /// Continuation of the above: once the second transition (the one that
-    /// did the interrupting) itself completes normally, it is recorded like
-    /// any other automatic transition.
     #[test]
     fn the_transition_that_did_the_interrupting_is_recorded_normally_once_it_ends() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200);
-        t.on_transition_started(p("b.wav"), p("c.wav"), Origin::Automatic, 300);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 0);
+        t.on_transition_started(p("b.wav"), p("c.wav"), Origin::Automatic, 300, 0);
         t.on_transition_ended();
         assert_eq!(t.now, Some(p("c.wav")));
         assert_eq!(t.previous, Some(p("b.wav")));
@@ -1704,8 +1563,8 @@ mod now_tracker_tests {
     #[test]
     fn automatic_transition_is_recorded_as_the_last_completed_transition() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 0);
         t.on_transition_ended();
         let last = t.last_transition.as_ref().expect("automatic transition should be recorded");
         assert_eq!(last.from, p("a.wav"));
@@ -1716,19 +1575,18 @@ mod now_tracker_tests {
     #[test]
     fn manual_transition_is_not_recorded_as_the_last_automatic_transition() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Manual, 200);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Manual, 200, 0);
         t.on_transition_ended();
         assert!(t.last_transition.is_none());
-        // The title switch still happens; only the flag-worthy record does not.
         assert_eq!(t.now, Some(p("b.wav")));
     }
 
     #[test]
     fn audition_transition_is_not_recorded_as_the_last_automatic_transition() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Audition, 200);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Audition, 200, 0);
         t.on_transition_ended();
         assert!(t.last_transition.is_none());
         assert_eq!(t.now, Some(p("b.wav")));
@@ -1737,17 +1595,62 @@ mod now_tracker_tests {
     #[test]
     fn restart_current_is_not_recorded_as_the_last_automatic_transition() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
-        t.on_transition_started(p("a.wav"), p("a.wav"), Origin::Automatic, 200);
+        t.on_track_started(p("a.wav"), 100, 0);
+        t.on_transition_started(p("a.wav"), p("a.wav"), Origin::Automatic, 200, 0);
         t.on_transition_ended();
         assert!(t.last_transition.is_none());
         assert_eq!(t.now, Some(p("a.wav")));
     }
 
     #[test]
+    fn incoming_position_includes_skipped_intro_at_pause_and_natural_end() {
+        for sample_rate in [44_100u32, 48_000] {
+            // Issue #44: a 120s source at 180 BPM stretches to 109.09s.
+            // The incoming 32-bar intro is entered 16 bars in, after the
+            // first downbeat. Audible elapsed alone ended near 1:29/1:49.
+            let full = (120.0 / 1.1 * sample_rate as f64).round() as u64;
+            let entry = (16.0 * 4.0 * 60.0 / 198.0 * sample_rate as f64).round() as u64
+                + sample_rate as u64 / 12;
+            let start = sample_rate as u64 * 500;
+            let mut t = NowTracker::new();
+            t.on_track_started(p("a.wav"), 0, 11);
+            t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, start, entry);
+            t.on_track_started(p("b.wav"), start + 192, entry);
+            assert_eq!(t.now_entry_frame_out, 11);
+            t.on_transition_ended();
+            let position = |frames| track_position_secs(
+                frames, t.now_started_frames.unwrap(), t.now_entry_frame_out, sample_rate,
+            ).unwrap();
+            let paused_at = start + sample_rate as u64 * 30;
+            assert_eq!(position(paused_at), 30.0 + entry as f64 / sample_rate as f64);
+            assert_eq!(position(start + full - entry), full as f64 / sample_rate as f64);
+            assert_eq!(position(start + full - entry).floor() as u64, 109);
+            assert_eq!(((full - entry) as f64 / sample_rate as f64).floor() as u64, 89);
+        }
+        assert_eq!(track_position_secs(50, 100, 7, 0), None);
+        assert_eq!(track_position_secs(50, 100, 7, 10), Some(0.7));
+    }
+
+    #[test]
+    fn entry_offsets_follow_interrupts_and_same_path_restarts() {
+        let mut t = NowTracker::new();
+        t.on_track_started(p("a.wav"), 100, 10);
+        t.on_transition_started(p("a.wav"), p("b.wav"), Origin::Automatic, 200, 2000);
+        t.on_transition_started(p("b.wav"), p("c.wav"), Origin::Manual, 300, 3000);
+        assert_eq!((t.now_started_frames, t.now_entry_frame_out), (Some(200), 2000));
+        t.on_transition_ended();
+        assert_eq!((t.now_started_frames, t.now_entry_frame_out), (Some(300), 3000));
+        t.on_transition_started(p("c.wav"), p("c.wav"), Origin::Manual, 400, 20);
+        t.on_transition_ended();
+        assert_eq!((t.now_started_frames, t.now_entry_frame_out), (Some(400), 20));
+        t.on_track_started(p("b.wav"), 500, 30);
+        assert_eq!((t.now_started_frames, t.now_entry_frame_out), (Some(500), 30));
+    }
+
+    #[test]
     fn transition_ended_without_one_in_progress_is_a_no_op() {
         let mut t = NowTracker::new();
-        t.on_track_started(p("a.wav"), 100);
+        t.on_track_started(p("a.wav"), 100, 0);
         let before_now = t.now.clone();
         let before_previous = t.previous.clone();
         assert!(t.on_transition_ended().is_none());
@@ -1757,123 +1660,35 @@ mod now_tracker_tests {
     }
 }
 
-/// Shared "what is playing now" state. Written only by `events_thread` (the
-/// dedicated drain thread, never the cpal callback — see `audio_thread`) and
-/// read by `player_state`.
 static NOW: Mutex<NowTracker> = Mutex::new(NowTracker::new());
 
-/// Count of `PlaybackEvent`s the cpal callback could not hand to
-/// `events_thread` because the channel (capacity 64) was full. Bumped with
-/// `fetch_add` only — no logging — for the same reason `StallWatch` does not
-/// log from inside the callback either. `audio_thread`'s idle loop reports
-/// increases from here once a second; capacity 64 should never fill under
-/// normal use, so any increase means a transition edge — and therefore a
-/// potential ⚑ flag — was lost and is worth a warning.
 static EVENTS_DROPPED: AtomicU64 = AtomicU64::new(0);
 
-/// Incremented by one, with `fetch_add` only, at the very top of the cpal
-/// data callback — before even the `paused` early return, since a paused
-/// callback is still being invoked and that is exactly the fact this exists
-/// to prove. `audio_thread`'s idle loop compares this against its own clock
-/// (see `CallbackWatch`) to notice the one failure `StallWatch` cannot see
-/// from inside the callback: the callback not running at all any more.
 static CALLBACK_TICKS: AtomicU64 = AtomicU64::new(0);
 
-/// Frames of the *main* engine rendered so far, bumped by one `fetch_add` in
-/// the cpal callback right after `render`, guarded so it only counts buffers
-/// the main engine produced (never the audition one). This — not the wall
-/// clock — is the only correct basis for "how far into the current track has
-/// playback gotten":
-///
-/// - paused buffers never reach the increment (the callback early-returns
-///   before it), so a pause freezes this exactly when it should;
-/// - while an audition `Engine` is installed the callback renders *it*
-///   instead of the main engine (the main playhead is meant to freeze during
-///   an audition — see `RenderState`), so this must not move either;
-/// - a lost/reopening output device stops the callback from being invoked at
-///   all, so this stays put through a disconnect too.
-///
-/// `player_state` reads this (via `events_thread`'s stamp, see
-/// `NowTracker::now_started_frames`) to derive `PlayerState::position_secs`.
 static MAIN_FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// Mirrors `Engine::next_track_path().is_some()` for the *main* engine,
-/// published from the same `if !audition` branch as `MAIN_FRAMES` above (and
-/// for the same reason: this must reflect the main engine, not whichever
-/// engine an audition happens to be rendering). `reorder`/`dequeue` read this
-/// to decide whether the reserved slot has anything to revoke before
-/// bothering to take the render lock, and `queue_state` reads it for
-/// `QueueSnapshot::reserved_swappable`.
-///
-/// Freezes at whatever value it last held while an audition engine is
-/// installed, since the branch that updates it does not run then — that is
-/// fine here, because both readers already gate on `AUDITIONING` /
-/// `AUDITION_PREPARING` separately and must not trust this value in that
-/// window anyway.
-///
-/// Published with a plain atomic, not behind `render`'s `Mutex`: nothing in
-/// the cpal callback may take a lock (see `render.try_lock()` above), so this
-/// has to be readable by other threads without the callback ever blocking on
-/// them, and writable by the callback without it ever blocking on a reader.
-/// `player_state`'s 2 Hz poll landing on a lock the callback also wants is
-/// exactly the failure mode this avoids — see the module-level warning on
-/// `RenderState` and `open_output_stream`'s `try_lock`.
 static NEXT_PREPARED: AtomicBool = AtomicBool::new(false);
 
-/// Analysis worker yields while this is true: set at Start (`Phase::Starting`),
-/// cleared in the cpal callback once the main engine's next slot is filled
-/// (`NEXT_PREPARED`). Atomic-only so the callback never takes a lock.
+static FIRST_TRACK_PREPARING: AtomicBool = AtomicBool::new(false);
+
 static YIELD_FOR_LOADER: AtomicBool = AtomicBool::new(false);
 
-/// Mirrors `Engine::frames_until_transition()` for the main engine, same
-/// publish site and same audition-freezes caveat as `NEXT_PREPARED` above.
-/// `u64::MAX` is the sentinel for "unknown" (covers both `Engine`'s own
-/// `None` — no active deck — and the period before the callback has run even
-/// once): readers must treat it as "no answer", not as a real frame count.
 static FRAMES_UNTIL_TRANSITION: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// Set by the cpal error callback; cleared by `audio_thread` when it drops a
-/// lost stream before reopen. Read by `CallbackWatch` to let a genuine stream
-/// error shorten how long a stall has to run before it is reported — see its
-/// doc comment for why this alone never triggers a report.
 static STREAM_ERROR_SEEN: AtomicBool = AtomicBool::new(false);
 
-/// How long to wait after closing a lost stream (or a failed reopen) before
-/// trying `open_output_stream` again. No retry cap — stay in `Disconnected`
-/// until the device comes back.
 const REOPEN_COOLDOWN: Duration = Duration::from_secs(2);
 
-/// State owned by the audio callback across stream reopen. Held in
-/// `Arc<Mutex<_>>` so `audio_thread` can drop and rebuild the cpal stream
-/// without rebuilding the `Engine`. The main `engine` stays put while
-/// `audition` is `Some` so the main playhead freezes (not rendered).
 struct RenderState {
     engine: Engine,
     audition: Option<Engine>,
     stall: StallWatch,
-    /// Edge-detects the end of a transition from `Engine::transition_frames_into`
-    /// at buffer boundaries; see `PlaybackEvent::TransitionEnded` in the
-    /// callback below. Tracks whichever engine the callback is rendering.
     was_in_transition: bool,
 }
 
-/// UNIX-epoch milliseconds of the last nav this app itself requested via
-/// [`request_skip_next`], or `0` for "none pending". Lets `events_thread`
-/// tell a listener's own skip apart from a `TransitionStarted` the engine
-/// raised on its own, without the audio thread having to carry that
-/// knowledge across the event channel itself.
 static NAV_REQUESTED_MS: AtomicU64 = AtomicU64::new(0);
 
-/// How long a nav mark in [`NAV_REQUESTED_MS`] stays valid. Not a real
-/// deadline — a safety valve: `begin_nav` silently drops `TransitionToNext`
-/// whenever `next_track` is `None` (see funkot-core `engine.rs`), and that is
-/// not some rare edge case — it is true for a stretch after *every*
-/// transition starts, until the loader has the following track ready again.
-/// Tap skip during that window and the mark is never consumed by a matching
-/// `TransitionStarted`; without an expiry it would stick around and mislabel
-/// some later, unrelated automatic transition as manual. A false Manual only
-/// keeps that automatic transition out of `last_transition` (the ⚑
-/// candidate) — it does not affect what is displayed as playing.
 const NAV_MARK_TTL: Duration = Duration::from_secs(10);
 
 fn now_ms() -> u64 {
@@ -1883,28 +1698,164 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Ask the engine to transition to the next track, marking the request so
-/// `events_thread` can attribute the resulting `TransitionStarted` to this
-/// app rather than to the engine's own automatic mixing. Both places that can
-/// ask for a skip — the `skip_next` command and the notification's
-/// `onNativeControl` action 1 — go through this so the mark is never set in
-/// one place and missed in the other.
 fn request_skip_next() -> Result<(), String> {
+    navigation_capture::request_next();
     if AUDITIONING.load(Ordering::Relaxed) {
         return Err("skip is disabled while auditioning".into());
     }
     let playback = PLAYBACK.get().ok_or("not playing")?;
-    NAV_REQUESTED_MS.store(now_ms(), Ordering::Relaxed);
-    // A full channel (capacity 8) just means a nav is already queued; that is
-    // normal under repeated taps and not an error worth surfacing.
-    let _ = playback.nav_tx.try_send(NavAction::TransitionToNext);
+    if press_manual_next(playback)? != ManualNextPress::Waiting {
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name("funkot-next-wait".into())
+        .spawn(|| {
+            while MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
+                if matches!(get_phase(), Phase::Idle | Phase::Failed | Phase::Disconnected) {
+                    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                    break;
+                }
+                if next_dispatch_ready() {
+                    if let Some(playback) = PLAYBACK.get() {
+                        match dispatch_manual_next(playback) {
+                            Ok(true) => break,
+                            Ok(false) => {},
+                            Err(error) => {
+                                log::warn!("manual Next dispatch failed: {error}");
+                                MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                                break;
+                            }
+                        }
+                    } else {
+                        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+        .map_err(|e| {
+            MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+            e.to_string()
+        })?;
     Ok(())
 }
 
-/// Whether a nav marked at `marked_ms` (`0` for "no mark") is still fresh
-/// enough at `now_ms` to explain a `TransitionStarted` arriving now. Split out
-/// from `resolve_nav_origin` as a pure function purely so the TTL arithmetic
-/// can be unit-tested without going through the statics.
+#[derive(Debug, PartialEq, Eq)]
+enum ManualNextPress {
+    /// An earlier Next is still pending or in flight; this press adds nothing.
+    Ignored,
+    Sent,
+    /// Accepted, but the next track is not ready; a waiter must dispatch it.
+    Waiting,
+}
+
+fn press_manual_next(playback: &Playback) -> Result<ManualNextPress, String> {
+    let _request = MANUAL_NEXT_REQUEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if manual_next_owns_analysis(
+        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire)) {
+        return Ok(ManualNextPress::Ignored);
+    }
+    let current = playback.observation.read()
+        .or_else(|| playback.observation.read())
+        .and_then(|snapshot| snapshot.current)
+        .ok_or("current track not ready")?;
+    MANUAL_NEXT_EXPECTED_INDEX.store(current, Ordering::Release);
+    MANUAL_NEXT_PENDING.store(true, Ordering::Release);
+    drop(_request);
+    if next_dispatch_ready() && dispatch_manual_next(playback)? {
+        return Ok(ManualNextPress::Sent);
+    }
+    Ok(ManualNextPress::Waiting)
+}
+
+/// Called with the render lock held, right after the engine discarded every
+/// queued and accepted navigation (`commit_future_update`, `revoke_next`).
+/// A sent Next is gone, so it must no longer block the next press. The engine
+/// no longer has the next track it had, so a press must wait for the callback
+/// to publish one again; that callback drains the channel first.
+fn forget_discarded_manual_next() {
+    NEXT_PREPARED.store(false, Ordering::SeqCst);
+    MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
+}
+
+fn commit_future_update_on(
+    playback: &Playback,
+    token: funkot_core::engine::FutureUpdate,
+    prepared: funkot_core::engine::PreparedSourceReplacement,
+) -> funkot_core::engine::RetiredFuture {
+    let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
+    let retired = render.engine.commit_future_update(token, prepared);
+    forget_discarded_manual_next();
+    playback.publish_engine_observation(&render.engine);
+    retired
+}
+
+/// What one main-engine render leaves for the Next button: whether a next
+/// track is ready, and whether a sent Next has resolved.
+fn publish_next_state(engine: &Engine) -> (bool, bool) {
+    let next_ready = engine.next_track_path().is_some();
+    NEXT_PREPARED.store(next_ready, Ordering::Relaxed);
+    let finished = engine.is_finished();
+    let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
+    if manual_next_completed(expected, engine.current_index(), finished) {
+        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+        MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
+    }
+    (next_ready, finished)
+}
+
+fn manual_next_owns_analysis(pending: bool, in_flight: bool) -> bool {
+    pending || in_flight
+}
+
+fn manual_next_completed(expected: usize, current: Option<usize>, finished: bool) -> bool {
+    finished || current != Some(expected)
+}
+
+fn next_dispatch_ready() -> bool {
+    NEXT_PREPARED.load(Ordering::Acquire)
+        && !LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire)
+}
+
+fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
+    use std::sync::mpsc::TrySendError;
+    // The message names no track, so the track must not change between the
+    // check and the send (#166). Tracks change, the callback clears the
+    // flags and discards drain the channel only under the render lock.
+    let render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
+    if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) { return Ok(false); }
+    // The caller's readiness check may belong to an earlier press; the
+    // analysis may have started decoding since.
+    if LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire) { return Ok(false); }
+    if render.engine.next_track_path().is_none() { return Ok(false); }
+    let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
+    if render.engine.current_index() != Some(expected) || render.engine.is_finished() {
+        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+        return Ok(false);
+    }
+    NAV_REQUESTED_MS.store(now_ms(), Ordering::Relaxed);
+    MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
+    match playback.nav_tx.try_send(NavAction::TransitionToNext) {
+        Ok(()) => {
+            MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+            Ok(true)
+        }
+        Err(error) => {
+            MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
+            NAV_REQUESTED_MS.store(0, Ordering::Relaxed);
+            match error {
+                TrySendError::Full(_) => Ok(false),
+                TrySendError::Disconnected(_) => {
+                    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                    Err("navigation channel disconnected".into())
+                }
+            }
+        }
+    }
+}
+
 fn nav_origin(marked_ms: u64, now_ms: u64) -> Origin {
     if marked_ms != 0 && now_ms.saturating_sub(marked_ms) <= NAV_MARK_TTL.as_millis() as u64 {
         Origin::Manual
@@ -1942,24 +1893,33 @@ mod nav_origin_tests {
     }
 
     #[test]
+    fn current_index_releases_next_without_a_transition_event() {
+        assert!(!manual_next_completed(7, Some(7), false));
+        assert!(manual_next_completed(7, Some(8), false));
+        assert!(manual_next_completed(7, None, true));
+    }
+
+    #[test]
+    fn analysis_yields_for_a_sent_next_even_after_attribution_mark_expires() {
+        let ttl_ms = NAV_MARK_TTL.as_millis() as u64;
+        assert_eq!(nav_origin(1_000, 1_000 + ttl_ms + 1), Origin::Automatic);
+        assert!(manual_next_owns_analysis(false, true));
+        assert!(manual_next_owns_analysis(true, false));
+        assert!(!manual_next_owns_analysis(false, false));
+    }
+
+    #[test]
     fn a_mark_exactly_at_the_ttl_boundary_is_still_manual() {
         let ttl_ms = NAV_MARK_TTL.as_millis() as u64;
         assert_eq!(nav_origin(1_000, 1_000 + ttl_ms), Origin::Manual);
     }
 }
 
-/// Consumes the current nav mark (if any and still fresh) and reports what
-/// origin the transition it is being asked about should be attributed to.
-/// Consuming rather than peeking is what keeps a second, unrelated
-/// `TransitionStarted` shortly after a skip from also being blamed on it.
 fn resolve_nav_origin() -> Origin {
     let marked = NAV_REQUESTED_MS.swap(0, Ordering::Relaxed);
     nav_origin(marked, now_ms())
 }
 
-/// Basename only: title fallback in [`session_metadata_for`] when tags are
-/// missing. Not used for anything that needs to identify a track uniquely —
-/// use [`path_str`] for that.
 fn file_name_str(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
@@ -1967,14 +1927,10 @@ fn file_name_str(path: &Path) -> String {
         .to_string()
 }
 
-/// UI-facing key for a track. Must stay in sync with `TrackRow::path` /
-/// `QueueSnapshot`'s `to_string_lossy().into_owned()`, since the frontend
-/// treats the two as the same map key.
 fn path_str(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Raw embedded tags cached per path (probe once; sync/pause must not reopen).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CachedTags {
     title: Option<String>,
@@ -1984,10 +1940,6 @@ struct CachedTags {
 static TAG_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedTags>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Resolve MediaSession title/artist from optional `now` path + cached tags.
-///
-/// Blank (whitespace-only) tags are treated as absent. When `now` is set but
-/// title is missing, falls back to [`file_name_str`]; artist falls back to `""`.
 fn session_metadata_for(now: Option<&Path>, tags: &CachedTags) -> (String, String) {
     let Some(path) = now else {
         return ("funkot-player".to_string(), String::new());
@@ -2014,8 +1966,6 @@ fn probe_tags_inner(path: &Path) -> Result<CachedTags, String> {
     Ok(CachedTags { title, artist })
 }
 
-/// Path-keyed tag cache. Successful probes (including "no tags") are stored;
-/// I/O / probe errors are not, so a transient open failure can retry.
 fn cached_tags_for(path: &Path) -> CachedTags {
     {
         let cache = TAG_CACHE.lock().unwrap();
@@ -2038,35 +1988,7 @@ fn cached_tags_for(path: &Path) -> CachedTags {
     }
 }
 
-/// Last resolved `(now path, title, artist)` so `currentTitle` / `currentArtist`
-/// JNI see one consistent snapshot even when Kotlin calls them back-to-back.
-static LAST_SESSION_META: Mutex<(Option<PathBuf>, String, String)> =
-    Mutex::new((None, String::new(), String::new()));
-
-/// Current MediaSession title/artist from `NOW.now` (+ path-cached tags).
-fn session_metadata() -> (String, String) {
-    let now = NOW.lock().unwrap().now.clone();
-    {
-        let last = LAST_SESSION_META.lock().unwrap();
-        if last.0 == now {
-            return (last.1.clone(), last.2.clone());
-        }
-    }
-    let meta = match now.as_ref() {
-        None => session_metadata_for(None, &CachedTags::default()),
-        Some(path) => {
-            let tags = cached_tags_for(path);
-            session_metadata_for(Some(path.as_path()), &tags)
-        }
-    };
-    *LAST_SESSION_META.lock().unwrap() = (now, meta.0.clone(), meta.1.clone());
-    meta
-}
-
-/// Snapshot for the optional local current-track HTTP API. It copies the
-/// event-thread state, probes tags without holding `NOW`, then verifies that
-/// the same main track remains current before exposing it.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     let (path, auditioning) = {
         let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2076,8 +1998,6 @@ fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     if auditioning { return current_track_http::CurrentTrackSnapshot::empty(); }
     let tags = cached_tags_for(&path);
     let metadata = session_metadata_for(Some(path.as_path()), &tags);
-    // Sample the public state after metadata I/O. A later transition is
-    // naturally reflected by the next request; no audio lock is needed.
     let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if now.now.as_ref() != Some(&path) {
         return current_track_http::CurrentTrackSnapshot::empty();
@@ -2090,17 +2010,37 @@ fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     )
 }
 
-/// Used by the Android `currentTitle` JNI entry; desktop builds only exercise
-/// [`session_metadata_for`] in unit tests.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn notification_title() -> String {
-    session_metadata().0
+#[cfg(target_os = "android")]
+#[derive(serde::Serialize)]
+struct NotificationTrack {
+    title: String,
+    artist: String,
+    target: Option<playlist_service::TrackTarget>,
+    favorite: bool,
 }
 
-/// Used by the Android `currentArtist` JNI entry.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn notification_artist() -> String {
-    session_metadata().1
+#[cfg(target_os = "android")]
+fn notification_track() -> NotificationTrack {
+    let path = NOW.lock().unwrap_or_else(|e| e.into_inner()).now.clone();
+    let (title, artist) = match path.as_deref() {
+        Some(path) => session_metadata_for(Some(path), &cached_tags_for(path)),
+        None => session_metadata_for(None, &CachedTags::default()),
+    };
+    let target = path.and_then(|path| {
+        let hash = DATA_DIR
+            .get()
+            .and_then(|dir| store_cache::content_hash(dir, &path).ok())
+            .or_else(|| funkot_core::cache::content_hash(&path).ok())?;
+        Some(playlist_service::TrackTarget {
+            path: path.to_string_lossy().into_owned(), expected_hash: Some(hash),
+        })
+    });
+    let favorite = target.as_ref().and_then(|track| track.expected_hash.as_ref()).is_some_and(|hash| {
+        playlist_service::existing().is_some_and(|service| {
+            service.lock().unwrap_or_else(|e| e.into_inner()).is_favorite(hash)
+        })
+    });
+    NotificationTrack { title, artist, target, favorite }
 }
 
 #[cfg(test)]
@@ -2155,7 +2095,6 @@ mod session_metadata_tests {
         );
     }
 
-    /// S2 regression: no tags → file name title, empty artist.
     #[test]
     fn untagged_uses_file_name() {
         assert_eq!(
@@ -2165,24 +2104,10 @@ mod session_metadata_tests {
     }
 }
 
-/// Drains the audio thread's event channel and folds it into [`NOW`]. Its own
-/// thread rather than the UI's 500ms poll (`player_state`): Android suspends
-/// the WebView's JS timers once the screen turns off, which is exactly the
-/// "still playing, screen off" case this app exists for, so draining from
-/// there would let events pile up past the channel's capacity instead of
-/// just arriving late.
-/// Drop audition-tagged events that arrive after [`resume_autodj`] cleared
-/// [`AUDITIONING`]. Pure so the stale-after-resume rule is unit-testable.
 fn is_stale_audition_event(audition: bool, auditioning: bool) -> bool {
     audition && !auditioning
 }
 
-/// Lock [`NOW`], unless this event is a stale audition event.
-///
-/// The [`AUDITIONING`] read has to happen *under* the `NOW` lock rather than
-/// before it: `resume_autodj` clears the flag and restores parked titles while
-/// holding this same lock, so a check made outside can pass, block on the
-/// lock, and write the audition's titles over the restored ones.
 fn lock_now_unless_stale(audition: bool) -> Option<std::sync::MutexGuard<'static, NowTracker>> {
     let now = NOW.lock().unwrap();
     if is_stale_audition_event(audition, AUDITIONING.load(Ordering::Relaxed)) {
@@ -2191,92 +2116,23 @@ fn lock_now_unless_stale(audition: bool) -> Option<std::sync::MutexGuard<'static
     Some(now)
 }
 
-/// Drops everything in `SESSION.in_flight` before `now` and persists the
-/// result. `now` is `NowTracker::now` right after a change — i.e. what just
-/// became the actively-playing track — so this is "forget everything that
-/// finished playing before it", leaving `now` itself (still playing, or at
-/// least still owed to the listener if this is a reserved-but-not-started
-/// entry) and anything reserved after it in place.
-///
-/// A no-op, on purpose, when `now` is `None` or is not found in `in_flight`:
-/// `None` means nothing changed worth retiring over, and "not found" can
-/// happen (the very first `TrackStarted` of a run races `on_reserved`'s own
-/// push over the loader thread and the events thread — either can land
-/// first) without meaning anything is wrong, so guessing at a retirement
-/// here would risk dropping an entry that is still genuinely in flight.
-///
-/// Must never be called for an audition event (`audition == true`): an
-/// audition's `now` is a title swapped into the same [`NOW`] tracker for the
-/// audition's own two tracks (see `install_audition`/`resume_autodj`), not
-/// anything that ever went through `HostSource`/`in_flight` — retiring
-/// against it would either no-op (the common case) or, on an unlucky path
-/// collision, discard real main-queue session state for a track the
-/// audition never actually played to completion.
-/// Returns how `now` reached the queue, read off `in_flight[0]` — which is
-/// `now` itself once the retirement above has run — while the session lock is
-/// still held. `None` when nothing was retired, which is the same "not found"
-/// case documented above and is the honest answer rather than a guess.
-fn retire_in_flight_up_to(now: Option<&Path>) -> Option<QueueOrigin> {
-    let now = now?;
-    let origin;
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let pos = session
-            .in_flight
-            .iter()
-            .position(|item| item.path.as_path() == now)?;
-        session.in_flight.drain(..pos);
-        origin = session.in_flight.first().map(|item| item.origin);
-    }
-    persist_session();
-    origin
+pub(crate) fn retire_started_in_flight_in_memory(item: &QueueItem) {
+    let mut session = SESSION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store::retire_revoked(&mut session.in_flight, item);
 }
 
-/// As [`retire_in_flight_up_to`], for a completed transition: the incoming
-/// track is at `in_flight[0]` once `retire_transition` has drained to it.
-fn retire_in_flight_transition(from: &Path, to: &Path) -> Option<QueueOrigin> {
-    let origin;
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        origin = store::retire_transition(&mut session.in_flight, from, to)
-            .and_then(|_| session.in_flight.first().map(|item| item.origin));
-    }
+fn retire_started_in_flight(item: &QueueItem) {
+    retire_started_in_flight_in_memory(item);
     persist_session();
-    origin
 }
 
-/// Heard = this path just became `NowTracker::now`. No duration threshold
-/// (labeling skips too fast for one). Audition is not heard.
-///
-/// Writes both halves of play history: the per-track aggregate
-/// (`history.json`, "how often and when last") and one line on the
-/// chronological log (`play-log.jsonl`, "in what order"). The aggregate cannot
-/// answer the second question — a replay overwrites its timestamp — so the two
-/// are not redundant.
-///
-/// Order matters. The log append is best-effort and must never stop the
-/// history save: new-arrival detection is defined as "hash absent from
-/// `history.json`" (`store::extract_new_arrivals`), so a failed append that
-/// aborted the save would leave a track that has just played still badged NEW.
-/// `HISTORY_REVISION` is still bumped only on a successful history save.
-///
-/// `origin` is how the track reached the queue, captured by the retire helpers
-/// while they held the session lock. Nothing displays it yet; it is recorded
-/// from the start because it is the one field that cannot be reconstructed
-/// afterwards — once a play has happened, how it was chosen is gone.
 fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
     let Some(data_dir) = DATA_DIR.get() else {
         log::warn!("record_heard: DATA_DIR not resolved yet");
         return;
     };
-    // Hash outside SAVE_LOCK (same as gated_non_funkot): index is read-only
-    // here — never save. Persist of hash-index is `refresh_library` only.
-    // `store_cache` answers from the parsed index instead of re-reading the
-    // whole file for one lookup on every track change.
     let hash = match store_cache::content_hash(data_dir, path) {
         Ok(h) => h,
         Err(e) => {
@@ -2296,9 +2152,6 @@ fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
     if let Err(e) = store::append_play_log(data_dir, &entry) {
         log::warn!("cannot append play log: {e}");
     } else if store::play_log_needs_compaction(data_dir, store::PLAY_LOG_COMPACT_BYTES) {
-        // Under the lock this call already holds, on the events thread,
-        // between two tracks: the one place a rewrite cannot race an append
-        // and the only thread where a few milliseconds are free.
         if let Err(e) = store::compact_play_log(data_dir, store::PLAY_LOG_MAX_ENTRIES) {
             log::warn!("cannot compact play log: {e}");
         }
@@ -2315,86 +2168,131 @@ fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
     }
 }
 
+fn log_manual_plan(render: &Mutex<RenderState>) {
+    let plan = {
+        let render = render.lock().unwrap_or_else(|e| e.into_inner());
+        render.engine.last_manual_plan_diagnostic()
+    };
+    if let Some(plan) = plan {
+        log::info!("manual next plan: reason={}, simple={}, entry={}, start={}",
+            plan.reason, plan.simple, plan.entry, plan.start);
+    } else {
+        log::info!("manual next plan: no local plan (head-only or direct navigation)");
+    }
+}
+
+fn startup_fallback_ready(failed: &mut Option<usize>, event: &EngineEvent) -> bool {
+    match event {
+        EngineEvent::TrackFailed { index, .. } => {
+            *failed = Some(*index);
+            false
+        }
+        EngineEvent::TrackStarted { index, .. } => failed.is_some_and(|old| old != *index),
+        EngineEvent::Finished => true,
+        _ => false,
+    }
+}
+
+#[test]
+fn failed_first_track_keeps_bulk_work_waiting_until_replacement_starts() {
+    let mut failed = None;
+    let started = |index| EngineEvent::TrackStarted { index, path: PathBuf::new(), entry_frame_out: 0 };
+    assert!(!startup_fallback_ready(&mut failed, &started(0)));
+    assert!(!startup_fallback_ready(&mut failed, &EngineEvent::TrackFailed {
+        index: 0, path: PathBuf::new(), message: "decode failed".into(),
+    }));
+    assert!(!startup_fallback_ready(&mut failed, &started(0)));
+    assert!(startup_fallback_ready(&mut failed, &started(1)));
+    assert!(startup_fallback_ready(&mut failed, &EngineEvent::Finished));
+}
+
 fn events_thread(rx: Receiver<PlaybackEvent>) {
+    let mut failed_start = None;
     for ev in rx {
+        if let PlaybackEvent::Engine { event, audition: false } = &ev {
+            if FIRST_TRACK_PREPARING.load(Ordering::Relaxed) && startup_fallback_ready(&mut failed_start, event) {
+                FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+            }
+        }
         match ev {
             PlaybackEvent::Engine {
-                event: EngineEvent::TransitionStarted { from, to },
+                event: EngineEvent::TransitionStarted { from, to, entry_frame_out },
                 audition,
             } => {
-                // Origin from the send-time tag, not `AUDITIONING` — a delayed
-                // audition event after resume must not look automatic/manual.
                 let origin = if audition {
                     Origin::Audition
                 } else {
                     resolve_nav_origin()
                 };
-                // Read `MAIN_FRAMES` here, on this thread, rather than
-                // stamping it in the cpal callback and carrying it over the
-                // channel: this keeps the callback's event payload and
-                // `EngineEvent` itself untouched, at the cost of up to one
-                // buffer + one channel hop (a few ms) of staleness. Position
-                // is displayed to the second, so that is not observable.
                 let at_frames = MAIN_FRAMES.load(Ordering::Relaxed);
-                // Only an interrupt fold moves `now`; a plain TransitionStarted
-                // leaves it alone, so sync only when the title would change.
+                if origin == Origin::Manual {
+                    if let Some(playback) = PLAYBACK.get() {
+                        log_manual_plan(&playback.render);
+                    }
+                }
                 let (changed, now_path) = {
                     let Some(mut tracker) = lock_now_unless_stale(audition) else {
                         continue;
                     };
                     let before = tracker.now.clone();
-                    tracker.on_transition_started(from, to, origin, at_frames);
+                    tracker.on_transition_started(from, to, origin, at_frames, entry_frame_out);
                     (tracker.now != before, tracker.now.clone())
                 };
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
-                // Never for an audition event — see `retire_in_flight_up_to`.
                 if changed && !audition {
-                    let origin = retire_in_flight_up_to(now_path.as_deref());
-                    // Interrupt fold assigned `now` — record heard (tracker
-                    // guard already dropped).
+                    let origin = playlist_service::current_queue_origin();
                     if let Some(ref p) = now_path {
                         record_heard(p, origin);
                     }
                 }
             }
             PlaybackEvent::Engine {
-                event: EngineEvent::TrackStarted { path, .. },
+                event: EngineEvent::TrackStarted { index, path, entry_frame_out },
                 audition,
             } => {
-                // See the `MAIN_FRAMES` comment on the TransitionStarted arm
-                // above — same reasoning applies here.
+                let started_origin = if audition { None } else { playlist_service::started(index) };
                 let at_frames = MAIN_FRAMES.load(Ordering::Relaxed);
                 let (changed, now_path) = {
                     let Some(mut tracker) = lock_now_unless_stale(audition) else {
                         continue;
                     };
                     let before = tracker.now.clone();
-                    tracker.on_track_started(path, at_frames);
+                    tracker.on_track_started(path, at_frames, entry_frame_out);
                     (tracker.now != before, tracker.now.clone())
                 };
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
                 if changed && !audition {
-                    let origin = retire_in_flight_up_to(now_path.as_deref());
-                    // `on_track_started` assigned `now` (in_progress was none).
+                    let origin = started_origin;
                     if let Some(ref p) = now_path {
                         record_heard(p, origin);
                     }
                 }
             }
             PlaybackEvent::Engine {
-                event: EngineEvent::TrackFailed { path, message },
-                ..
+                event: EngineEvent::TrackFailed { index, path, message },
+                audition,
             } => {
+                if !audition { playlist_service::failed(index, &message); }
                 log::warn!("track failed: {} ({message})", path.display());
             }
             PlaybackEvent::Engine {
                 event: EngineEvent::Finished,
-                ..
+                audition,
             } => {
+                if !audition {
+                    playlist_service::finished();
+                    if let Some(playback) = PLAYBACK.get() {
+                        persist_pause_state(&playback.paused);
+                    }
+                    service_sync_state();
+                    emit_playback_changed();
+                }
                 log::info!("engine reports finished");
             }
             PlaybackEvent::TransitionEnded { audition } => {
@@ -2408,10 +2306,6 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                     (completed, changed, tracker.now.clone())
                 };
                 let heard = completed.is_some() && !audition;
-                let main_transition = completed
-                    .as_ref()
-                    .filter(|_| !audition)
-                    .map(|(from, to, _)| (from.clone(), to.clone()));
                 if let Some((from, to, origin)) = completed {
                     log::info!(
                         "transition: {} -> {} ({})",
@@ -2422,13 +2316,9 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 }
                 if changed {
                     service_sync_state();
+                    emit_playback_changed();
                 }
-                let origin = main_transition
-                    .map(|(from, to)| retire_in_flight_transition(&from, &to))
-                    .flatten();
-                // Record even when path is unchanged (same-track restart:
-                // `changed` is false but `now = to` was assigned). Skip
-                // no-op TransitionEnded (`completed` is None).
+                let origin = if heard { playlist_service::current_queue_origin() } else { None };
                 if heard {
                     if let Some(ref p) = now_path {
                         record_heard(p, origin);
@@ -2460,18 +2350,51 @@ mod stale_audition_event_tests {
     }
 }
 
-/// Open (or reopen) the default output device at the engine's sample rate.
-///
-/// Looks up `default_output_device` every call so a reconnect after Bluetooth
-/// drop can see the device again. Uses `sample_rate` from Engine creation
-/// (not the device's current default) and stereo / `BufferSize::Default`.
-/// Sample format is f32, matching the first open.
+fn log_playback_diagnostics(sample_rate: u32, snapshot: playback_diagnostics::DiagnosticsSnapshot) {
+    if let Some(upgrade) = snapshot.upgrade {
+        log::info!(
+            "playback diagnostics: sample_rate={sample_rate} render_lock_misses={} render_lock_missed_frames={} preview_wait_frames={} preview_upgrades={} playlist_index={} playhead={} preview_frames={} main_callback_frame={}",
+            snapshot.render_lock_misses,
+            snapshot.render_lock_missed_frames,
+            snapshot.preview_wait_frames,
+            upgrade.count,
+            upgrade.playlist_index,
+            upgrade.playhead,
+            upgrade.preview_frames,
+            upgrade.main_callback_frame,
+        );
+    } else {
+        log::info!(
+            "playback diagnostics: sample_rate={sample_rate} render_lock_misses={} render_lock_missed_frames={} preview_wait_frames={} preview_upgrades=0",
+            snapshot.render_lock_misses,
+            snapshot.render_lock_missed_frames,
+            snapshot.preview_wait_frames,
+        );
+    }
+}
+
+fn output_buffer_sizes() -> &'static [cpal::BufferSize] {
+    #[cfg(target_os = "android")]
+    {
+        &[cpal::BufferSize::Fixed(2048), cpal::BufferSize::Default]
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        &[cpal::BufferSize::Default]
+    }
+}
+
+// Stream setup needs the device, render state, and event endpoints.
+#[allow(clippy::too_many_arguments)]
 fn open_output_stream(
     sample_rate: u32,
     render: Arc<Mutex<RenderState>>,
     paused: Arc<AtomicBool>,
     event_tx: SyncSender<PlaybackEvent>,
+    observation: Arc<engine_observation::EngineObservation>,
+    diagnostics: Arc<playback_diagnostics::PlaybackDiagnostics>,
     err_log: Sender<String>,
+    capture: Option<navigation_capture::CaptureSink>,
 ) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let device = host
@@ -2486,99 +2409,137 @@ fn open_output_stream(
             supported.channels()
         ));
     }
-    let config = cpal::StreamConfig {
-        channels: 2,
-        sample_rate,
-        buffer_size: cpal::BufferSize::Default,
-    };
-    let stream = device
-        .build_output_stream(
+    if let Some(capture) = &capture {
+        let endpoint_id = device
+            .id()
+            .map_err(|e| format!("output device id: {e}"))?
+            .id()
+            .to_owned();
+        capture
+            .open_output_stream(endpoint_id, sample_rate)
+            .map_err(|e| format!("navigation capture output-stream receipt: {e}"))?;
+    }
+    let mut last_err = None;
+    let mut opened = None;
+    for &buffer_size in output_buffer_sizes() {
+        let config = cpal::StreamConfig {
+            channels: 2,
+            sample_rate,
+            buffer_size,
+        };
+        let render = Arc::clone(&render);
+        let paused = Arc::clone(&paused);
+        let event_tx = event_tx.clone();
+        let observation = Arc::clone(&observation);
+        let diagnostics = Arc::clone(&diagnostics);
+        let err_log = err_log.clone();
+        let capture = capture.clone();
+        let mut transport_fade = transport_fade::TransportFade::new(sample_rate);
+        let mut core_diagnostics = playback_diagnostics::CoreDiagnosticsPublisher::new(&diagnostics);
+        let mut first_live_preparation_captured = false;
+        match device.build_output_stream(
             config,
-            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                // First thing, unconditionally: this is the proof the callback is
-                // still alive at all, including while paused. See
-                // `CALLBACK_TICKS` and `CallbackWatch`.
-                CALLBACK_TICKS.fetch_add(1, Ordering::Relaxed);
-                // try_lock: never block the realtime callback on the audio
-                // thread's reopen / drop path (same idea as funkot-cli ClipPlayer).
-                let Ok(mut state) = render.try_lock() else {
-                    out.fill(0.0);
-                    return;
+            output_guard::guarded(sample_rate, move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                let sequence = CALLBACK_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+                let output_frames = (out.len() / 2) as u64;
+                let timestamp = capture.as_ref().map(|_| info.timestamp());
+                let record_capture = |engine_start, engine_end, paused, audition, render_lock_miss, trace_dropped| {
+                    if let (Some(capture), Some(timestamp)) = (&capture, &timestamp) {
+                        capture.record(navigation_capture::CallbackRecord {
+                            sequence, callback_qpc_100ns: (timestamp.callback.as_nanos() / 100) as u64,
+                            playback_qpc_100ns: (timestamp.playback.as_nanos() / 100) as u64,
+                            output_frames, engine_start, engine_end,
+                            paused, audition, render_lock_miss, trace_dropped,
+                        });
+                    }
                 };
-                if paused.load(Ordering::Relaxed) {
-                    out.fill(0.0);
-                    state.stall.reset_silence();
-                    set_phase(Phase::Paused);
+                if navigation_capture::gate_output(capture.as_ref(), out) {
+                    record_capture(None, None, true, false, false, 0);
                     return;
                 }
-                // Audition, when present, owns the callback; main is not
-                // rendered so its playhead stays frozen until resume. Scoped
-                // so the engine borrow ends before `stall` / `was_in_transition`.
-                // Stamp `audition` at send time from this buffer's engine choice.
+                let Ok(mut state) = render.try_lock() else {
+                    record_capture(None, None, paused.load(Ordering::Relaxed), false, true, 0);
+                    diagnostics.record_render_lock_miss((out.len() / 2) as u64);
+                    navigation_capture::silence_device_output(out);
+                    return;
+                };
+                let requested_pause = paused.load(Ordering::Relaxed);
+                if requested_pause && transport_fade.is_silent() {
+                    let frame = state.engine.render_frame();
+                    record_capture(Some(frame), Some(frame), true, state.audition.is_some(), false, state.engine.navigation_trace_dropped() as u64);
+                    navigation_capture::silence_device_output(out);
+                    state.stall.reset_silence();
+                    set_phase(Phase::Paused);
+                    audio_power::set_fade_silent(true);
+                    return;
+                }
                 let audition = state.audition.is_some();
-                let (events, in_transition) = {
+                let engine_start = state.engine.render_frame();
+                let (events, in_transition, render_diagnostics, rendered_silence) = {
                     let engine = match state.audition.as_mut() {
                         Some(aud) => aud,
                         None => &mut state.engine,
                     };
-                    let frames = engine.render(out);
-                    let written = frames * 2;
-                    if written < out.len() {
-                        out[written..].fill(0.0);
-                    }
-                    // Only the main engine advances the playhead `player_state`
-                    // reports as `position_secs` — see `MAIN_FRAMES`'s doc
-                    // comment for why this must not run in the audition branch.
+                    let frames = transport_fade.render(out, requested_pause, |out| engine.render(out));
+                    let rendered_silence = navigation_capture::finalize_rendered_output(capture.as_ref(), out);
                     if !audition {
                         MAIN_FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
-                        // See `NEXT_PREPARED` / `FRAMES_UNTIL_TRANSITION`'s
-                        // doc comments: atomic publish only, no lock, since
-                        // this callback must never block on one.
-                        let next_ready = engine.next_track_path().is_some();
-                        NEXT_PREPARED.store(next_ready, Ordering::Relaxed);
-                        if next_ready {
-                            // First next-slot fill ends the Start→loader yield
-                            // window; analysis may resume. Atomic only.
-                            YIELD_FOR_LOADER.store(false, Ordering::Relaxed);
-                        }
+                        let (next_ready, finished) = publish_next_state(engine);
+                        YIELD_FOR_LOADER.store(!next_ready && !finished, Ordering::Relaxed);
                         FRAMES_UNTIL_TRANSITION.store(
                             engine.frames_until_transition().unwrap_or(u64::MAX),
                             Ordering::Relaxed,
                         );
                     }
-                    // The returned `Vec` drops here, on the audio thread, which
-                    // frees it here too — not just allocates it here.
-                    // `pending_events` already grows and gets collected on every
-                    // transition, so neither the allocation nor this free is
-                    // new work this adds; it is the engine's existing cost, and
-                    // it happens only a few times per transition (a few times a
-                    // minute at most), which is judged cheap enough for the
-                    // callback.
                     let events = engine.poll_events();
-                    // Edge-detects the end of a transition from
-                    // `Engine::transition_frames_into` at buffer boundaries,
-                    // since the engine has no event of its own for "the overlap
-                    // just finished" (see `PlaybackEvent::TransitionEnded`). A
-                    // nav that arrives *during* a transition makes the engine
-                    // abort and immediately start a new one within the same
-                    // `render` call, so this still reads `Some` afterwards and
-                    // the edge for the interrupted transition is never seen
-                    // here — only a second `TransitionStarted` arrives, with no
-                    // `TransitionEnded` in between. That is a deliberate
-                    // consequence of only sampling at buffer boundaries;
-                    // `NowTracker::on_transition_started` is what actually
-                    // copes with it, by folding the interrupted transition into
-                    // the display the moment the second one starts rather than
-                    // waiting for an end edge that will never come.
+                    if !audition {
+                        if let Some(capture) = &capture {
+                            for event in &events {
+                                if let EngineEvent::TrackStarted { index, entry_frame_out, .. } = event {
+                                    capture.source_started(*index, *entry_frame_out, engine_start);
+                                }
+                            }
+                        }
+                    }
                     let in_transition = engine.transition_frames_into().is_some();
-                    (events, in_transition)
+                    let render_diagnostics = (!audition).then(|| engine.render_diagnostics());
+                    (events, in_transition, render_diagnostics, rendered_silence)
                 };
-                // Bit-exact silence is the one signal a host gets that the
-                // engine had nothing prepared for this buffer; see `StallWatch`.
-                let silent = out.iter().all(|s| *s == 0.0);
+                if let Some(render_diagnostics) = render_diagnostics {
+                    if let Some(snapshot) = core_diagnostics.observe(render_diagnostics, || MAIN_FRAMES.load(Ordering::Relaxed), &diagnostics) {
+                        if let Some(capture) = &capture {
+                            capture.preview_upgrade(snapshot, sequence);
+                        }
+                    }
+                }
+                if !audition && !first_live_preparation_captured && state.engine.is_first_live_full_ready() {
+                    FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                    if let Some(capture) = &capture {
+                        if let Some(observation) = state.engine.first_live_replay_observation() {
+                            capture.first_live_preparation(observation, sequence);
+                        }
+                    }
+                    first_live_preparation_captured = true;
+                }
+                record_capture(Some(engine_start), Some(state.engine.render_frame()), requested_pause,
+                    audition, false, state.engine.navigation_trace_dropped() as u64);
+                if !audition {
+                    observation.publish(state.engine.current_index(), state.engine.is_finished());
+                }
+                let silent = rendered_silence;
                 let total_frames = (out.len() / 2) as u64;
-                let phase = state.stall.observe(total_frames, silent);
+                let phase = if !audition && state.engine.is_finished() {
+                    paused.store(true, Ordering::Relaxed);
+                    transport_fade.silence();
+                    Phase::Paused
+                } else if requested_pause {
+                    state.stall.reset_silence();
+                    Phase::Paused
+                } else { state.stall.observe(total_frames, silent) };
                 set_phase(phase);
+                audio_power::set_fade_silent(
+                    paused.load(Ordering::Relaxed) && transport_fade.is_silent(),
+                );
 
                 for ev in events {
                     if event_tx
@@ -2591,16 +2552,16 @@ fn open_output_stream(
                         EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                if state.was_in_transition && !in_transition {
-                    if event_tx
+                if state.was_in_transition
+                    && !in_transition
+                    && event_tx
                         .try_send(PlaybackEvent::TransitionEnded { audition })
                         .is_err()
-                    {
-                        EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-                    }
+                {
+                    EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
                 }
                 state.was_in_transition = in_transition;
-            },
+            }),
             move |e| {
                 let m = format!("stream error: {e}");
                 log::error!("{m}");
@@ -2608,14 +2569,34 @@ fn open_output_stream(
                 STREAM_ERROR_SEEN.store(true, Ordering::Relaxed);
             },
             None,
+        ) {
+            Ok(stream) => {
+                log::info!("output stream opened: {sample_rate} Hz, buffer={buffer_size:?}");
+                opened = Some(stream);
+                break;
+            }
+            Err(e) => {
+                log::warn!("build_output_stream ({buffer_size:?}): {e}");
+                last_err = Some(e);
+            }
+        }
+    }
+    let stream = opened.ok_or_else(|| {
+        format!(
+            "build_output_stream: {}",
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "no supported buffer size".into())
         )
-        .map_err(|e| format!("build_output_stream: {e}"))?;
+    })?;
     stream
         .play()
         .map_err(|e| format!("stream.play: {e}"))?;
     Ok(stream)
 }
 
+// Pass the audio thread its launch inputs and shared state explicitly.
+#[allow(clippy::too_many_arguments)]
 fn audio_thread(
     paths: Vec<PathBuf>,
     cache_dir: PathBuf,
@@ -2623,14 +2604,7 @@ fn audio_thread(
     log: Sender<String>,
     queue: SharedQueue,
     initial_paused: bool,
-    // Where `DrainPolicy::ContinueFolder` resumes folder cycling — see
-    // `store::restored_folder_pos`. Computed by `start_impl` (before `paths`
-    // moves in here) rather than here, since the restored session's
-    // `in_flight` it depends on lives there.
     folder_pos: usize,
-    // Already gated by `effective_labeling_mode` in `start_impl`. Fixed for
-    // the life of this `Engine` — there is no live switch (see
-    // `EngineOptions::head_only_secs`); changing it requires a restart.
     labeling_mode: bool,
 ) {
     macro_rules! say {
@@ -2648,7 +2622,6 @@ fn audio_thread(
             return;
         }
     };
-    // cpal 0.18: Device is Display; there is no name() -> Result any more.
     say!("device: {device}");
 
     let supported = match device.default_output_config() {
@@ -2659,7 +2632,6 @@ fn audio_thread(
             return;
         }
     };
-    // cpal 0.18: SampleRate/ChannelCount are plain u32/u16 aliases, not newtypes.
     say!(
         "config: {} ch, {} Hz, {:?}",
         supported.channels(),
@@ -2673,38 +2645,28 @@ fn audio_thread(
         return;
     }
 
-    // Fixed for the life of this Engine; reopen uses the same rate even if the
-    // device's default sample rate has changed in the meantime.
     let sample_rate = supported.sample_rate();
 
-    let mut options = EngineOptions::default();
-    options.output_sample_rate = sample_rate;
-    // Kept apart from `options.cache_dir` (which takes ownership below): the
-    // C-3 loader-status log needs to hash and look up the cache itself, on
-    // this same thread, to say whether the track `HostSource::next` just
-    // reserved was already analyzed.
     let cache_dir_for_log = cache_dir.clone();
-    options.cache_dir = cache_dir;
-    options.head_only_secs = labeling_mode.then_some(LABELING_HEAD_SECS);
+    let playlist_cache = cache_dir_for_log.clone();
+    let capture_requested = std::env::var_os("FUNKOT_NAVIGATION_CAPTURE_DIR").is_some();
+    let options = EngineOptions {
+        output_sample_rate: sample_rate,
+        cache_dir,
+        head_only_secs: labeling_mode.then_some(LABELING_HEAD_SECS),
+        capture_first_live_provenance: capture_requested,
+        ..Default::default()
+    };
 
-    // `options.loop_playlist` is not set here: `Engine::new_with_source`
-    // never reads it (only `Engine::new`'s internal `PlaylistSource` does).
-    // Looping once the host-managed queue drains is instead the job of
-    // `DrainPolicy::ContinueFolder`, passed to `HostSource` below.
-    //
-    // Playing a track is the one way the pending queue shrinks without a
-    // command running, so the source persists it too. Doing it here rather
-    // than from `queue_state` is what makes it survive backgrounding: that
-    // command only runs while the webview is polling, and the whole point of
-    // this app is to keep playing with the screen off.
-    let queue_dir = data_dir.clone();
-    let cache_dir_for_skip = cache_dir_for_log.clone();
-    let data_dir_for_skip = data_dir.clone();
-    // Cloned before `queue` moves into `HostSource::new` below: the
-    // `on_pending_consumed` closure needs its own handle so it can re-read
-    // the queue under `SAVE_LOCK` (see the closure body).
-    let queue_for_save = Arc::clone(&queue);
     let queue_for_priority = Arc::clone(&queue);
+    let queue_for_reserved = Arc::clone(&queue);
+    let reserved_dir = data_dir.clone();
+    let folder_gate_cache = cache_dir_for_log.clone();
+    let folder_gate_data = data_dir.clone();
+    let capture_inputs: Vec<PathBuf> = if capture_requested {
+        paths.iter().cloned().chain(queue::snapshot(&queue).into_iter().map(|item| item.path))
+            .collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    } else { Vec::new() };
     let source = HostSource::new(
         queue,
         DrainPolicy::ContinueFolder {
@@ -2713,45 +2675,15 @@ fn audio_thread(
         },
     )
         .skip_folder_entry(Box::new(move |path| {
-            if ALLOW_NON_FUNKOT.load(Ordering::Relaxed) {
-                return false;
-            }
-            gated_non_funkot(path, &cache_dir_for_skip, &data_dir_for_skip)
-        }))
-        .on_pending_consumed(Box::new(move |_pending| {
-            // Ignore the slice this observer is handed — it is a snapshot
-            // `HostSource::next` took *after releasing the queue lock*
-            // (see its own doc comment), so by the time this closure runs
-            // it can already be stale. This observer only needs the fact
-            // that a pop happened; it re-reads the queue itself, under
-            // `SAVE_LOCK`, so the value it writes is exactly as fresh as
-            // what a command's `persist_queue` would write, not whatever
-            // `pending` happened to look like at pop time.
-            //
-            // That staleness is not hypothetical: `reorder`/`dequeue` can
-            // now revoke `reserved` and hand it back to `pending` (see
-            // `queue::edit_displayed`), which frees the loader permit this
-            // very `next()` call was waiting on. So a command can run,
-            // read+write the queue, and finish *before* this closure gets
-            // around to taking `SAVE_LOCK` with the older slice it captured
-            // at pop time — e.g. loader pops leaving `[b, c]`, the listener
-            // deletes `b` (command writes `[c]`), and only then does this
-            // closure take `SAVE_LOCK` and (if it still wrote `[b, c]`)
-            // resurrect the just-deleted `b`. Re-reading under the lock
-            // instead of trusting the captured slice is what rules that
-            // out: whichever of this closure or a command's `persist_queue`
-            // takes `SAVE_LOCK` second simply re-reads the queue fresh and
-            // overwrites the file with the (correct) latest state.
-            let _saving = SAVE_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let pending: VecDeque<QueueItem> = queue::snapshot(&queue_for_save).into_iter().collect();
-            if let Err(e) = store::save_queue(&queue_dir, &pending) {
-                log::warn!("save_queue({}): {e}", queue_dir.display());
-            }
+            admit_playback_path(
+                path,
+                &folder_gate_cache,
+                &folder_gate_data,
+                ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
+            ) == PlaybackAdmission::Rejected
         }))
         .on_reserved(Box::new(move |item| {
-            let analysis = funkot_core::cache::content_hash(&item.path)
+            let analysis = store_cache::content_hash(&reserved_dir, &item.path)
                 .ok()
                 .and_then(|h| analyzed_cache_entry(&cache_dir_for_log, &h))
                 .is_some();
@@ -2764,26 +2696,36 @@ fn audio_thread(
                 "loader: preparing {} (analysis: {analysis})",
                 item.path.display()
             );
-            // Record this as in-flight the moment it leaves `pending` (or
-            // the folder-drain fallback), so a process death before it ever
-            // finishes playing does not lose it — see `store::Session` and
-            // `store::restored_pending`. Uses `DATA_DIR` (not `queue_dir`,
-            // moved into the `on_pending_consumed` closure above and no
-            // longer available here) — `start_impl` sets it before spawning
-            // this thread, so it is always populated by the time the loader
-            // makes its first call.
+            let _saving = SAVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut session = SESSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let pending: VecDeque<QueueItem> = queue::pending_snapshot(&queue_for_reserved)
+                .into_iter()
+                .collect();
+            if queue::reserved_item(&queue_for_reserved)
+                .is_some_and(|reserved| reserved.entry_id == item.entry_id)
             {
-                let mut session = SESSION
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 session.in_flight.push(item.clone());
+                if let Err(e) = store::save_queue_and_session(&reserved_dir, &pending, &session) {
+                    log::warn!("save_queue_and_session({}): {e}", reserved_dir.display());
+                }
+            } else if item.origin == QueueOrigin::Automatic {
+                if let Err(e) = store::save_queue(&reserved_dir, &pending) {
+                    log::warn!("save_queue({}): {e}", reserved_dir.display());
+                }
             }
-            persist_session();
         }))
         .on_folder_pos(Box::new(|pos| {
             FOLDER_POS.store(pos, Ordering::Relaxed);
         }));
-    let mut engine = match Engine::new_with_source(options, Box::new(source)) {
+    let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
+    let source = playlist_service::configure(&source_owner, source);
+    let capture_options = options.clone();
+    let create_engine = if labeling_mode || capture_requested {
+        Engine::new_with_source
+    } else {
+        Engine::new_forward_only
+    };
+    let mut engine = match create_engine(options, Box::new(source)) {
         Ok(e) => e,
         Err(e) => {
             say!("FAIL: Engine::new_with_source: {e}");
@@ -2791,16 +2733,20 @@ fn audio_thread(
             return;
         }
     };
-    // Never block in the audio callback.
     engine.set_realtime(true);
+    let capture = match navigation_capture::start(&mut engine, &capture_options, &capture_inputs) {
+        Ok(capture) => capture,
+        Err(error) => {
+            say!("FAIL: navigation capture preflight: {error}");
+            set_phase(Phase::Failed);
+            return;
+        }
+    };
     say!("engine created");
 
-    // Grab the nav sender before `engine` moves into `RenderState`, and publish
-    // it with `render` / `paused` for Tauri commands and the notification's
-    // JNI callback. Cold-start audition sets `initial_paused` so the main
-    // engine never becomes audible before the audition engine is installed.
     let paused = Arc::new(AtomicBool::new(initial_paused));
     let nav_tx = engine.nav_sender();
+    let observation = Arc::new(engine_observation::EngineObservation::new(engine.current_index(), engine.is_finished()));
     let render = Arc::new(Mutex::new(RenderState {
         engine,
         audition: None,
@@ -2811,6 +2757,7 @@ fn audio_thread(
         paused: Arc::clone(&paused),
         nav_tx,
         render: Arc::clone(&render),
+        observation: Arc::clone(&observation),
         sample_rate,
     });
 
@@ -2830,6 +2777,14 @@ fn audio_thread(
     // callback. It is not the same "touches no lock at all" guarantee the
     // rest of the callback holds to; it is a bet that this particular,
     // rare, uncontended lock is fine.
+    let diagnostics = Arc::new(playback_diagnostics::PlaybackDiagnostics::new());
+    let mut diagnostics_seen = playback_diagnostics::DiagnosticsSnapshot {
+        render_lock_misses: 0,
+        render_lock_missed_frames: 0,
+        preview_wait_frames: 0,
+        upgrade: None,
+    };
+    log_playback_diagnostics(sample_rate, diagnostics_seen);
     let (event_tx, event_rx) = mpsc::sync_channel::<PlaybackEvent>(64);
     if let Err(e) = std::thread::Builder::new()
         .name("funkot-events".into())
@@ -2843,7 +2798,10 @@ fn audio_thread(
         Arc::clone(&render),
         Arc::clone(&paused),
         event_tx.clone(),
+        Arc::clone(&observation),
+        Arc::clone(&diagnostics),
         log.clone(),
+        capture.clone(),
     ) {
         Ok(s) => Some(s),
         Err(e) => {
@@ -2854,81 +2812,57 @@ fn audio_thread(
     };
     say!("PLAYING");
 
-    // Hold the stream alive — it dies with this thread — and, while we are
-    // here anyway, keep a log of when the output went quiet. `StallWatch`
-    // works this out inside the cpal callback but must not do the logging
-    // there; this thread has nothing else to do and can block freely.
-    //
-    // The pair of lines this writes is what identifies a stall after the
-    // fact: read together with the "loader: preparing X (analysis: …)" line
-    // above it, logcat says both that playback starved and what the loader
-    // was busy with at the time.
-    //
-    // When the callback is lost, this loop drops the stream, clears
-    // `STREAM_ERROR_SEEN`, and retries `open_output_stream` after
-    // `REOPEN_COOLDOWN` until the device returns. Engine / queue / playhead
-    // stay in `RenderState`.
     let mut stalled_since: Option<Instant> = None;
-    // Last value seen from `EVENTS_DROPPED`, so the warning below reports
-    // only the increase since the last check rather than the running total
-    // every second.
     let mut events_dropped_seen = 0u64;
-    // See `CallbackWatch`. Seeded from the current tick count rather than 0
-    // so the first `observe` a second from now compares against a callback
-    // that has actually had a chance to run, not a spurious jump from 0.
-    // Recreated after each successful reopen.
     let mut cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
-    // Whether the last watchdog check already reported the callback lost, so
-    // the log line below fires once, on the alive-to-lost edge, and not every
-    // second the callback stays lost.
     let mut reported_lost = false;
     let mut retry_after: Option<Instant> = None;
+    let mut stream_state = audio_power::OutputStreamState::Running;
+    let mut wake_seq = stream_wake().current();
     loop {
-        // A second's granularity on a gap that runs for minutes. Kept coarse
-        // on purpose: this thread lives for the whole listening session, and
-        // the rest of the app goes out of its way not to wake a phone up for
-        // no reason.
-        std::thread::sleep(Duration::from_secs(1));
+        let wait_dur = match stream_state {
+            audio_power::OutputStreamState::Running => Duration::from_secs(1),
+            audio_power::OutputStreamState::SuspendedPaused => Duration::from_secs(60),
+        };
+        stream_wake().wait_since(wake_seq, wait_dur);
+        wake_seq = stream_wake().current();
 
-        let request = MANUAL_PRIORITY_REQUEST.load(Ordering::Acquire);
-        if request != 0 && try_prioritize_manual(&queue_for_priority, request) {
-            let _saving = SAVE_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let pending: VecDeque<QueueItem> =
-                queue::snapshot(&queue_for_priority).into_iter().collect();
-            if let Err(e) = store::save_queue(&data_dir, &pending) {
-                log::warn!("save_queue({}): {e}", data_dir.display());
-            }
-            drop(_saving);
-            persist_session();
+        if let Some(service) = playlist_service::existing() {
+            playlist_service::retry_manual_priority(&service, PLAYBACK.get());
         }
 
-        // No open stream: stay Disconnected and retry reopen on the cooldown.
-        // Do not set `Failed` — that is for the initial setup path only.
+        if let Some(snapshot) = diagnostics.read() {
+            if snapshot != diagnostics_seen {
+                log_playback_diagnostics(sample_rate, snapshot);
+                diagnostics_seen = snapshot;
+            }
+        }
+
         if stream.is_none() {
             set_phase(Phase::Disconnected);
             let ready = retry_after
                 .map(|t| Instant::now() >= t)
                 .unwrap_or(true);
             if ready {
-                // Reset silence *before* `play()` so the first buffers of the
-                // new stream cannot observe a stale `silent_frames` count.
-                // Safe: no callback is running while `stream` is `None`.
                 if let Ok(mut state) = render.lock() {
                     state.stall.reset_silence();
                 }
+                audio_power::set_fade_silent(false);
                 match open_output_stream(
                     sample_rate,
                     Arc::clone(&render),
                     Arc::clone(&paused),
                     event_tx.clone(),
+                    Arc::clone(&observation),
+                    Arc::clone(&diagnostics),
                     log.clone(),
+                    capture.clone(),
                 ) {
                     Ok(s) => {
                         cb_watch =
                             CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
                         stream = Some(s);
+                        stream_state = audio_power::OutputStreamState::Running;
                         reported_lost = false;
                         retry_after = None;
                         say!("output device reopened");
@@ -2950,18 +2884,52 @@ fn audio_thread(
             continue;
         }
 
-        // The callback check comes first because it decides how to read PHASE
-        // below: once the callback is gone, PHASE is whatever this loop last
-        // wrote, not a report from the engine.
-        let lost = cb_watch.observe(
-            CALLBACK_TICKS.load(Ordering::Relaxed),
-            STREAM_ERROR_SEEN.load(Ordering::Relaxed),
+        let want_suspend = audio_power::should_suspend_stream(
+            paused.load(Ordering::Relaxed),
+            audio_power::is_fade_silent(),
+            AUDITIONING.load(Ordering::Relaxed),
+            AUDITION_PREPARING.load(Ordering::Relaxed),
+            capture.is_some(),
         );
-        // Skipped entirely while the callback is lost. `Disconnected` is not
-        // `Stalled`, so leaving this to run would read the phase this loop
-        // itself just wrote as "no longer stalled" and log a resume that never
-        // happened — directly on top of the disconnect it is meant to help
-        // diagnose.
+        let mut resume_failed = false;
+        if stream_state == audio_power::OutputStreamState::Running && want_suspend {
+            if let Some(s) = stream.as_ref() {
+                match s.pause() {
+                    Ok(()) => {
+                        stream_state = audio_power::OutputStreamState::SuspendedPaused;
+                        stalled_since = None;
+                        log::info!("output stream paused while idle");
+                    }
+                    Err(e) => log::warn!("stream.pause: {e}"),
+                }
+            }
+        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused && !want_suspend {
+            if let Some(s) = stream.as_ref() {
+                match s.play() {
+                    Ok(()) => {
+                        stream_state = audio_power::OutputStreamState::Running;
+                        cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+                        stalled_since = None;
+                        log::info!("output stream resumed");
+                    }
+                    Err(e) => {
+                        log::warn!("stream.play (resume): {e}");
+                        resume_failed = true;
+                    }
+                }
+            }
+        }
+
+        let lost = if resume_failed {
+            true
+        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused {
+            STREAM_ERROR_SEEN.load(Ordering::Relaxed)
+        } else {
+            cb_watch.observe(
+                CALLBACK_TICKS.load(Ordering::Relaxed),
+                STREAM_ERROR_SEEN.load(Ordering::Relaxed),
+            )
+        };
         if !lost {
             match (get_phase() == Phase::Stalled, stalled_since) {
                 (true, None) => {
@@ -2975,10 +2943,6 @@ fn audio_thread(
                 _ => {}
             }
         }
-        // Capacity 64 should never fill under normal use; an increase here
-        // means a transition edge — and therefore a potential ⚑ flag — was
-        // lost, which is worth knowing about even though nothing can be done
-        // about it after the fact.
         let dropped = EVENTS_DROPPED.load(Ordering::Relaxed);
         if dropped > events_dropped_seen {
             log::warn!(
@@ -2987,10 +2951,6 @@ fn audio_thread(
             );
             events_dropped_seen = dropped;
         }
-        // Callback gone (or error while stuck): close the stream and retry
-        // reopen after cooldown. PHASE stays `Disconnected` until the data
-        // callback's `set_phase` overwrites it — this loop must not write
-        // `Playing` on a successful reopen.
         if lost {
             set_phase(Phase::Disconnected);
             if !reported_lost {
@@ -3002,10 +2962,9 @@ fn audio_thread(
             // Drop *before* clearing the flag: stream drop joins cpal's worker
             // so the error callback finishes first.
             drop(stream.take());
+            stream_state = audio_power::OutputStreamState::Running;
+            audio_power::set_fade_silent(false);
             STREAM_ERROR_SEEN.store(false, Ordering::Relaxed);
-            // Do not carry a pre-disconnect stall across reopen — otherwise the
-            // next non-stalled buffer logs a silence duration that includes the
-            // time the device was gone.
             stalled_since = None;
             retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
         } else {
@@ -3014,7 +2973,6 @@ fn audio_thread(
     }
 }
 
-/// Whether `path` has one of the extensions the engine can decode.
 fn is_supported_track(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
@@ -3023,41 +2981,13 @@ fn is_supported_track(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// What `take_pending_import` should do with one candidate path found in the
-/// staging dir (`getCacheDir()/funkot-import/`).
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 enum ImportDecision {
-    /// `is_supported_track` does not recognise the extension — count towards
-    /// `ImportResult::skipped`, do not copy.
     Skip,
-    /// Copy the candidate to this path under `music_dir` (already resolved
-    /// past any name collision).
     CopyTo(PathBuf),
 }
 
-/// Decides what to do with one path found in the staging dir, without
-/// touching the filesystem beyond the injected `exists` check (same pattern
-/// as `resolve_music_dir`'s `readable`).
-///
-/// Only `candidate`'s file name is used to build the destination — even if it
-/// carries directory separators or `..` segments (defense in depth:
-/// `Import.kt` already sanitises the display name it copies into the
-/// cache-staged file, but this must not trust that unconditionally) — so the
-/// result can never leave `music_dir`. A `candidate` with no file name at all
-/// (e.g. `..` or `/`) is treated as unsupported.
-///
-/// Strips any leading dots from the stem before building the destination
-/// name: `scan_tracks_into` skips dot-prefixed entries unconditionally, but
-/// `is_supported_track` does not reject a dot-prefixed name (`.hidden.mp3`
-/// still has a recognised `mp3` extension) — without this, such a file would
-/// report as imported (`ImportResult::tracks`) and then never appear in the
-/// library. If stripping leaves nothing before the extension, the candidate
-/// is treated as unsupported.
-///
-/// On a name collision, appends a `" (2)"`, `" (3)"`, … suffix before the
-/// extension, same convention as most desktop file managers, and never
-/// overwrites an existing file.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 fn classify_import(
     candidate: &Path,
@@ -3070,13 +3000,6 @@ fn classify_import(
     let Some(file_name) = candidate.file_name().and_then(|n| n.to_str()) else {
         return ImportDecision::Skip;
     };
-    // Both `unwrap_or_default` fallbacks are unreachable in practice:
-    // `is_supported_track` above only returns `true` once `Path::extension`
-    // already did, and `Path::file_stem` returns `None` under the exact same
-    // condition `extension` does (a name that is only a leading dot, e.g.
-    // `.mp3`) — so once `is_supported_track` holds, both are `Some`. Kept as
-    // fallbacks rather than an `unwrap`/`expect` purely to avoid a panic if
-    // that invariant is ever wrong.
     let stem = Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -3104,16 +3027,10 @@ fn classify_import(
     }
 }
 
-/// Copies `src` into `music_dir` at `dest` atomically, through injected
-/// `copy` / `rename` / `remove_tmp` operations so the failure path (the temp
-/// file cleaned up, not left behind) is testable without touching the
-/// filesystem — same pattern as `classify_import`'s `exists`. The real
-/// [`copy_atomic`] is this wired to `std::fs`.
-///
-/// The temp file lives in `dest`'s own parent (i.e. inside `music_dir`), not
-/// the staging dir: `fs::rename` is only atomic within one filesystem, and
-/// `music_dir` (external storage) and the staging dir (`getCacheDir()`,
-/// internal storage) are different mounts on Android.
+/// The temp file lives in `dest`'s own parent, not the staging dir:
+/// `fs::rename` is only atomic within one filesystem, and `music_dir`
+/// (external storage) and the staging dir (`getCacheDir()`, internal
+/// storage) are different mounts on Android.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 fn copy_atomic_with(
     src: &Path,
@@ -3136,12 +3053,6 @@ fn copy_atomic_with(
     result
 }
 
-/// Copies `src` into `music_dir` at `dest`. See [`copy_atomic_with`] for why
-/// this goes through a temp file rather than `fs::copy` straight to `dest`:
-/// a `fs::copy` that fails partway (or a concurrent `refresh_library` walk)
-/// must never see a truncated file directly at `dest`, which
-/// `scan_tracks_into` would otherwise pick up as a broken track to analyse,
-/// or the library-list dedup keys off half-written bytes.
 #[cfg(target_os = "android")]
 fn copy_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
     // Wrapped in closures rather than passed as `std::fs::copy` /
@@ -3184,8 +3095,6 @@ mod import_tests {
         );
     }
 
-    /// A second collision (both the plain name and the first `(2)` suffix
-    /// already taken) must keep counting up rather than overwrite either.
     #[test]
     fn classify_import_keeps_counting_up_past_the_first_collision() {
         let music_dir = Path::new("/music");
@@ -3198,9 +3107,6 @@ mod import_tests {
         );
     }
 
-    /// The destination must never leave `music_dir`, even if the candidate
-    /// path carries directory separators or `..` segments — only the file
-    /// name is ever used to build it.
     #[test]
     fn classify_import_keeps_the_destination_inside_music_dir() {
         let music_dir = Path::new("/music");
@@ -3211,8 +3117,6 @@ mod import_tests {
         );
     }
 
-    /// `.hidden.mp3` must lose its leading dot in `music_dir`, or
-    /// `scan_tracks_into` would silently hide the "imported" file forever.
     #[test]
     fn classify_import_strips_a_leading_dot() {
         let music_dir = Path::new("/music");
@@ -3223,8 +3127,6 @@ mod import_tests {
         );
     }
 
-    /// Extension matching is case-insensitive (`is_supported_track`), and the
-    /// destination keeps the candidate's original casing.
     #[test]
     fn classify_import_accepts_an_uppercase_extension() {
         let music_dir = Path::new("/music");
@@ -3235,9 +3137,6 @@ mod import_tests {
         );
     }
 
-    /// `.mp3` alone is a dotfile with no extension by `Path::extension`'s own
-    /// rule (a name that is only a leading dot never has one) — must not be
-    /// mistaken for a bare "mp3" file.
     #[test]
     fn classify_import_skips_a_bare_dotfile_extension() {
         let music_dir = Path::new("/music");
@@ -3245,8 +3144,6 @@ mod import_tests {
         assert_eq!(decision, ImportDecision::Skip);
     }
 
-    /// Paths with no file name at all must not panic and must be treated as
-    /// unsupported.
     #[test]
     fn classify_import_skips_paths_with_no_file_name() {
         let music_dir = Path::new("/music");
@@ -3267,7 +3164,7 @@ mod import_tests {
             Path::new("/staging/song.mp3"),
             Path::new("/music/song.mp3"),
             |_from, _to| {
-                Err(std::io::Error::new(std::io::ErrorKind::Other, "boom"))
+                Err(std::io::Error::other("boom"))
             },
             |_from, _to| Ok(()),
             |tmp| removed.set(Some(tmp.to_path_buf())),
@@ -3286,7 +3183,7 @@ mod import_tests {
             Path::new("/staging/song.mp3"),
             Path::new("/music/song.mp3"),
             |_from, _to| Ok(0),
-            |_from, _to| Err(std::io::Error::new(std::io::ErrorKind::Other, "boom")),
+            |_from, _to| Err(std::io::Error::other("boom")),
             |tmp| removed.set(Some(tmp.to_path_buf())),
         );
         assert!(result.is_err());
@@ -3311,23 +3208,8 @@ mod import_tests {
     }
 }
 
-/// Recursively walk `dir` for supported track files, sorted.
-///
-/// Symlinks (file or directory) are never followed — `DirEntry::file_type()`
-/// reports the link itself rather than its target, so this is a plain
-/// membership check rather than a stat of whatever the link points at. That
-/// sidesteps having to detect symlink cycles, at the cost of not following
-/// tracks or subfolders reached only via a link.
-///
-/// Dot-prefixed names (files and directories alike) are skipped, since
-/// Android's MTP / thumbnail bookkeeping directories can end up inside the
-/// Music folder.
-///
-/// The top-level `dir` itself must be readable, or this fails outright. A
-/// subdirectory discovered during the walk that fails to read is instead
-/// logged and skipped, and marks the scan **incomplete** so callers can avoid
-/// pruning / baseline-commit on a partial walk. Entry / `file_type` errors
-/// also set incomplete; dotted / symlink / unsupported-extension skips do not.
+/// Symlinks are never followed: `DirEntry::file_type()` reports the link
+/// itself rather than its target, so symlink cycles cannot occur.
 fn scan_tracks(dir: &Path) -> Result<(Vec<PathBuf>, bool), String> {
     let mut paths = Vec::new();
     let mut complete = true;
@@ -3338,9 +3220,6 @@ fn scan_tracks(dir: &Path) -> Result<(Vec<PathBuf>, bool), String> {
     Ok((paths, complete))
 }
 
-/// Walk one already-opened directory's entries into `paths`, recursing into
-/// subdirectories. Read failures on a subdirectory are logged, skipped, and
-/// mark `*complete = false` — see [`scan_tracks`].
 fn scan_tracks_into(
     entries: std::fs::ReadDir,
     paths: &mut Vec<PathBuf>,
@@ -3350,7 +3229,6 @@ fn scan_tracks_into(
         let entry = match entry_result {
             Ok(e) => e,
             Err(_) => {
-                // Err from ReadDir → incomplete (do not silently drop via ok()).
                 *complete = false;
                 continue;
             }
@@ -3388,14 +3266,8 @@ fn scan_tracks_into(
     }
 }
 
-/// `start_impl`'s "the audio thread is already up" error. Named because
-/// `audition_transition` singles it out to fall through on, so it must not be
-/// spelled out at both ends.
 const ALREADY_STARTED: &str = "already started";
 
-/// Reject an empty library, but allow a single track: [`queue::HostSource`]
-/// cycles the folder and gives each pass a new playlist index, so one file is
-/// a valid repeating playlist.
 fn ensure_tracks_available(paths: &[PathBuf], dir: &Path) -> Result<(), String> {
     if paths.is_empty() {
         return Err(format!("need >= 1 track in {}, found 0", dir.display()));
@@ -3403,29 +3275,6 @@ fn ensure_tracks_available(paths: &[PathBuf], dir: &Path) -> Result<(), String> 
     Ok(())
 }
 
-/// Start the main audio thread. `initial_paused` is for cold-start audition:
-/// PLAYBACK is published paused so the main engine never becomes audible
-/// before an audition engine is installed.
-///
-/// Restores both `pending` and `SESSION` from the previous run every time
-/// this is called — including on a cold-start audition. That used to be
-/// gated behind a `load_persisted_queue` argument, to keep cold-start
-/// audition's pending queue empty while the loader served folder tracks
-/// (`on_pending_consumed` only runs when something was actually taken from
-/// `pending`, so leaving it empty kept `queue.json` untouched). That gate is
-/// gone now: `store::restored_pending` folds `session.in_flight` in ahead of
-/// `queue.json`'s own contents, so whatever the loader pops — pending or
-/// folder-drain alike — is recorded via `on_reserved` and survives a crash
-/// either way, and there is no longer a reason to suppress the restore.
-/// Injection still happens exactly once, here, before the loader thread
-/// starts pulling — not later from `resume_autodj`, which would still reorder
-/// whatever the loader had already taken from the folder.
-///
-/// Idempotent by construction: `replace_pending` overwrites rather than
-/// appends, so a caller that runs this twice back-to-back (the startup
-/// preload in `run()`'s `setup`, then this restore) does not duplicate
-/// the queue. The preload skips music-folder I/O; this path still
-/// `exists`-filters and applies the strict gate.
 fn start_impl(
     music_dir: &str,
     cache_dir: &str,
@@ -3445,91 +3294,25 @@ fn start_impl(
     let dir = PathBuf::from(music_dir);
     let (paths, _complete): (Vec<PathBuf>, bool) = scan_tracks(&dir)?;
 
-    if let Err(error) = ensure_tracks_available(&paths, &dir) {
-        // Early error: nothing has been set up yet, so the phase is left at
-        // whatever it already was (Idle, on a fresh launch).
-        return Err(error);
+    if !playlist_service::existing().is_some_and(|s| s.lock().unwrap_or_else(|e|e.into_inner()).has_playlist()) {
+        ensure_tracks_available(&paths, &dir)?;
     }
 
     let (tx, rx) = mpsc::channel();
     *state.log_rx.lock().unwrap() = Some(rx);
     let found = format!("{} tracks", paths.len());
     let cache = PathBuf::from(cache_dir);
-    // Resolved here rather than taken as an argument: the webview passes the
-    // music and cache paths because it displays them, but the data dir is
-    // internal and it has no business naming it.
     let data = PathBuf::from(resolve_dirs(app)?.data_dir);
-    // Published for the save paths that have no `AppHandle` of their own —
-    // see `DATA_DIR`'s doc comment. Also set from `run()`'s `setup`, but that
-    // runs first only when it succeeds (best-effort; Android's JNI context
-    // may not be ready that early), so this is not redundant.
     let _ = DATA_DIR.set(data.clone());
-    // Fixed for the life of this `Engine` — there is no live labeling switch
-    // (see `EngineOptions::head_only_secs`), so `effective_labeling_mode` is
-    // resolved once here and carried straight into `audio_thread`.
-    let labeling_mode = {
-        let settings = store::load_settings(&data);
-        ALLOW_NON_FUNKOT.store(settings.allow_non_funkot, Ordering::Relaxed);
-        effective_labeling_mode(settings.labeling_mode)
-    };
-
-    // Restore whatever was still mid-flight or pending from a previous run
-    // before the engine starts pulling from the queue. `in_flight` (tracks
-    // `HostSource::next` had already popped but not finished playing) goes
-    // first, then `queue.json`'s own contents — see `store::restored_pending`
-    // for why order and de-duplication both matter here. `replace_pending`
-    // overwrites rather than appends: anything queued in this process since
-    // launch was already mirrored into `queue.json` by the command that
-    // queued it, so appending would duplicate every entry queued before
-    // start was pressed.
-    let session = store::load_session(&data);
-    let saved = store::load_queue(&data).unwrap_or_else(|e| {
-        log::warn!("load_queue({}): {e}", data.display());
-        Vec::new()
-    });
-    let restored = store::restored_pending(&session.in_flight, &saved, |p| p.exists());
-    let restored = apply_non_funkot_gate_items(
-        restored,
-        &cache,
-        &data,
-        ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
-    );
-    queue::replace_pending(&state.queue, restored);
-    // Mirror the restored queue to `queue.json` *before* clearing
-    // `SESSION.in_flight` below, not after: from here until that clear,
-    // `queue.json` still doesn't list the tracks that were `in_flight` (they
-    // only exist in memory now), while `session.json` still does. No save
-    // site can currently race in and `persist_session()` during this window —
-    // every path that reaches `flip_paused` (`toggle_pause`, the JNI
-    // callback) requires `PLAYBACK.get()` to be `Some`, and `PLAYBACK.set` only
-    // happens inside `audio_thread`, which is spawned after this function's
-    // restore runs and while `state.started`'s guard is still held — but
-    // fixing the order this way costs nothing either way, and it is the
-    // difference between "no known window" and "silently reintroduced" the
-    // next time a save site is added here. Writing `queue.json` first means
-    // every track restored this run is always findable on disk in at least
-    // one of the two files, however the process dies; on the next restore,
-    // `restored_pending`'s own de-duplication absorbs a track landing in
-    // both.
-    persist_queue(app, state);
-    // `in_flight` has now been folded back into `pending` above, so the
-    // in-memory session starts this run with none still outstanding;
-    // `on_reserved` repopulates it as the loader takes tracks back out.
-    // Start means "play": do not carry over a previous run's pause. In-process
-    // pause still goes through `flip_paused` → SESSION as before.
-    {
-        let mut s = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        s.in_flight = Vec::new();
-        s.paused = false;
-    }
-    persist_session();
-    // Where `DrainPolicy::ContinueFolder` resumes folder cycling — see
-    // `store::restored_folder_pos`. Computed here, before `paths` moves into
-    // `audio_thread` below, from `in_flight`'s *last* entry (the most
-    // recently reserved track, whichever queue it came from).
-    let folder_pos =
+    let _prestart = playlist_service::lock_prestart_queue();
+    let source_owner = playlist_service::get(&data, &cache, &state.queue);
+    let restored = source_owner.lock().unwrap_or_else(|e| e.into_inner())
+        .restore_saved_queue().map_err(|error| error.message)?;
+    drop(_prestart);
+    ALLOW_NON_FUNKOT.store(restored.settings.allow_non_funkot, Ordering::Relaxed);
+    let labeling_mode = effective_labeling_mode(restored.settings.labeling_mode);
+    let session = restored.session;
+    let folder_pos = restored.folder_pos.unwrap_or_else(||
         store::restored_folder_pos(
             &paths,
             session
@@ -3538,21 +3321,13 @@ fn start_impl(
                 .rev()
                 .find(|item| item.origin == QueueOrigin::Automatic)
                 .map(|item| item.path.as_path()),
-        );
+        ));
     let queue = Arc::clone(&state.queue);
 
-    // Set before the audio thread starts: any in-flight analysis worker
-    // (from `refresh_library`) holds off while the phase says `Starting`.
+    FIRST_TRACK_PREPARING.store(!labeling_mode, Ordering::Relaxed);
     set_phase(Phase::Starting);
-    // Prefer playback/loader over background decode until the first next
-    // slot is prepared (cleared in the cpal callback via `NEXT_PREPARED`).
     YIELD_FOR_LOADER.store(true, Ordering::Relaxed);
 
-    // Use the caller's `initial_paused` only (normal Start: false; cold
-    // audition: true). Do not OR in disk `session.paused` — Start is a play
-    // intent, and cold audition mute is already expressed by the caller flag.
-    // Publish folder cursor before spawn so Starting-phase polls do not see
-    // a stale 0/0 while the audio thread is still coming up.
     FOLDER_LEN.store(paths.len(), Ordering::Relaxed);
     FOLDER_POS.store(folder_pos, Ordering::Relaxed);
     if let Err(e) = std::thread::Builder::new()
@@ -3567,6 +3342,8 @@ fn start_impl(
     }
 
     service_set_running(true);
+    stream_wake().notify();
+    emit_playback_changed();
 
     *started = true;
     Ok(found)
@@ -3582,7 +3359,6 @@ fn start(
     start_impl(&music_dir, &cache_dir, &app, &state, false)
 }
 
-/// How long cold-start audition waits for the audio thread to publish PLAYBACK.
 const PLAYBACK_READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn wait_for_playback() -> Result<&'static Playback, String> {
@@ -3598,7 +3374,6 @@ fn wait_for_playback() -> Result<&'static Playback, String> {
     }
 }
 
-/// Fast-forward a non-realtime audition engine to ~8 bars before A's outro.
 fn fast_forward_audition(engine: &mut Engine, from: &PreparedTrack, bar_frames: f64) {
     let preroll = (8.0 * bar_frames).round() as u64;
     let target = from.outro_start_out.saturating_sub(preroll);
@@ -3616,16 +3391,17 @@ fn fast_forward_audition(engine: &mut Engine, from: &PreparedTrack, bar_frames: 
     }
 }
 
-/// Build a two-track audition engine at `sample_rate`, fast-forwarded to the mix.
 fn build_audition_engine(
     from_path: &Path,
     to_path: &Path,
     cache_dir: &Path,
     sample_rate: u32,
 ) -> Result<Engine, String> {
-    let mut options = EngineOptions::default();
-    options.output_sample_rate = sample_rate;
-    options.cache_dir = cache_dir.to_path_buf();
+    let options = EngineOptions {
+        output_sample_rate: sample_rate,
+        cache_dir: cache_dir.to_path_buf(),
+        ..Default::default()
+    };
 
     let paths = vec![from_path.to_path_buf(), to_path.to_path_buf()];
     let prepared = prepare_tracks_parallel(&options, &paths, 0)
@@ -3650,10 +3426,6 @@ fn build_audition_engine(
 fn install_audition(engine: Engine) -> Result<(), String> {
     let playback = PLAYBACK.get().ok_or("not playing")?;
     let first_install = !AUDITIONING.load(Ordering::Relaxed);
-    // Park main-engine display only on the first install of a session. A
-    // second install (「もう一度聴く」 while still auditioning) must not
-    // snapshot the audition titles as if they were the main engine's.
-    // Lock order: NOW before AUDITION_SESSION (never reverse).
     if first_install {
         let mut now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut session = AUDITION_SESSION
@@ -3663,15 +3435,11 @@ fn install_audition(engine: Engine) -> Result<(), String> {
         session.parked_previous = now.previous.clone();
         session.parked_in_progress = now.in_progress.clone();
         session.parked_now_started_frames = now.now_started_frames;
+        session.parked_now_entry_frame_out = now.now_entry_frame_out;
         now.in_progress = None;
     }
-    // Raise the flag before the engine goes in: the callback can run the moment
-    // the render lock is released, and `events_thread` drops audition-tagged
-    // events while the flag is down.
     AUDITIONING.store(true, Ordering::Relaxed);
     let in_transition = engine.transition_frames_into().is_some();
-    // Take any previous audition engine under the render lock, then drop it
-    // after unlock so Engine teardown does not hold the realtime mutex.
     let previous = {
         let mut state = playback
             .render
@@ -3685,6 +3453,8 @@ fn install_audition(engine: Engine) -> Result<(), String> {
     };
     drop(previous);
     playback.paused.store(false, Ordering::Relaxed);
+    stream_wake().notify();
+    emit_playback_changed();
     Ok(())
 }
 
@@ -3705,20 +3475,10 @@ fn audition_transition(
     if !to.is_file() {
         return Err(format!("to track not found: {to_path}"));
     }
+    let _audition = try_audition_lock()?;
 
     let cold_start = PLAYBACK.get().is_none();
     if cold_start {
-        // Cold audition: paused main engine, restored pending/session same as
-        // a normal `start` — `start_impl` no longer special-cases this (see
-        // its doc comment for why suppressing the restore is not needed any
-        // more). Another start can win the race — the ▶ button, or a second
-        // audition press — because PLAYBACK is published only after the
-        // engine is built, so `is_none()` stays true for seconds after
-        // `start`. Waiting for that thread is right; failing here would leave
-        // the button dead with no explanation. Pause the main engine as soon
-        // as PLAYBACK is up, before `build_audition_engine` (which can take
-        // seconds); otherwise a winning ▶ leaves `paused=false` and queue
-        // audio leaks until `install_audition`.
         match start_impl(&music_dir, &cache_dir, &app, &state, true) {
             Ok(_) => {}
             Err(e) if e == ALREADY_STARTED => {}
@@ -3727,10 +3487,6 @@ fn audition_transition(
         wait_for_playback()?;
     }
     let playback = PLAYBACK.get().ok_or("not playing")?;
-    // Mute + block pause for the whole prepare window (AUDITIONING is still
-    // false until install). Pair goes in early so the UI banner can show.
-    AUDITION_PREPARING.store(true, Ordering::Relaxed);
-    playback.paused.store(true, Ordering::Relaxed);
     {
         let mut session = AUDITION_SESSION
             .lock()
@@ -3738,47 +3494,34 @@ fn audition_transition(
         session.pair = Some((from.clone(), to.clone()));
     }
     let sample_rate = playback.sample_rate;
+    prepare_audition(
+        &playback.paused,
+        || build_audition_engine(&from, &to, Path::new(&cache_dir), sample_rate),
+        install_audition,
+    )
+}
 
-    let engine = match build_audition_engine(&from, &to, Path::new(&cache_dir), sample_rate) {
-        Ok(engine) => engine,
-        Err(e) => {
-            AUDITION_PREPARING.store(false, Ordering::Relaxed);
-            // Unmute whatever is installed — main queue, or the previous
-            // audition when 「もう一度聴く」 prepare fails.
-            playback.paused.store(false, Ordering::Relaxed);
-            return Err(e);
-        }
-    };
-    match install_audition(engine) {
-        Ok(()) => {
-            AUDITION_PREPARING.store(false, Ordering::Relaxed);
-            Ok(())
-        }
-        Err(e) => {
-            AUDITION_PREPARING.store(false, Ordering::Relaxed);
-            playback.paused.store(false, Ordering::Relaxed);
-            Err(e)
-        }
+fn prepare_audition<E>(
+    paused: &AtomicBool,
+    build: impl FnOnce() -> Result<E, String>,
+    install: impl FnOnce(E) -> Result<(), String>,
+) -> Result<(), String> {
+    AUDITION_PREPARING.store(true, Ordering::Relaxed);
+    let before = paused.swap(true, Ordering::Relaxed);
+    let result = build().and_then(install);
+    if result.is_err() {
+        paused.store(before, Ordering::Relaxed);
+        stream_wake().notify();
     }
+    AUDITION_PREPARING.store(false, Ordering::Relaxed);
+    result
 }
 
 #[tauri::command]
 fn resume_autodj() -> Result<(), String> {
-    // Prepare still owns the session: NOW is not parked yet, and the in-flight
-    // `audition_transition` would install after we returned. Refuse until
-    // `AUDITION_PREPARING` clears.
-    if AUDITION_PREPARING.load(Ordering::Relaxed) {
-        return Err("audition still preparing".into());
-    }
+    let _audition = try_audition_lock()?;
     let playback = PLAYBACK.get().ok_or("not playing")?;
-    // Pause before teardown: `install_audition` leaves main unmuted, so taking
-    // audition first lets main render TrackStarted into NOW; cold-start then
-    // overwrites with None parked_now. Brief mute of audition audio is OK.
     playback.paused.store(true, Ordering::Relaxed);
-    // Clear AUDITIONING and restore parked under the NOW lock together so a
-    // queued audition TrackStarted cannot rewrite titles after restore
-    // (`lock_now_unless_stale` re-checks the flag while holding NOW). Do this
-    // before audition.take(). Lock order: NOW before AUDITION_SESSION.
     {
         let mut now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         AUDITIONING.store(false, Ordering::Relaxed);
@@ -3789,8 +3532,8 @@ fn resume_autodj() -> Result<(), String> {
         now.previous = session.parked_previous.take();
         now.in_progress = session.parked_in_progress.take();
         now.now_started_frames = session.parked_now_started_frames.take();
+        now.now_entry_frame_out = session.parked_now_entry_frame_out;
     }
-    // Take the audition engine under the render lock; drop it after unlock.
     let previous = {
         let mut state = playback
             .render
@@ -3803,20 +3546,9 @@ fn resume_autodj() -> Result<(), String> {
     };
     drop(previous);
     service_sync_state();
-    // Spec: resume returns to auto-DJ — including cold-start where main was
-    // only ever paused under audition. `start_impl` already restored pending
-    // and `SESSION` once, before the loader started pulling from either; do
-    // not `load_queue` / `replace_pending` again here — the loader may
-    // already have taken folder tracks in the meantime, and injecting pending
-    // now would reorder them (same reasoning as `start_impl`'s doc comment).
     playback.paused.store(false, Ordering::Relaxed);
-    // Unlike `install_audition`'s unmute or `audition_transition`'s
-    // prepare-time mute/failure-unmute, this is the one place a `paused`
-    // write here reflects the *listener's* intent: the main transport is
-    // actually returning to playing, not just being muted/unmuted around a
-    // volatile (never-persisted) `AUDITION_SESSION`. Mirror it into
-    // `SESSION` so a restart does not come back paused just because the
-    // listener last left via an audition.
+    stream_wake().notify();
+    emit_playback_changed();
     {
         let mut session = SESSION
             .lock()
@@ -3853,7 +3585,6 @@ fn audition_again(
     )
 }
 
-/// Drain whatever the audio thread has said so far.
 #[tauri::command]
 fn poll_log(state: tauri::State<AppState>) -> Vec<String> {
     let mut lines = state.lines.lock().unwrap();
@@ -3865,9 +3596,9 @@ fn poll_log(state: tauri::State<AppState>) -> Vec<String> {
     lines.clone()
 }
 
-/// Flip the paused flag. Returns the new state.
 #[tauri::command]
 fn toggle_pause() -> Result<bool, String> {
+    let _audition = try_audition_lock()?;
     ensure_pause_allowed(
         AUDITIONING.load(Ordering::Relaxed),
         AUDITION_PREPARING.load(Ordering::Relaxed),
@@ -3875,10 +3606,10 @@ fn toggle_pause() -> Result<bool, String> {
     let playback = PLAYBACK.get().ok_or("not playing")?;
     let now_paused = flip_paused(&playback.paused);
     service_sync_state();
+    emit_playback_changed();
     Ok(now_paused)
 }
 
-/// Ask the engine to transition to the next track.
 #[tauri::command]
 fn skip_next() -> Result<(), String> {
     request_skip_next()
@@ -3892,50 +3623,28 @@ fn is_paused() -> bool {
         .unwrap_or(false)
 }
 
-/// One completed transition, for display. See `NowTracker::last_transition`
-/// for why this is only ever the last *automatic* one.
 #[derive(serde::Serialize, Clone)]
 struct TransitionInfo {
-    /// Absolute path, same format as `TrackRow::path`.
     from: String,
-    /// Absolute path, same format as `TrackRow::path`.
     to: String,
     automatic: bool,
     seconds_ago: f64,
 }
 
-/// What the UI paints. Cheap enough to poll twice a second.
 #[derive(serde::Serialize, Clone)]
 struct PlayerState {
     phase: &'static str,
     paused: bool,
-    /// Absolute path, same format as `TrackRow::path`.
     now_playing: Option<String>,
-    /// Absolute path, same format as `TrackRow::path`.
     previous: Option<String>,
     last_transition: Option<TransitionInfo>,
     auditioning: bool,
     audition_from: Option<String>,
     audition_to: Option<String>,
-    /// Seconds the current track has been audible, from `MAIN_FRAMES`.
-    ///
-    /// This is *not* the position within the source file: the engine enters
-    /// the next track partway into its intro (the entry offset) and leaves
-    /// during its outro fade rather than at the very end, so this drifts
-    /// from a file-relative position by roughly that entry offset and never
-    /// reaches `duration_secs` at 100%. There is no seek in this app, so
-    /// second-level precision is enough and this approximation is judged
-    /// good enough to bar-chart.
     position_secs: Option<f64>,
-    /// The current track's length *as played* — i.e. after the engine's
-    /// tempo stretch (see `played_duration_secs`), not the raw file length.
-    /// The raw (tag/analysis-cache) length would run 10-40% longer or
-    /// shorter than what is actually heard, at which point `position_secs`
-    /// would overtake it well before the track actually ends.
     duration_secs: Option<f64>,
-    /// Monotonic counter bumped after a successful history persist. The UI
-    /// re-pulls new arrivals when this changes (not on now-playing alone).
     history_revision: u64,
+    playback_started_frames: Option<u64>,
 }
 
 fn audition_display_title(path: &Path) -> String {
@@ -3943,121 +3652,8 @@ fn audition_display_title(path: &Path) -> String {
     session_metadata_for(Some(path), &tags).0
 }
 
-/// How long `analysis`'s track plays for after the engine's tempo stretch,
-/// mirroring the speed derivation in `funkot_core::engine::finish_prepare`
-/// (`finish_prepare` is private to that crate, so this is a from-scratch
-/// reimplementation of its formula, not a call into it — keep the two in
-/// sync by hand if that formula ever changes).
-///
-/// `None` when `analysis.sample_rate` is `0` (an incomplete/stripped cache
-/// entry — see `analyzed_cache_entry`), the only input that can make the
-/// division undefined.
-fn played_duration_secs(analysis: &funkot_core::TrackAnalysis) -> Option<f64> {
-    if analysis.sample_rate == 0 {
-        return None;
-    }
-    let source_secs = analysis.total_frames as f64 / analysis.sample_rate as f64;
-    // Same fallback `finish_prepare` uses: an unmeasured/invalid intro BPM
-    // stretches to the nominal tempo rather than dividing by something
-    // useless.
-    let intro_bpm = if analysis.intro_bpm.is_finite() && analysis.intro_bpm > 0.0 {
-        analysis.intro_bpm
-    } else {
-        funkot_core::NOMINAL_BPM
-    };
-    // `EngineOptions::default()` is correct here because `audio_thread` only
-    // ever overrides `output_sample_rate` and `cache_dir` from the default
-    // (see `audio_thread`), never `rate` — so `target_bpm()` always matches
-    // what the running engine actually stretches every track to. If a
-    // future change makes the engine's rate configurable, this must read
-    // that same value or `duration_secs` will silently drift from what is
-    // actually heard.
-    let speed = EngineOptions::default().target_bpm() / intro_bpm;
-    Some(source_secs / speed)
-}
-
-#[cfg(test)]
-mod played_duration_secs_tests {
-    use super::*;
-
-    fn analysis(sample_rate: u32, total_frames: u64, intro_bpm: f64) -> funkot_core::TrackAnalysis {
-        funkot_core::TrackAnalysis {
-            version: 0,
-            file_name: "t.wav".into(),
-            sample_rate,
-            total_frames,
-            intro_bpm,
-            outro_bpm: intro_bpm,
-            first_downbeat: 0,
-            outro_start: 0,
-            intro_bars: 0,
-            track_bars: 0,
-            outro_bars: 0,
-            outro_structure_bars: 0,
-            bars_estimated_low_confidence: false,
-            intro_bars_low_confidence: false,
-            outro_bars_low_confidence: false,
-            intro_bars_manual: false,
-            outro_bars_manual: false,
-            outro_structure_bars_manual: false,
-            needs_reanalysis: false,
-            is_funkot: true,
-            classify_scores: None,
-            rms_dbfs: -14.0,
-            gain_db: 0.0,
-        }
-    }
-
-    #[test]
-    fn sample_rate_zero_is_none() {
-        assert_eq!(played_duration_secs(&analysis(0, 48_000, 180.0)), None);
-    }
-
-    #[test]
-    fn scales_by_target_over_intro_bpm() {
-        // 200s of source at 48kHz, intro at nominal 180 BPM: target is
-        // 180 * 1.10 = 198, so speed = 198/180 = 1.1 and played length is
-        // 200 / 1.1 ≈ 181.818s.
-        let a = analysis(48_000, 48_000 * 200, 180.0);
-        let got = played_duration_secs(&a).unwrap();
-        assert!((got - 200.0 / 1.1).abs() < 1e-6, "got {got}");
-    }
-
-    #[test]
-    fn non_finite_intro_bpm_falls_back_to_nominal() {
-        let mut a = analysis(48_000, 48_000 * 200, f64::NAN);
-        let with_nan = played_duration_secs(&a).unwrap();
-        a.intro_bpm = funkot_core::NOMINAL_BPM;
-        let with_nominal = played_duration_secs(&a).unwrap();
-        assert_eq!(with_nan, with_nominal);
-    }
-
-    #[test]
-    fn non_positive_intro_bpm_falls_back_to_nominal() {
-        let mut a = analysis(48_000, 48_000 * 200, 0.0);
-        let with_zero = played_duration_secs(&a).unwrap();
-        a.intro_bpm = funkot_core::NOMINAL_BPM;
-        let with_nominal = played_duration_secs(&a).unwrap();
-        assert_eq!(with_zero, with_nominal);
-    }
-}
-
-/// Last computed played-duration, keyed by the track it belongs to.
-/// `player_state` is polled at 2 Hz and this costs a content hash (256 KiB of
-/// I/O) plus a cache JSON read, so it must not run per poll. A `None` result
-/// is memoised too — an unanalysed track would otherwise re-hash twice a
-/// second forever.
 static PLAYED_DURATION: Mutex<Option<(PathBuf, Option<f64>)>> = Mutex::new(None);
 
-/// `played_duration_secs` for `now` (its *full* path — `NOW` holds full
-/// paths, and `PlayerState::now_playing` is now a full path too), memoised
-/// in `PLAYED_DURATION` so repeated polls of the
-/// same track cost nothing after the first. Only a track change pays for the
-/// content hash + cache read (and, on Android, the JNI round trip inside
-/// `resolve_dirs` that a per-poll call would otherwise incur).
-///
-/// Neither `PLAYED_DURATION` nor (per the caller) `NOW` is held across this
-/// function's own I/O.
 fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
     {
         let memo = PLAYED_DURATION.lock().unwrap();
@@ -4069,20 +3665,23 @@ fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
     }
     let dirs = resolve_dirs(app).ok()?;
     let cache_dir = PathBuf::from(dirs.cache_dir);
-    let secs = funkot_core::cache::content_hash(now)
+    let secs = store_cache::content_hash(Path::new(&dirs.data_dir), now)
         .ok()
         .and_then(|h| analyzed_cache_entry(&cache_dir, &h))
-        .and_then(|a| played_duration_secs(&a));
+        .and_then(|a| mix_duration::TrackTiming::from_analysis(&a, &EngineOptions::default()))
+        .map(|timing| timing.full);
     *PLAYED_DURATION.lock().unwrap() = Some((now.to_path_buf(), secs));
     secs
 }
 
+fn track_position_secs(rendered: u64, started: u64, entry: u64, sample_rate: u32) -> Option<f64> {
+    if sample_rate == 0 { return None; }
+    Some((entry as f64 + rendered.saturating_sub(started) as f64) / sample_rate as f64)
+}
+
 #[tauri::command]
 fn player_state(app: tauri::AppHandle) -> PlayerState {
-    // Never hold NOW and AUDITION_SESSION together; never hold either across
-    // the tag-probe I/O in `audition_display_title` or the cache I/O in
-    // `played_duration_for`.
-    let (now_playing, previous, last_transition, now_started_frames) = {
+    let (now_playing, previous, last_transition, now_started_frames, now_entry_frame_out) = {
         let now = NOW.lock().unwrap();
         (
             now.now.clone(),
@@ -4094,6 +3693,7 @@ fn player_state(app: tauri::AppHandle) -> PlayerState {
                 seconds_ago: t.at.elapsed().as_secs_f64(),
             }),
             now.now_started_frames,
+            now.now_entry_frame_out,
         )
     };
     let pair = {
@@ -4111,22 +3711,16 @@ fn player_state(app: tauri::AppHandle) -> PlayerState {
     };
     let auditioning =
         AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
-    // While auditioning, `NOW` is parked and `now_playing` below is the
-    // pre-audition main track — its position/duration would just be stale
-    // (frozen at park time) if shown here, so withhold both rather than
-    // paint a bar that looks live but is not moving for a reason the UI
-    // cannot explain.
     let (position_secs, duration_secs) = if auditioning {
         (None, None)
     } else {
         match (now_playing.as_ref(), now_started_frames) {
             (Some(path), Some(started)) => {
                 let position = PLAYBACK.get().and_then(|p| {
-                    if p.sample_rate == 0 {
-                        return None;
-                    }
-                    let frames = MAIN_FRAMES.load(Ordering::Relaxed);
-                    Some(frames.saturating_sub(started) as f64 / p.sample_rate as f64)
+                    track_position_secs(
+                        MAIN_FRAMES.load(Ordering::Relaxed), started,
+                        now_entry_frame_out, p.sample_rate,
+                    )
                 });
                 let duration = played_duration_for(&app, path);
                 (position, duration)
@@ -4146,10 +3740,10 @@ fn player_state(app: tauri::AppHandle) -> PlayerState {
         position_secs,
         duration_secs,
         history_revision: HISTORY_REVISION.load(Ordering::Relaxed),
+        playback_started_frames: now_started_frames,
     }
 }
 
-/// Result of recording the last automatic transition as a bad mix.
 #[derive(serde::Serialize, Clone)]
 struct FlagResult {
     from_title: String,
@@ -4172,9 +3766,9 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
         (t.from.clone(), t.to.clone())
     };
 
-    let from_hash = funkot_core::cache::content_hash(&from)
+    let from_hash = store_cache::content_hash(data_dir, &from)
         .map_err(|e| format!("cannot hash {}: {e}", from.display()))?;
-    let to_hash = funkot_core::cache::content_hash(&to)
+    let to_hash = store_cache::content_hash(data_dir, &to)
         .map_err(|e| format!("cannot hash {}: {e}", to.display()))?;
 
     let from_title = {
@@ -4188,9 +3782,6 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
 
     let key = store::flag_key(&from_hash, &to_hash);
 
-    // Unlike `set_bars` (warn-and-succeed), a failed write here must not
-    // advertise success: the toast offers undo, and undoing a count that
-    // never landed on disk would silently drop an older flag.
     let count = {
         let _saving = SAVE_LOCK
             .lock()
@@ -4204,7 +3795,6 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
         entry.last_flagged_ms = now_ms();
         let count = entry.count;
         store::save_flags(data_dir, &flags).map_err(|e| format!("cannot persist flags: {e}"))?;
-        // Re-flagging clears dismiss hides for this pair's two list rows.
         let mut dismissed = store::load_dismissed(data_dir);
         dismissed.remove(&store::dismiss_key(&from_hash, "outgoing"));
         dismissed.remove(&store::dismiss_key(&to_hash, "incoming"));
@@ -4231,11 +3821,6 @@ fn flag_last_transition(app: tauri::AppHandle) -> Result<FlagResult, String> {
     flag_last_transition_impl(Path::new(&dirs.data_dir), true)
 }
 
-/// List flagged transitions aggregated by track × role for the edit tab.
-///
-/// Loads `flags.json` under `SAVE_LOCK`, scans `music_dir` for hash→meta
-/// (title / artist / low-confidence), then returns [`store::aggregate_flags`].
-/// Does not start analysis or mutate flags.
 #[tauri::command(async)]
 fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackRow>, String> {
     let dirs = resolve_dirs(&app)?;
@@ -4261,10 +3846,9 @@ fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackR
 
     let mut meta_by_hash = std::collections::BTreeMap::new();
     for path in &paths {
-        let Ok(hash) = funkot_core::cache::content_hash(path) else {
+        let Ok(hash) = store_cache::content_hash(&data_dir, path) else {
             continue;
         };
-        // Same path/bars/manual/analyzed sources as the library table.
         let row = track_row(
             path,
             &cache_dir,
@@ -4295,11 +3879,6 @@ fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackR
     Ok(store::aggregate_flags(&flags, &meta_by_hash, &dismissed))
 }
 
-/// Hide one track×role row from the flagged list (`outgoing` / `incoming`).
-///
-/// Writes `dismissed.json` only — `flags.json` is unchanged. Returns `1` when
-/// a new dismiss key was recorded (and arms undo); `0` when already dismissed
-/// or `role` is not a known value (undo slot left alone).
 #[tauri::command(async)]
 fn dismiss_flags(
     app: tauri::AppHandle,
@@ -4319,7 +3898,6 @@ fn dismiss_flags(
     let mut dismissed = store::load_dismissed(&data_dir);
     let key = store::dismiss_key(&track_hash, &role);
     if !dismissed.insert(key.clone()) {
-        // Already dismissed — do not clobber a previous toast's undo target.
         return Ok(0);
     }
     store::save_dismissed(&data_dir, &dismissed)
@@ -4330,7 +3908,6 @@ fn dismiss_flags(
     Ok(1)
 }
 
-/// Restore the dismiss key last written by [`dismiss_flags`] (single-shot).
 #[tauri::command(async)]
 fn undo_last_dismiss(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -4356,7 +3933,6 @@ fn undo_last_dismiss(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Undo the most recent `flag_last_transition` (single-shot).
 #[tauri::command(async)]
 fn undo_last_flag(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -4383,96 +3959,116 @@ fn undo_last_flag(app: tauri::AppHandle) -> Result<(), String> {
         None => {}
     }
     store::save_flags(&data_dir, &flags).map_err(|e| format!("cannot persist flags: {e}"))?;
-    // Only consume the undo token after the write lands, so a failed save
-    // leaves the toast's 取消 usable.
     *LAST_FLAG_UNDO
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     Ok(())
 }
 
-/// The minimum time-until-transition (`QueueSnapshot::transition_in_secs`)
-/// `reorder`/`dequeue` accept an edit that revokes `reserved` for. Below
-/// this, `QueueSnapshot::reserved_swappable` is `false` and the UI disables
-/// the operation rather than let the listener hit a doomed `"too_late"`.
-///
-/// Revoking `reserved` makes the loader decode and time-stretch its
-/// replacement from scratch; measured at ~8s for a full stretch on a Pixel 8
-/// Pro debug APK (`[profile.dev.package."*"] opt-level = 2`; see
-/// `funkot-autodj-for-ui`'s AGENTS.md, "モバイル (Android) ビルド" section).
-/// 30s leaves headroom for a longer track. Erring low just costs some
-/// editable seconds — `edit_displayed` still refuses the edit safely if the
-/// deadline is missed. Erring high is worse: the engine can reach its outro
-/// with nothing prepared, and the resulting wait for the replacement can
-/// leave the mix without the next track's intro to layer under it (a
-/// listener hears the outro run out solo).
 const SWAP_DEADLINE_SECS: f64 = 30.0;
 
-fn manual_priority_swap_safe(
-    auditioning: bool,
-    prepared: bool,
-    frames_until_transition: u64,
-    sample_rate: u32,
-) -> bool {
-    !auditioning
-        && prepared
-        && sample_rate != 0
-        && frames_until_transition != u64::MAX
-        && frames_until_transition as f64 / sample_rate as f64 > SWAP_DEADLINE_SECS
-}
-
 #[cfg(test)]
-mod manual_priority_tests {
+mod manual_next_discard_tests {
     use super::*;
+    use funkot_core::engine::{PreparedSourceReplacement, PreparedTrack, TrackSource};
 
-    #[test]
-    fn prepared_automatic_is_swappable_with_safe_runway() {
-        assert!(manual_priority_swap_safe(false, true, 31_000, 1_000));
+    const RATE: u32 = 8_000;
+
+    struct Exhausted;
+    impl TrackSource for Exhausted {
+        fn next(&mut self) -> Option<(usize, PathBuf)> { None }
+    }
+
+    fn track(index: usize) -> PreparedTrack {
+        // Long enough that the 30 s manual-priority runway is never short and
+        // no track ends on its own during a test.
+        let frames = RATE as u64 * 120;
+        PreparedTrack {
+            path: PathBuf::from(format!("synthetic-{index}.wav")), playlist_index: index,
+            samples: Arc::new(vec![0.25; frames as usize * 2].into()), frames,
+            first_downbeat_out: 0, outro_start_out: frames - RATE as u64 * 16,
+            outro_end_anchored_out: frames,
+            intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
+        }
+    }
+
+    fn playback(tracks: usize) -> Playback {
+        let options = EngineOptions { output_sample_rate: RATE, ..EngineOptions::default() };
+        let engine = Engine::from_prepared(options, (0..tracks).map(track).collect()).unwrap();
+        Playback {
+            paused: Arc::new(AtomicBool::new(false)),
+            nav_tx: engine.nav_sender(),
+            observation: Arc::new(engine_observation::EngineObservation::new(
+                engine.current_index(), engine.is_finished())),
+            render: Arc::new(Mutex::new(RenderState {
+                engine, audition: None, stall: StallWatch::new(RATE), was_in_transition: false,
+            })),
+            sample_rate: RATE,
+        }
+    }
+
+    /// The main branch of the audio callback, without the device.
+    fn callback(playback: &Playback) {
+        let mut out = vec![0.0; 512];
+        let mut state = playback.render.lock().unwrap();
+        state.engine.render(&mut out);
+        publish_next_state(&state.engine);
+        playback.publish_engine_observation(&state.engine);
+    }
+
+    fn callbacks_until(playback: &Playback, mut done: impl FnMut() -> bool) {
+        for _ in 0..20_000 {
+            if done() { return; }
+            callback(playback);
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        panic!("callbacks did not reach the expected state");
+    }
+
+    fn current(playback: &Playback) -> Option<usize> {
+        playback.observation.read().and_then(|snapshot| snapshot.current)
+    }
+
+    fn reset() -> std::sync::MutexGuard<'static, ()> {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        MANUAL_NEXT_PENDING.store(false, Ordering::SeqCst);
+        MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
+        NEXT_PREPARED.store(false, Ordering::SeqCst);
+        LIBRARY_ANALYSIS_BUSY.store(false, Ordering::SeqCst);
+        guard
     }
 
     #[test]
-    fn preparing_automatic_waits_for_a_later_retry() {
-        assert!(!manual_priority_swap_safe(false, false, 31_000, 1_000));
-    }
+    fn next_works_again_after_a_saved_change_discards_the_sent_one() {
+        let _serial = reset();
+        let playback = playback(2);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        let token = playback.render.lock().unwrap().engine.begin_future_update().unwrap();
 
-    #[test]
-    fn automatic_at_the_deadline_is_kept_for_one_track() {
-        assert!(!manual_priority_swap_safe(false, true, 30_000, 1_000));
-    }
+        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent,
+            "Next is still sent while the change is being saved");
+        callback(&playback);
+        let replacement = PreparedSourceReplacement::new(Box::new(Exhausted)).unwrap();
+        drop(commit_future_update_on(&playback, token, replacement));
+        callback(&playback);
+        assert_eq!(current(&playback), Some(0), "the commit discarded the sent Next");
 
-    #[test]
-    fn stale_watchdog_cannot_clear_a_newer_manual_request() {
-        let request = AtomicU64::new(1);
-        request.store(2, Ordering::Release);
-        clear_request_if_current(&request, 1);
-        assert_eq!(request.load(Ordering::Acquire), 2);
-        clear_request_if_current(&request, 2);
-        assert_eq!(request.load(Ordering::Acquire), 0);
+        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Waiting,
+            "the next press is accepted, not swallowed by the discarded one");
+        assert!(!MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst));
     }
 }
 
-/// Snapshot of the playback queue, for the UI.
 #[derive(serde::Serialize, Clone)]
 struct QueueSnapshot {
-    /// Reserved = already handed to the engine to play next. `None` while the
-    /// only reserved track is the first of a run (being prepared as current,
-    /// not as next-up).
+    source: playlist_service::SourceTarget,
+    playlist: Option<playlist_service::Details>,
+    catalog_revision: u64,
+    playlist_store_status: String,
     reserved: Option<QueueItem>,
-    /// Waiting queue; its head is "reserved's successor".
     pending: Vec<QueueItem>,
-    /// Main-engine tracks handed out but not yet retired, in reservation
-    /// order. Raw occurrences are preserved; the frontend unions by path.
     in_flight: Vec<QueueItem>,
-    /// Whether `reorder`/`dequeue` would currently accept an edit that
-    /// reaches into the `reserved` slot (`Move`/`Remove` at displayed index
-    /// `0`, or `Move { to: 0, .. }`). `false` while: nothing is reserved; an
-    /// audition is running or still preparing (the main engine's runway is
-    /// frozen then — see `NEXT_PREPARED`/`FRAMES_UNTIL_TRANSITION`); the
-    /// loader hasn't finished preparing `reserved`'s eventual replacement yet
-    /// (`NEXT_PREPARED` false right after a transition — revoking now would
-    /// have nothing to give back, and whatever the loader is mid-preparing
-    /// would land moments later as an unwanted substitute); or
-    /// `transition_in_secs` has dropped to or below `SWAP_DEADLINE_SECS`.
     reserved_swappable: bool,
     /// Whether the engine has actually finished preparing `reserved` for
     /// playback. `false` right after a transition or right after `reserved`
@@ -4490,109 +4086,45 @@ struct QueueSnapshot {
     /// the whole audition/pause, so this field reads as prepared (`true`) in
     /// both states instead.
     reserved_prepared: bool,
-    /// Seconds until the active track's automatic transition may begin, or
-    /// `null` when unknown: stopped, auditioning/preparing an audition, or no
-    /// active deck yet.
     transition_in_secs: Option<f64>,
-    /// Next 0-based folder-drain index (`DrainPolicy::ContinueFolder.pos`).
     folder_pos: usize,
-    /// Folder-track count for this playback session (`scan_tracks` length at
-    /// start). `0` before the first successful `start`.
     folder_len: usize,
 }
 
-/// Save the queue's current pending contents to `queue.json`. Failure is
-/// logged, not propagated: the in-memory queue mutation already succeeded,
-/// and losing the on-disk mirror is not worth failing the caller's command
-/// over.
-fn persist_queue(app: &tauri::AppHandle, state: &AppState) {
-    let data_dir = match resolve_dirs(app) {
-        Ok(d) => PathBuf::from(d.data_dir),
-        Err(e) => {
-            log::warn!("save_queue: cannot resolve data dir: {e}");
-            return;
-        }
-    };
-    // Snapshot and write under one lock, so concurrent commands cannot write
-    // out of order; see `SAVE_LOCK`. Poisoning is not a concern: nothing under
-    // this guard can panic in a way that leaves shared state half-updated, so
-    // recovering the guard is better than taking the app down over a stale
-    // mirror.
-    let _saving = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let pending: VecDeque<QueueItem> = queue::snapshot(&state.queue).into_iter().collect();
-    if let Err(e) = store::save_queue(&data_dir, &pending) {
-        log::warn!("save_queue({}): {e}", data_dir.display());
-    }
-}
-
-/// Append `path` to the tail of the pending queue. Returns the pending
-/// queue's length after the insert.
-///
-/// Rejects with `"non_funkot"` when the track is analysed, effectively
-/// non-Funkot, and `allow_non_funkot` is false. Unanalysed tracks always
-/// pass. Tracks already in the queue are never removed by this gate.
-#[tauri::command(async)]
-fn enqueue(path: String, app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<usize, String> {
-    let dirs = resolve_dirs(&app)?;
-    let path_buf = PathBuf::from(&path);
-    if !ALLOW_NON_FUNKOT.load(Ordering::Relaxed)
-        && gated_non_funkot(
-            &path_buf,
-            Path::new(&dirs.cache_dir),
-            Path::new(&dirs.data_dir),
-        )
-    {
-        return Err("non_funkot".into());
-    }
-    let len = queue::enqueue(&state.queue, path_buf);
-    let request = MANUAL_PRIORITY_REQUEST.fetch_add(1, Ordering::AcqRel) + 1;
-    let prioritized = try_prioritize_manual(&state.queue, request);
-    persist_queue(&app, &state);
-    if prioritized {
-        persist_session();
-    }
-    Ok(len)
-}
-
-/// Current `allow_non_funkot` setting (also mirrors [`ALLOW_NON_FUNKOT`]).
 #[tauri::command(async)]
 fn get_allow_non_funkot(app: tauri::AppHandle) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
+    let _saving = SAVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let allow = store::load_settings(Path::new(&dirs.data_dir)).allow_non_funkot;
     ALLOW_NON_FUNKOT.store(allow, Ordering::Relaxed);
     Ok(allow)
 }
 
-/// Persist `allow_non_funkot` and update the live atomic used by folder drain.
-/// The atomic is stored **before** `SAVE_LOCK` is released.
 #[tauri::command(async)]
-fn set_allow_non_funkot(app: tauri::AppHandle, allow: bool) -> Result<bool, String> {
+fn set_allow_non_funkot(
+    app: tauri::AppHandle,
+    allow: bool,
+    state: tauri::State<AppState>,
+) -> Result<bool, String> {
+    let _prestart = playlist_service::lock_prestart_queue();
     let dirs = resolve_dirs(&app)?;
     let data = Path::new(&dirs.data_dir);
-    with_settings_rmw_then(
-        data,
-        |settings| {
-            settings.allow_non_funkot = allow;
-        },
-        |_| {
-            ALLOW_NON_FUNKOT.store(allow, Ordering::Relaxed);
-            allow
-        },
-    )
+    let service = playlist_service::existing().unwrap_or_else(|| {
+        playlist_service::get(data, Path::new(&dirs.cache_dir), &state.queue)
+    });
+    playlist_service::reconfigure_admission(&service, allow, PLAYBACK.get(), |settings| {
+        settings.allow_non_funkot = allow;
+        Ok(())
+    }).map_err(|error| error.message)?;
+    Ok(allow)
 }
 
-/// Current `settings.json` `labeling_mode` (raw, pre-platform-gate).
 #[tauri::command(async)]
 fn get_labeling_mode(app: tauri::AppHandle) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
     Ok(store::load_settings(Path::new(&dirs.data_dir)).labeling_mode)
 }
 
-/// Persist `labeling_mode`. Fixed at `Engine` construction (no live switch —
-/// see `EngineOptions::head_only_secs`), so a running session keeps whatever
-/// mode it started with; the new value takes effect on the next Start.
 #[tauri::command(async)]
 fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
@@ -4603,10 +4135,6 @@ fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     Ok(on)
 }
 
-/// The stored UI language, or `None` when the listener has never picked one
-/// (fresh install) — the UI then follows the platform locale. Also refreshes
-/// [`LOCALE_TAG`] so the Android notification agrees with the app after a
-/// cold start, not only after a switch.
 #[tauri::command(async)]
 fn get_locale(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let dirs = resolve_dirs(&app)?;
@@ -4615,12 +4143,6 @@ fn get_locale(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(locale)
 }
 
-/// Persist the UI language and apply it to the Android notification.
-///
-/// [`LOCALE_TAG`] is stored **before** `SAVE_LOCK` is released (same shape as
-/// `set_allow_non_funkot`). `service_sync_state` then makes a running
-/// `PlaybackService` rebuild its notification and re-read the tag through
-/// `currentLocaleTag`. Before playback starts it is deliberately a no-op.
 #[tauri::command(async)]
 fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
     let dirs = resolve_dirs(&app)?;
@@ -4639,13 +4161,11 @@ fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
     Ok(saved)
 }
 
-/// Used by the Android `currentLocaleTag` JNI entry.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn notification_locale_tag() -> String {
     LOCALE_TAG.lock().unwrap().clone()
 }
 
-/// `SAVE_LOCK`-scoped Settings read-modify-write: reload, mutate, atomic save.
 fn with_settings_rmw(
     data: &Path,
     mutate: impl FnOnce(&mut store::Settings),
@@ -4653,8 +4173,6 @@ fn with_settings_rmw(
     with_settings_rmw_then(data, mutate, |_| ())
 }
 
-/// Like [`with_settings_rmw`], but runs `after_save` **before** releasing
-/// `SAVE_LOCK` (e.g. update `ALLOW_NON_FUNKOT` after a successful persist).
 fn with_settings_rmw_then<R>(
     data: &Path,
     mutate: impl FnOnce(&mut store::Settings),
@@ -4670,257 +4188,28 @@ fn with_settings_rmw_then<R>(
     Ok(after_save(&settings))
 }
 
-/// `queue::edit_displayed`'s `revoke` argument for the main engine: hands
-/// back `Engine::next_track_path`'s track, or `None` if there is nothing left
-/// to take back.
-///
-/// Holds `playback.render`'s lock only long enough to call
-/// `Engine::revoke_next` — a few microseconds. The discarded
-/// `PreparedTrack`'s actual teardown happens on a separate thread
-/// (`retire_prepared`, funkot-core `engine.rs`), specifically so this call
-/// does not have to wait on it. This is the same lock the cpal callback
-/// takes with `try_lock` (`open_output_stream`), so — exactly as with
-/// `install_audition`/`resume_autodj` swapping the audition engine in and
-/// out — it is possible, if unlikely, for one audio buffer to lose that race
-/// and render silence.
-///
-/// Returns `None` (which `edit_displayed` turns into `EditError::TooLate`)
-/// if the main engine has not started yet, or if an audition engine is
-/// currently installed: `RenderState::audition` is what the callback is
-/// actually rendering then, so the main engine's `next_track` cannot
-/// meaningfully be revoked out from under it.
-///
-/// Re-checks `AUDITIONING`/`AUDITION_PREPARING` here, after taking the render
-/// lock, rather than trusting `reorder`/`dequeue`'s own entry check: those
-/// flags and `RenderState::audition` do not flip atomically together.
-/// `install_audition` sets `AUDITIONING` *before* it takes the render lock to
-/// install the engine, so a caller that got past the entry check could still
-/// find `state.audition` empty here and revoke anyway — a harmless but
-/// unintended extra re-decode. The reverse order is also possible in
-/// principle (an audition engine landing in `RenderState` a moment before
-/// its flag is set), so both the flags and `state.audition.is_some()` are
-/// checked, and either one alone is enough to refuse.
-fn revoke_reserved() -> Option<PathBuf> {
-    let playback = PLAYBACK.get()?;
-    let mut state = playback
-        .render
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if state.audition.is_some()
-        || AUDITIONING.load(Ordering::Relaxed)
-        || AUDITION_PREPARING.load(Ordering::Relaxed)
-    {
-        return None;
-    }
-    let path = state.engine.revoke_next();
-    if path.is_some() {
-        NEXT_PREPARED.store(false, Ordering::Relaxed);
-    }
-    path
-}
-
-/// Same engine-side revoke as [`revoke_reserved`], but rechecks the manual
-/// priority deadline from the engine while holding the render lock. Atomics
-/// used by the watchdog are only a wake-up hint and may lag a buffer.
-fn revoke_reserved_for_manual_priority() -> Option<PathBuf> {
-    let playback = PLAYBACK.get()?;
-    let mut state = playback
-        .render
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let auditioning = state.audition.is_some()
-        || AUDITIONING.load(Ordering::Relaxed)
-        || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let prepared = state.engine.next_track_path().is_some();
-    let frames = state.engine.frames_until_transition().unwrap_or(u64::MAX);
-    if !manual_priority_swap_safe(auditioning, prepared, frames, playback.sample_rate) {
-        return None;
-    }
-    let path = state.engine.revoke_next();
-    if path.is_some() {
-        NEXT_PREPARED.store(false, Ordering::Relaxed);
-    }
-    path
-}
-
-/// Replace a prepared automatic next track with the oldest waiting manual
-/// item when there is enough runway to decode the replacement safely.
-/// Returns true only when a replacement actually happened.
-fn clear_request_if_current(cell: &AtomicU64, request: u64) {
-    let _ = cell.compare_exchange(
-        request,
-        0,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    );
-}
-
-fn clear_manual_priority_request(request: u64) {
-    clear_request_if_current(&MANUAL_PRIORITY_REQUEST, request);
-}
-
-fn try_prioritize_manual(queue: &SharedQueue, request: u64) -> bool {
-    if !queue::manual_priority_needed(queue) {
-        clear_manual_priority_request(request);
-        return false;
-    }
-    let auditioning =
-        AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let prepared = NEXT_PREPARED.load(Ordering::Relaxed);
-    if auditioning || !prepared {
-        return false;
-    }
-    let frames = FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
-    let safe = PLAYBACK.get().is_some_and(|playback| {
-        manual_priority_swap_safe(auditioning, prepared, frames, playback.sample_rate)
-    });
-    if !safe {
-        // This automatic track is already committed. The manual partition is
-        // at the head of pending, so it will take over immediately after it.
-        clear_manual_priority_request(request);
-        return false;
-    }
-
-    let Some(revoked) = queue::prioritize_manual(queue, revoke_reserved_for_manual_priority) else {
-        return false;
-    };
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        store::retire_revoked(&mut session.in_flight, &revoked);
-    }
-    clear_manual_priority_request(request);
-    true
-}
-
-/// Move an item within the *displayed* queue list (`[displayed reserved?] ++
-/// pending`; index `0` is next-up `reserved` when present — matches `QueueSnapshot` and
-/// `queue::QueueEdit`'s doc comment). `expect` must be the path currently
-/// shown at `from`, so a caller acting on a stale view is rejected instead of
-/// moving whatever now happens to be there.
-///
-/// Errors are one of `queue::EditError::as_str`'s codes (`"too_late"` /
-/// `"stale"` / `"out_of_range"`), or `"auditioning"` while an audition is
-/// running or still preparing. `src/lib/tauri.ts` and `src/lib/state.svelte.ts`
-/// match on these exact strings to choose a Japanese toast message — keep
-/// this contract in sync on both sides; changing one without the other fails
-/// silently (an unrecognised code just falls through to a generic message).
 #[tauri::command(async)]
-fn reorder(
-    from: usize,
-    to: usize,
-    expect: QueueItem,
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<(), String> {
-    if AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed) {
-        return Err("auditioning".into());
-    }
-    // `revoke_reserved`'s return value, captured here so it can be applied to
-    // `SESSION.in_flight` after `edit_displayed` returns and both the queue
-    // and render locks it was called under are released — see
-    // `store::retire_revoked`'s doc comment for why this matters (otherwise a
-    // restart brings the reordered-away track right back).
-    let mut revoked: Option<PathBuf> = None;
-    queue::edit_displayed(
-        &state.queue,
-        QueueEdit::Move { from, to },
-        &expect,
-        || {
-            let path = revoke_reserved();
-            revoked = path.clone();
-            path
-        },
-    )
-    .map_err(|e| e.as_str().to_string())?;
-    if let Some(path) = revoked {
-        {
-            let mut session = SESSION
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let item = QueueItem {
-                path,
-                origin: expect.origin,
-            };
-            store::retire_revoked(&mut session.in_flight, &item);
-        }
-        persist_session();
-    }
-    persist_queue(&app, &state);
-    Ok(())
-}
-
-/// Remove the item at displayed index `index` (see `reorder`'s doc comment
-/// for what "displayed" means and the error-code contract with the
-/// frontend). `expect` must be the path currently shown there.
-///
-/// Returns the removed path on success — `edit_displayed` only succeeds once
-/// it has confirmed the path at `index` equals `expect`, so `expect` itself
-/// is that path.
-#[tauri::command(async)]
-fn dequeue(
-    index: usize,
-    expect: QueueItem,
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<QueueItem, String> {
-    if AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed) {
-        return Err("auditioning".into());
-    }
-    // See `reorder`'s matching comment: `revoke_reserved`'s result is applied
-    // to `SESSION.in_flight` only after `edit_displayed` returns, once the
-    // queue/render locks it ran under are released.
-    let mut revoked: Option<PathBuf> = None;
-    queue::edit_displayed(
-        &state.queue,
-        QueueEdit::Remove { index },
-        &expect,
-        || {
-            let path = revoke_reserved();
-            revoked = path.clone();
-            path
-        },
-    )
-    .map_err(|e| e.as_str().to_string())?;
-    if let Some(path) = revoked {
-        {
-            let mut session = SESSION
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let item = QueueItem {
-                path,
-                origin: expect.origin,
-            };
-            store::retire_revoked(&mut session.in_flight, &item);
-        }
-        persist_session();
-    }
-    persist_queue(&app, &state);
-    Ok(expect)
-}
-
-/// Current queue contents, for the UI to render.
-#[tauri::command]
-fn queue_state(state: tauri::State<AppState>) -> Result<QueueSnapshot, String> {
-    // Fixed order: SESSION → queue. Hold both just long enough to produce a
-    // mutually consistent snapshot for the frontend's exclusion union.
-    let (reserved, pending, in_flight) = {
-        let session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (reserved, pending) = queue::state_snapshot(&state.queue);
-        (reserved, pending, session.in_flight.clone())
+fn queue_state(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<QueueSnapshot, String> {
+    let _prestart = playlist_service::lock_prestart_queue();
+    let service = match playlist_service::existing() {
+        Some(service) => service,
+        None => { let dirs = resolve_dirs(&app)?;
+            playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue) }
     };
+    let mut owner = service.lock().unwrap_or_else(|e|e.into_inner());
+    owner.reconcile();
+    let source = owner.target();
+    let catalog_revision = source.revision;
+    let playlist_store_status = owner.store_status();
+    let playlist = owner.active().map(|id|owner.details(id, false)).transpose().map_err(|e| e.code)?;
+    let (reserved, pending, in_flight) = owner.queue_view();
+    drop(owner);
     let auditioning =
         AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
     let frames = FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
     let transition_in_secs = if auditioning || frames == u64::MAX {
         None
     } else {
-        // Same guard as `played_duration_secs`: a `0` sample rate would turn
-        // this into `inf`, which `reserved_swappable`'s `> SWAP_DEADLINE_SECS`
-        // check below would then read as "plenty of runway".
         PLAYBACK.get().and_then(|p| {
             if p.sample_rate == 0 {
                 return None;
@@ -4932,17 +4221,16 @@ fn queue_state(state: tauri::State<AppState>) -> Result<QueueSnapshot, String> {
         && !auditioning
         && NEXT_PREPARED.load(Ordering::Relaxed)
         && transition_in_secs.is_some_and(|s| s > SWAP_DEADLINE_SECS);
-    // Not `reserved_swappable`-derived on purpose: that flag is deliberately
-    // `false` during an audition (edits must not reach into `reserved` then),
-    // but `reserved_prepared` reads as prepared during an audition/pause so
-    // the "準備中" badge does not stay stuck on screen for their whole
-    // duration — see the field's doc comment.
     let paused = PLAYBACK
         .get()
         .is_some_and(|p| p.paused.load(Ordering::Relaxed));
     let reserved_prepared = reserved.is_some()
         && (auditioning || paused || NEXT_PREPARED.load(Ordering::Relaxed));
     Ok(QueueSnapshot {
+        source,
+        playlist,
+        catalog_revision,
+        playlist_store_status,
         reserved,
         pending,
         in_flight,
@@ -4954,47 +4242,27 @@ fn queue_state(state: tauri::State<AppState>) -> Result<QueueSnapshot, String> {
     })
 }
 
-/// One row of the library listing: a track plus whatever the analysis cache
-/// already knows about it.
 #[derive(serde::Serialize, Clone)]
 struct TrackRow {
     content_hash: Option<String>,
-    /// Absolute path. Used as the UI's key.
     path: String,
-    /// Tag TITLE, or file name when absent (same resolution as session metadata).
     title: String,
-    /// Tag ARTIST, or `""` when absent.
     artist: String,
-    /// Rounded seconds from analysis `total_frames` / `sample_rate`, if analyzed.
     duration_secs: Option<u32>,
-    /// Whether a cached analysis exists. If false, the bar fields are null.
     analyzed: bool,
-    /// Effective Funkot flag (`override.funkot` ?? analysis). Unanalysed rows
-    /// are `true` so the library does not grey them; the enqueue gate still
-    /// lets unanalysed tracks through separately.
     is_funkot: bool,
-    /// Human Funkot / non-Funkot label from `labels.json`. Unlabeled is `None`
-    /// (distinct from effective [`Self::is_funkot`]).
     label: Option<bool>,
     intro_bars: Option<u32>,
-    /// The structural outro boundary — where the track collapses. This is the
-    /// number the UI shows and edits.
     outro_structure_bars: Option<u32>,
-    /// The mix trigger the engine derives from the boundary. Read-only, shown
-    /// only so the effect of an edit is visible.
     outro_bars: Option<u32>,
     intro_manual: bool,
     outro_manual: bool,
     intro_low_confidence: bool,
     outro_low_confidence: bool,
-    /// `history.json` `last_played_ms` for this track's content hash; `None`
-    /// when never heard (count is not exposed on the row).
     played_at_ms: Option<u64>,
-    /// Stable library-addition batch from `hash-index.json`.
     added_order: Option<u64>,
 }
 
-/// Counts of human labels vs library size for the labeling UI.
 #[derive(serde::Serialize, Clone)]
 struct LabelStats {
     labeled: usize,
@@ -5003,20 +4271,13 @@ struct LabelStats {
     not_funkot: usize,
 }
 
-/// Guards against starting a second analysis worker while one is running.
 static ANALYZING: AtomicBool = AtomicBool::new(false);
+static LIBRARY_ANALYSIS_BUSY: AtomicBool = AtomicBool::new(false);
+static MANUAL_NEXT_PENDING: AtomicBool = AtomicBool::new(false);
+static MANUAL_NEXT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static MANUAL_NEXT_EXPECTED_INDEX: AtomicUsize = AtomicUsize::new(0);
+static MANUAL_NEXT_REQUEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// The cache entry for `path`, but only if it is *complete* -- present and
-/// with `needs_reanalysis` clear. `cache::load` alone is not enough: a kept
-/// entry with a stripped auto side (see `cache::purge_auto`) still loads, but
-/// the loader thread would have to run a fresh analysis on it before playback
-/// could use it, which is exactly the synchronous-analysis stall this exists
-/// to keep out of the audio path. Centralised so the library listing
-/// (`track_row`), `refresh_library`'s pending pick, and the loader-status log in
-/// `audio_thread` cannot drift on what "still needs analysis" means.
-///
-/// `hash` is the caller's already-resolved content hash — this never opens the
-/// audio file. A missing / incomplete cache entry reads the same as "not cached".
 fn analyzed_cache_entry(
     cache_dir: &std::path::Path,
     hash: &str,
@@ -5024,33 +4285,67 @@ fn analyzed_cache_entry(
     funkot_core::cache::load(cache_dir, hash).filter(|a| !a.needs_reanalysis)
 }
 
-/// `true` when the track is analysed and effectively non-Funkot — the gate
-/// condition shared by enqueue reject and folder-drain skip. Unanalysed
-/// tracks are never gated. Does not consult `allow_non_funkot` (caller does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlaybackAdmission {
+    Accepted,
+    Rejected,
+    Unavailable,
+}
+
+pub(crate) fn admit_playback_path(
+    path: &std::path::Path,
+    cache_dir: &std::path::Path,
+    data_dir: &std::path::Path,
+    allow_non_funkot: bool,
+) -> PlaybackAdmission {
+    if allow_non_funkot {
+        return PlaybackAdmission::Accepted;
+    }
+    let Ok(hash) = store_cache::content_hash(data_dir, path) else {
+        return PlaybackAdmission::Unavailable;
+    };
+    if analyzed_cache_entry(cache_dir, &hash).is_none() {
+        let Ok(buffer) = funkot_core::decode::decode_file(path) else {
+            return PlaybackAdmission::Unavailable;
+        };
+        if funkot_core::cache::fill_missing(path, cache_dir, &buffer).is_err() {
+            return PlaybackAdmission::Unavailable;
+        }
+        reapply_overrides(path, cache_dir, data_dir);
+    }
+    let Some(analysis) = analyzed_cache_entry(cache_dir, &hash) else {
+        return PlaybackAdmission::Unavailable;
+    };
+    let override_funkot = store::load_overrides(data_dir)
+        .get(&hash)
+        .and_then(|override_| override_.funkot);
+    if store::effective_is_funkot(analysis.is_funkot, override_funkot) {
+        PlaybackAdmission::Accepted
+    } else {
+        PlaybackAdmission::Rejected
+    }
+}
+#[cfg(test)]
 fn gated_non_funkot(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
 ) -> bool {
-    // Read-only use of the index: never save here. Persist is `refresh_library`
-    // only — otherwise folder-drain / enqueue races with refresh and can
-    // overwrite a pruned index with a stale map. `store_cache` is read-only
-    // for exactly that reason, so it is the right side of that rule.
-    let Ok(hash) = store_cache::content_hash(data_dir, path) else {
-        return false;
-    };
-    let Some(a) = analyzed_cache_entry(cache_dir, &hash) else {
-        return false;
-    };
-    let override_funkot = store::load_overrides(data_dir)
-        .get(&hash)
-        .and_then(|o| o.funkot);
-    !store::effective_is_funkot(a.is_funkot, override_funkot)
+    gated_with_overrides(path, cache_dir, data_dir, &store::load_overrides(data_dir))
 }
 
-/// Pending restore can include folder-drain `in_flight`; apply the same gate
-/// as enqueue / folder skip so analysed non-Funkot are not replayed when
-/// `allow` is off. Does not read `ALLOW_NON_FUNKOT` (caller passes it).
+fn gated_with_overrides(
+    path: &Path,
+    cache_dir: &Path,
+    data_dir: &Path,
+    overrides: &store::Overrides,
+) -> bool {
+    let Ok(hash) = store_cache::content_hash(data_dir, path) else { return false; };
+    let Some(analysis) = analyzed_cache_entry(cache_dir, &hash) else { return false; };
+    let override_funkot = overrides.get(&hash).and_then(|entry| entry.funkot);
+    !store::effective_is_funkot(analysis.is_funkot, override_funkot)
+}
+
 #[cfg(test)]
 fn apply_non_funkot_gate(
     paths: Vec<PathBuf>,
@@ -5067,24 +4362,7 @@ fn apply_non_funkot_gate(
         .collect()
 }
 
-fn apply_non_funkot_gate_items(
-    items: Vec<QueueItem>,
-    cache_dir: &std::path::Path,
-    data_dir: &std::path::Path,
-    allow: bool,
-) -> Vec<QueueItem> {
-    if allow {
-        return items;
-    }
-    items
-        .into_iter()
-        .filter(|item| !gated_non_funkot(&item.path, cache_dir, data_dir))
-        .collect()
-}
-
-/// Setup-only gate: hash-index + analysis cache + overrides, no music-file I/O.
-/// Path missing from the index, or cache miss, → not gated (same as
-/// `gated_non_funkot` when hash fails / cache misses).
+#[cfg(test)]
 fn gated_non_funkot_from_index(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -5101,9 +4379,6 @@ fn gated_non_funkot_from_index(
     !store::effective_is_funkot(a.is_funkot, override_funkot)
 }
 
-/// Like [`apply_non_funkot_gate`], but never stats/hashes/exists music files.
-/// Loads hash-index and overrides once. Used by setup preload only;
-/// `start_impl` keeps the strict gate.
 #[cfg(test)]
 fn apply_non_funkot_gate_from_index(
     paths: Vec<PathBuf>,
@@ -5122,88 +4397,25 @@ fn apply_non_funkot_gate_from_index(
         .collect()
 }
 
-fn apply_non_funkot_gate_items_from_index(
-    items: Vec<QueueItem>,
-    cache_dir: &std::path::Path,
-    data_dir: &std::path::Path,
-    allow: bool,
-) -> Vec<QueueItem> {
-    if allow {
-        return items;
-    }
-    let index = store::load_hash_index(data_dir).index;
-    let overrides = store::load_overrides(data_dir);
-    items
-        .into_iter()
-        .filter(|item| {
-            !gated_non_funkot_from_index(&item.path, cache_dir, &index, &overrides)
-        })
-        .collect()
-}
-
-/// Queue-tab preload shared by desktop and Android setup. Does not touch
-/// music files (`exists` is always true; gate is index-only).
 fn preload_queue_tab(app: &tauri::AppHandle, data: PathBuf, cache_dir: &Path) {
     use tauri::Manager;
     let _ = DATA_DIR.set(data.clone());
-    let session = store::load_session(&data);
-    let settings = store::load_settings(&data);
-    ALLOW_NON_FUNKOT.store(settings.allow_non_funkot, Ordering::Relaxed);
-    // Earliest point settings are on hand. Seeding here rather than waiting
-    // for the UI's `get_locale` means a notification raised before the WebView
-    // has finished starting already speaks the right language.
-    *LOCALE_TAG.lock().unwrap() = settings.locale.clone().unwrap_or_default();
-    let saved = store::load_queue(&data).unwrap_or_else(|e| {
-        log::warn!("setup: load_queue({}): {e}", data.display());
-        Vec::new()
-    });
-    let restored = store::restored_pending(&session.in_flight, &saved, |_| true);
-    let restored = apply_non_funkot_gate_items_from_index(
-        restored,
-        cache_dir,
-        &data,
-        ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
-    );
     let state = app.state::<AppState>();
-    queue::replace_pending(&state.queue, restored);
+    let _prestart = playlist_service::lock_prestart_queue();
+    let service = playlist_service::get(&data, cache_dir, &state.queue);
+    let restored = match service.lock().unwrap_or_else(|e| e.into_inner()).restore_saved_queue() {
+        Ok(restored) => restored,
+        Err(error) => {
+            log::warn!("setup: cannot safely recover saved playback state: {}", error.message);
+            return;
+        }
+    };
+    drop(_prestart);
+    ALLOW_NON_FUNKOT.store(restored.settings.allow_non_funkot, Ordering::Relaxed);
+    *LOCALE_TAG.lock().unwrap() = restored.settings.locale.unwrap_or_default();
 
-    // The preload is not only a view: from this point the restored entries
-    // are editable as ordinary pending rows. Commit that ownership transfer
-    // before the UI can delete/reorder them, otherwise start_impl reloads the
-    // old session.json and resurrects rows the listener already removed.
-    // Write queue first, then clear session, so a crash cannot lose an
-    // in-flight track from both files. Use the already-resolved data path;
-    // persist_queue would call resolve_dirs and probe a potentially slow SMB
-    // music folder on the GUI thread.
-    let _saving = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let pending: VecDeque<QueueItem> = queue::snapshot(&state.queue).into_iter().collect();
-    match store::save_restored_queue_and_clear_session(&data, &pending) {
-        Ok(()) => {
-            let mut live = SESSION
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *live = store::Session::new();
-        }
-        Err(e) => {
-            log::warn!("setup: cannot persist preloaded queue/session: {e}");
-        }
-    }
 }
 
-/// Build one `TrackRow` from whatever `analyzed_cache_entry` returns for `hash`.
-///
-/// `hash` is resolved once by the caller (`resolve_content_hash` /
-/// `resolve_library_file` / `content_hash`) so this path never content-hashes
-/// the file again.
-///
-/// `tags: Some` uses the caller's tags (library refresh after hash-index
-/// resolve). `tags: None` falls back to [`cached_tags_for`] (analysis worker
-/// and other call sites).
-///
-/// `label` comes from `labels` (content-hash key), not from `overrides.funkot`.
-/// `played_at_ms` comes from `history` (same key).
 fn track_row(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -5274,9 +4486,6 @@ mod cache_state_tests {
     use super::*;
     use funkot_core::engine::TrackSource;
 
-    /// Fresh temp dir per test, cleaned up on drop. Same shape as the one in
-    /// `store`'s tests; not shared because neither module should have to
-    /// export test scaffolding to the other.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -5300,8 +4509,6 @@ mod cache_state_tests {
         }
     }
 
-    /// A file to hash plus a plausible analysis of it. The contents are never
-    /// decoded — only `content_hash` reads them — so any bytes will do.
     fn track_with_analysis(dir: &Path) -> (PathBuf, funkot_core::TrackAnalysis) {
         let track = dir.join("track.wav");
         std::fs::write(&track, vec![0u8; 4096]).unwrap();
@@ -5310,12 +4517,29 @@ mod cache_state_tests {
             frames: 48_000 * 200,
             samples: Vec::new(),
         };
-        (track, funkot_core::cache::provisional(&buffer, "track.wav"))
+        let mut analysis = funkot_core::cache::provisional(&buffer, "track.wav");
+        analysis.needs_reanalysis = false;
+        (track, analysis)
     }
 
     fn store_for(track: &Path, cache_dir: &Path, analysis: &funkot_core::TrackAnalysis) {
         let hash = funkot_core::cache::content_hash(track).unwrap();
         funkot_core::cache::store(cache_dir, &hash, analysis).unwrap();
+    }
+
+    fn block_store_replacement(data_dir: &Path, name: &str) -> PathBuf {
+        let destination = data_dir.join(name);
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(destination.join("sentinel"), b"old user data").unwrap();
+        destination
+    }
+
+    fn assert_store_blocker_intact(destination: &Path) {
+        assert!(destination.is_dir());
+        assert_eq!(
+            std::fs::read(destination.join("sentinel")).unwrap(),
+            b"old user data"
+        );
     }
 
     #[test]
@@ -5355,19 +4579,12 @@ mod cache_state_tests {
         );
         assert!(row.analyzed);
         assert_eq!(row.intro_bars, Some(analysis.intro_bars));
-        // Tagless fixture: title falls back to file name, artist empty;
-        // duration comes from provisional frames / sample_rate (200s).
         assert_eq!(row.title, file_name_str(&track));
         assert_eq!(row.artist, "");
         assert_eq!(row.duration_secs, Some(200));
         assert_eq!(row.is_funkot, analysis.is_funkot);
     }
 
-    /// The regression this whole change turns on. An entry that loads but has
-    /// `needs_reanalysis` set is one the engine's loader will re-analyse *on
-    /// its own thread, mid-playback* — so the library must not call it
-    /// analyzed, or the background worker skips it and the listener gets the
-    /// silence instead.
     #[test]
     fn an_entry_needing_reanalysis_reads_as_unanalyzed() {
         let dir = TempDir::new("stale");
@@ -5387,8 +4604,6 @@ mod cache_state_tests {
             None,
         );
         assert!(!row.analyzed);
-        // And the numbers are withheld too: showing bars the engine is about
-        // to recompute invites hand-correcting a value that is on its way out.
         assert_eq!(row.intro_bars, None);
         assert_eq!(row.outro_structure_bars, None);
         assert!(row.is_funkot);
@@ -5411,8 +4626,6 @@ mod cache_state_tests {
         .analyzed);
     }
 
-    /// `track_row` must honour the hash the caller already resolved — no second
-    /// `content_hash` — so an override keyed by that hash is applied.
     #[test]
     fn track_row_uses_passed_hash_for_override_without_rehash() {
         let cache = TempDir::new("row-hash-cache");
@@ -5442,8 +4655,6 @@ mod cache_state_tests {
         assert!(row.is_funkot);
     }
 
-    /// `tags: Some` must be used as-is — no `cached_tags_for` / file open.
-    /// A missing path would fail probe; passed tags still win.
     #[test]
     fn track_row_uses_passed_tags_without_probe() {
         let dir = TempDir::new("row-tags");
@@ -5551,7 +4762,6 @@ mod cache_state_tests {
         analysis.is_funkot = false;
         store_for(&non_funkot, &cache.0, &analysis);
 
-        // Second file: different bytes so a distinct hash; no cache entry.
         let unanalysed = cache.0.join("unanalysed.wav");
         std::fs::write(&unanalysed, vec![1u8; 4096]).unwrap();
 
@@ -5661,9 +4871,58 @@ mod cache_state_tests {
         assert_eq!(out, vec![track]);
     }
 
-    /// Cancel/undo with `mark_manual = false` must clear the touched side's
-    /// manual flag and drop its `library.json` override (the bug where `*`
-    /// survived after values reverted).
+    #[test]
+    fn adopted_core_reanalyzes_v14_without_losing_player_manual_edits_or_undo() {
+        let cache = TempDir::new("v14-player-cache");
+        let data = TempDir::new("v14-player-data");
+        let (track, mut old) = track_with_analysis(&cache.0);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let cache_file = cache.0.join(format!("{hash}.json"));
+        old.version = 14;
+        old.intro_bars = 8;
+        old.outro_structure_bars = 8;
+        std::fs::write(&cache_file, serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(analyzed_cache_entry(&cache.0, &hash).is_none());
+        set_bars_impl(&cache.0, &data.0, &track, Some(8), Some(8), true).unwrap();
+        let sample_rate = 8_000;
+        let frames = sample_rate * 64;
+        let mut samples = vec![0.0f32; frames * 2];
+        for beat in 0..192 {
+            let start = (beat as f64 * sample_rate as f64 / 3.0).round() as usize;
+            for offset in 0..(sample_rate * 80 / 1000).min(frames - start) {
+                let time = offset as f64 / sample_rate as f64;
+                let value = (0.8 * (-time / 0.03).exp()
+                    * (2.0 * std::f64::consts::PI * 60.0 * time).sin()) as f32;
+                samples[(start + offset) * 2] = value;
+                samples[(start + offset) * 2 + 1] = value;
+            }
+        }
+        let buffer = funkot_core::decode::AudioBuffer {
+            sample_rate: sample_rate as u32, frames: frames as u64, samples,
+        };
+        let fresh = funkot_core::cache::get_or_analyze(&track, &cache.0, &buffer).unwrap();
+        assert_eq!(fresh.version, 15);
+        assert_eq!((fresh.intro_bars, fresh.outro_structure_bars, fresh.outro_bars), (8, 8, 24));
+        std::fs::remove_file(&cache_file).unwrap();
+        let rebuilt = funkot_core::cache::get_or_analyze(&track, &cache.0, &buffer).unwrap();
+        assert!(!rebuilt.intro_bars_manual && !rebuilt.outro_structure_bars_manual);
+        reapply_overrides(&track, &cache.0, &data.0);
+        let restarted = funkot_core::cache::load(&cache.0, &hash).unwrap();
+        assert!(restarted.intro_bars_manual && restarted.outro_structure_bars_manual);
+        assert!(!restarted.outro_bars_manual);
+        assert_eq!((restarted.intro_bars, restarted.outro_structure_bars, restarted.outro_bars), (8, 8, 24));
+        assert_eq!(store::load_overrides(&data.0).get(&hash).unwrap().intro_bars, Some(8));
+        set_bars_impl(&cache.0, &data.0, &track, Some(16), Some(16), false).unwrap();
+        funkot_core::cache::purge_auto(&cache.0).unwrap();
+        let automatic = funkot_core::cache::get_or_analyze(&track, &cache.0, &buffer).unwrap();
+        reapply_overrides(&track, &cache.0, &data.0);
+        let restarted = funkot_core::cache::load(&cache.0, &hash).unwrap();
+        assert!(!restarted.intro_bars_manual && !restarted.outro_structure_bars_manual
+            && !restarted.outro_bars_manual);
+        assert!(automatic.intro_bars >= 16 && automatic.outro_structure_bars >= 16);
+        assert!(!store::load_overrides(&data.0).contains_key(&hash));
+    }
+
     #[test]
     fn set_bars_mark_manual_false_clears_flag_and_override() {
         let cache = TempDir::new("set-bars-cache");
@@ -5706,7 +4965,6 @@ mod cache_state_tests {
         assert!(!overrides.contains_key(&hash));
     }
 
-    /// Confirm / normal chip edit survives fresh cache and library.json reads.
     #[test]
     fn set_bars_mark_manual_true_persists_across_reloads() {
         let cache = TempDir::new("set-bars-keep-cache");
@@ -5738,6 +4996,56 @@ mod cache_state_tests {
     }
 
     #[test]
+    fn set_bars_impl_returns_error_when_library_replacement_fails() {
+        let cache = TempDir::new("set-bars-persist-failure-cache");
+        let data = TempDir::new("set-bars-persist-failure-data");
+        let (track, analysis) = track_with_analysis(&cache.0);
+        store_for(&track, &cache.0, &analysis);
+        let mut history = store::History::new();
+        history.insert(
+            "unrelated".into(),
+            store::PlayRecord {
+                count: 1,
+                last_played_ms: 2,
+            },
+        );
+        store::save_history(&data.0, &history).unwrap();
+        let library = block_store_replacement(&data.0, "library.json");
+
+        assert!(set_bars_impl(
+            &cache.0,
+            &data.0,
+            &track,
+            Some(analysis.intro_bars + 4),
+            None,
+            true,
+        )
+        .is_err());
+
+        assert_store_blocker_intact(&library);
+        assert_eq!(store::load_history(&data.0), history);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let edited = funkot_core::cache::load(&cache.0, &hash).unwrap();
+        assert_eq!(edited.intro_bars, analysis.intro_bars + 4);
+        assert!(edited.intro_bars_manual);
+        let disk_overrides = store::load_overrides(&data.0);
+        let disk_labels = store::load_labels(&data.0);
+        let disk_history = store::load_history(&data.0);
+        assert!(disk_overrides.is_empty());
+        let row = track_row(
+            &track,
+            &cache.0,
+            &disk_overrides,
+            &disk_labels,
+            &disk_history,
+            Some(&hash),
+            None,
+        );
+        assert_eq!(row.intro_bars, Some(analysis.intro_bars + 4));
+        assert!(row.intro_manual);
+    }
+
+    #[test]
     fn reapply_overrides_does_not_resurrect_a_worker_start_override_after_undo() {
         let cache = TempDir::new("reapply-undo-cache");
         let data = TempDir::new("reapply-undo-data");
@@ -5764,8 +5072,6 @@ mod cache_state_tests {
         )
         .unwrap();
 
-        // Simulate the worker writing a fresh automatic result after it had
-        // captured the old override, then reapply only what is now on disk.
         store_for(&track, &cache.0, &analysis);
         reapply_overrides(&track, &cache.0, &data.0);
 
@@ -5819,8 +5125,6 @@ mod cache_state_tests {
         );
     }
 
-    /// `path_str` is what `PlayerState` now uses to identify a track; it must
-    /// agree with `TrackRow::path` or the frontend's map-key lookups break.
     #[test]
     fn path_str_matches_track_row_path() {
         let cache = TempDir::new("path-str-cache");
@@ -5862,6 +5166,94 @@ mod cache_state_tests {
                 .and_then(|o| o.funkot),
             Some(true)
         );
+    }
+
+    #[test]
+    fn set_label_impl_returns_error_when_label_and_library_replacements_fail() {
+        let cache = TempDir::new("label-persist-failure-cache");
+        let data = TempDir::new("label-persist-failure-data");
+        let (track, analysis) = track_with_analysis(&cache.0);
+        store_for(&track, &cache.0, &analysis);
+        let mut history = store::History::new();
+        history.insert(
+            "unrelated".into(),
+            store::PlayRecord {
+                count: 1,
+                last_played_ms: 2,
+            },
+        );
+        store::save_history(&data.0, &history).unwrap();
+        let labels = block_store_replacement(&data.0, "labels.json");
+        let library = block_store_replacement(&data.0, "library.json");
+
+        assert!(set_label_impl(&cache.0, &data.0, &track, Some(true)).is_err());
+
+        assert_store_blocker_intact(&labels);
+        assert_store_blocker_intact(&library);
+        assert_eq!(store::load_history(&data.0), history);
+    }
+
+    #[test]
+    fn set_label_impl_returns_error_when_label_replacement_fails_without_mirror_write() {
+        let cache = TempDir::new("label-only-persist-failure-cache");
+        let data = TempDir::new("label-only-persist-failure-data");
+        let (track, analysis) = track_with_analysis(&cache.0);
+        store_for(&track, &cache.0, &analysis);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let mut overrides = store::Overrides::new();
+        overrides.insert(
+            hash.clone(),
+            store::BarOverride {
+                intro_bars: Some(8),
+                funkot: Some(true),
+                ..Default::default()
+            },
+        );
+        store::save_overrides(&data.0, &overrides).unwrap();
+        let library_before = std::fs::read(data.0.join("library.json")).unwrap();
+        let labels = block_store_replacement(&data.0, "labels.json");
+
+        let error = set_label_impl(&cache.0, &data.0, &track, Some(false))
+            .err().expect("failed label replacement must reject");
+
+        assert!(error.contains("cannot persist labels"));
+        assert_store_blocker_intact(&labels);
+        assert_eq!(
+            std::fs::read(data.0.join("library.json")).unwrap(),
+            library_before
+        );
+        assert_eq!(
+            store::load_overrides(&data.0)
+                .get(&hash)
+                .and_then(|entry| entry.intro_bars),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn set_label_impl_returns_error_when_mirror_replacement_fails_after_clearing_label() {
+        let cache = TempDir::new("label-mirror-persist-failure-cache");
+        let data = TempDir::new("label-mirror-persist-failure-data");
+        let (track, analysis) = track_with_analysis(&cache.0);
+        store_for(&track, &cache.0, &analysis);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let mut labels = store::Labels::new();
+        labels.insert(
+            hash.clone(),
+            store::TrackLabel {
+                verdict: true,
+                labeled_at_ms: 1,
+            },
+        );
+        store::save_labels(&data.0, &labels).unwrap();
+        let library = block_store_replacement(&data.0, "library.json");
+
+        let error = set_label_impl(&cache.0, &data.0, &track, None)
+            .err().expect("failed mirror replacement must reject");
+
+        assert!(error.contains("label saved, but playback override could not be saved"));
+        assert!(store::load_labels(&data.0).is_empty());
+        assert_store_blocker_intact(&library);
     }
 
     #[test]
@@ -6090,7 +5482,6 @@ mod cache_state_tests {
         )
         .unwrap();
 
-        // No list/pull: revision stale, but fold still clears A's stamp.
         clear_play_counts_impl(&data.0).unwrap();
 
         let loaded = store::load_hash_index(&data.0).index;
@@ -6100,10 +5491,8 @@ mod cache_state_tests {
             Some("2026-01-02T00:00:00Z")
         );
         assert!(store::load_history(&data.0).is_empty());
-        // Play log is NOT cleared by clear_play_counts:
         assert_eq!(store::load_play_log(&data.0).len(), 1);
 
-        // Without pull, A must not reappear as NEW after history wipe.
         let settings = store::Settings {
             arrivals_baseline_done: true,
             ..Default::default()
@@ -6136,8 +5525,7 @@ mod cache_state_tests {
         let err = clear_play_counts_with_index_save(
             &data.0,
             |_dir, _idx| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                Err(std::io::Error::other(
                     "injected index save failure",
                 ))
             },
@@ -6217,7 +5605,6 @@ mod cache_state_tests {
             Some("2026-01-02T00:00:00Z")
         );
 
-        // Play log is untouched
         assert_eq!(store::load_play_log(&data.0).len(), 1);
     }
 
@@ -6259,7 +5646,6 @@ mod cache_state_tests {
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].at_ms, 200);
 
-        // History count is untouched
         assert_eq!(store::load_history(&data.0)["hash-a"].count, 2);
     }
 
@@ -6315,7 +5701,6 @@ mod cache_state_tests {
             },
         )
         .unwrap();
-        // No hash-index.json → Missing provenance.
         let err = list_new_arrivals_impl(&data.0).unwrap_err();
         assert!(
             err.contains("arrivals_index_unavailable"),
@@ -6419,9 +5804,6 @@ mod cache_state_tests {
         let in_flight = vec![QueueItem::manual(PathBuf::from("/music/z.flac"))];
         let added = queue_new_arrivals_with(&data.0, &cache.0, &q, true, &in_flight).unwrap();
         assert_eq!(added, 2);
-        // `queue_new_arrivals` calls `persist_queue` only after this returns
-        // (INDEX/SAVE/queue guards dropped). Do not try_lock process-wide
-        // mutexes here — other tests share them.
 
         let (reserved, pending) = queue::state_snapshot(&q);
         assert_eq!(reserved, None);
@@ -6430,8 +5812,9 @@ mod cache_state_tests {
             Some(PathBuf::from("/music/r.flac"))
         );
         assert_eq!(
-            pending,
+            pending.iter().map(|item| item.path.clone()).collect::<Vec<_>>(),
             vec![
+                PathBuf::from("/music/r.flac"),
                 PathBuf::from("/music/old.flac"),
                 PathBuf::from("/music/a.flac"),
                 PathBuf::from("/music/m.flac"),
@@ -6471,8 +5854,6 @@ mod cache_state_tests {
                 skipped: 0,
             }
         );
-        // Selection order, not sorted: the list the listener ticked is the
-        // order they expect to hear.
         assert_eq!(
             queue::snapshot(&q),
             vec![
@@ -6502,7 +5883,6 @@ mod cache_state_tests {
                 "/music/a.flac".to_string(),
                 "/music/b.flac".to_string(),
                 "/music/c.flac".to_string(),
-                // A duplicate inside one selection is a skip too.
                 "/music/c.flac".to_string(),
             ],
         );
@@ -6554,7 +5934,6 @@ mod cache_state_tests {
             &[nf_path.clone(), ua_path.clone()],
         );
 
-        // One rejected row must not lose the other.
         assert_eq!(
             result,
             EnqueueManyResult {
@@ -6660,7 +6039,6 @@ mod cache_state_tests {
     fn set_folder_label_impl_recurses_and_skips_non_audio() {
         let data = TempDir::new("folder-label-data");
         let music = TempDir::new("folder-label-music");
-        // Distinct bytes so content hashes differ (keys are hashes, not paths).
         std::fs::write(music.0.join("a.wav"), vec![1u8; 4096]).unwrap();
         std::fs::create_dir_all(music.0.join("sub").join("nested")).unwrap();
         std::fs::write(music.0.join("sub").join("b.wav"), vec![2u8; 4096]).unwrap();
@@ -6678,8 +6056,96 @@ mod cache_state_tests {
         assert!(store::load_labels(&data.0).values().all(|l| l.verdict));
     }
 
-    /// Undo puts every track back where it was, including the distinction
-    /// between "was labeled the other way" and "was never labeled".
+    #[test]
+    fn set_folder_label_impl_returns_error_when_label_and_library_replacements_fail() {
+        let data = TempDir::new("folder-label-persist-failure-data");
+        let music = TempDir::new("folder-label-persist-failure-music");
+        std::fs::write(music.0.join("track.wav"), vec![0u8; 4096]).unwrap();
+        let mut history = store::History::new();
+        history.insert(
+            "unrelated".into(),
+            store::PlayRecord {
+                count: 1,
+                last_played_ms: 2,
+            },
+        );
+        store::save_history(&data.0, &history).unwrap();
+        let labels = block_store_replacement(&data.0, "labels.json");
+        let library = block_store_replacement(&data.0, "library.json");
+
+        assert!(set_folder_label_impl(&data.0, &music.0, true).is_err());
+
+        assert_store_blocker_intact(&labels);
+        assert_store_blocker_intact(&library);
+        assert_eq!(store::load_history(&data.0), history);
+    }
+
+    #[test]
+    fn set_folder_label_impl_returns_error_when_label_replacement_fails_without_mirror_write() {
+        let data = TempDir::new("folder-label-only-persist-failure-data");
+        let music = TempDir::new("folder-label-only-persist-failure-music");
+        let track = music.0.join("track.wav");
+        std::fs::write(&track, vec![0u8; 4096]).unwrap();
+        let hash = store::resolve_content_hash(&track, &mut store::HashIndex::new()).unwrap();
+        let mut overrides = store::Overrides::new();
+        overrides.insert(
+            hash.clone(),
+            store::BarOverride {
+                intro_bars: Some(8),
+                funkot: Some(true),
+                ..Default::default()
+            },
+        );
+        store::save_overrides(&data.0, &overrides).unwrap();
+        let library_before = std::fs::read(data.0.join("library.json")).unwrap();
+        let labels = block_store_replacement(&data.0, "labels.json");
+
+        let error = set_folder_label_impl(&data.0, &music.0, false).unwrap_err();
+
+        assert!(error.contains("cannot persist labels"));
+        assert_store_blocker_intact(&labels);
+        assert_eq!(
+            std::fs::read(data.0.join("library.json")).unwrap(),
+            library_before
+        );
+        assert_eq!(
+            store::load_overrides(&data.0)
+                .get(&hash)
+                .and_then(|entry| entry.intro_bars),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn set_folder_label_impl_returns_error_when_mirror_replacement_fails_after_label_save() {
+        let data = TempDir::new("folder-label-mirror-persist-failure-data");
+        let music = TempDir::new("folder-label-mirror-persist-failure-music");
+        let track = music.0.join("track.wav");
+        std::fs::write(&track, vec![0u8; 4096]).unwrap();
+        let hash = store::resolve_content_hash(&track, &mut store::HashIndex::new()).unwrap();
+        let mut labels = store::Labels::new();
+        labels.insert(
+            hash.clone(),
+            store::TrackLabel {
+                verdict: true,
+                labeled_at_ms: 1,
+            },
+        );
+        store::save_labels(&data.0, &labels).unwrap();
+        let library = block_store_replacement(&data.0, "library.json");
+
+        let error = set_folder_label_impl(&data.0, &music.0, false).unwrap_err();
+
+        assert!(error.contains("labels saved, but playback override could not be saved"));
+        assert_eq!(
+            store::load_labels(&data.0)
+                .get(&hash)
+                .map(|entry| entry.verdict),
+            Some(false)
+        );
+        assert_store_blocker_intact(&library);
+    }
+
     #[test]
     fn undo_folder_label_restores_previous_state() {
         let cache = TempDir::new("folder-undo-cache");
@@ -6689,7 +6155,6 @@ mod cache_state_tests {
         std::fs::write(music.0.join("b.wav"), vec![2u8; 4096]).unwrap();
         std::fs::write(music.0.join("c.mp3"), vec![3u8; 4096]).unwrap();
 
-        // a was already non-Funkot; b and c were never judged.
         let a = music.0.join("a.wav");
         set_label_impl(&cache.0, &data.0, &a, Some(false)).unwrap();
         let before = store::load_labels(&data.0);
@@ -6711,7 +6176,6 @@ mod cache_state_tests {
         );
     }
 
-    /// Undo clears the `funkot` mirror without taking hand-set bars with it.
     #[test]
     fn undo_folder_label_keeps_manual_bars() {
         let data = TempDir::new("folder-undo-bars-data");
@@ -6721,7 +6185,6 @@ mod cache_state_tests {
         let (_, undo) = set_folder_label_impl(&data.0, &music.0, true).unwrap();
         assert_eq!(undo.len(), 1);
 
-        // A bar edit lands after the bulk label, before 取消 is pressed.
         let mut overrides = store::load_overrides(&data.0);
         overrides.get_mut(&undo[0].hash).unwrap().intro_bars = Some(32);
         store::save_overrides(&data.0, &overrides).unwrap();
@@ -6744,7 +6207,6 @@ mod cache_state_tests {
 
         set_folder_label_impl(&data.0, &music.0, true).unwrap();
         let a = music.0.join("a.wav");
-        // Relabel one track as non-Funkot via path hash (no cache needed).
         let cache = TempDir::new("label-stats-cache");
         set_label_impl(&cache.0, &data.0, &a, Some(false)).unwrap();
 
@@ -6782,8 +6244,6 @@ mod cache_state_tests {
 mod scan_tracks_tests {
     use super::*;
 
-    /// Fresh temp dir per test, cleaned up on drop. Same shape as the one in
-    /// `cache_state_tests`; not shared for the same reason given there.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -6895,11 +6355,6 @@ mod scan_tracks_tests {
         assert_eq!(found, vec![dir.0.join("inside.wav")]);
     }
 
-    /// Recursive scanning can surface the same file name in different
-    /// subfolders; both must survive as distinct entries, and only their
-    /// full paths (not `file_name_str`) tell them apart — this is the
-    /// reasoning behind keying `PlayerState` on `path_str` rather than the
-    /// file name.
     #[test]
     fn same_basename_in_different_subdirs_both_survive() {
         let dir = TempDir::new("same-basename");
@@ -6939,10 +6394,7 @@ mod arrivals_settings_rmw_tests {
     use super::*;
     use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 
-    /// `ALLOW_NON_FUNKOT` is one atomic for the whole test binary, so a test
-    /// that asserts on it cannot run beside one that writes it. Every test in
-    /// this module that touches the atomic takes this first.
-    static ALLOW_NON_FUNKOT_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static ALLOW_NON_FUNKOT_LOCK: Mutex<()> = Mutex::new(());
 
     fn lock_allow_non_funkot() -> MutexGuard<'static, ()> {
         ALLOW_NON_FUNKOT_LOCK
@@ -6978,9 +6430,11 @@ mod arrivals_settings_rmw_tests {
         let _allow = lock_allow_non_funkot();
         for setter_first in [true, false] {
             let dir = TempDir::new(&format!("baseline-allow-{setter_first}"));
-            let mut settings = store::Settings::default();
-            settings.arrivals_baseline_done = false;
-            settings.allow_non_funkot = true;
+            let settings = store::Settings {
+                arrivals_baseline_done: false,
+                allow_non_funkot: true,
+                ..Default::default()
+            };
             store::save_settings(&dir.0, &settings).unwrap();
 
             let barrier = Arc::new(Barrier::new(2));
@@ -7029,9 +6483,11 @@ mod arrivals_settings_rmw_tests {
     #[test]
     fn refresh_baseline_commit_and_labeling_mode_both_kept() {
         let dir = TempDir::new("baseline-labeling");
-        let mut settings = store::Settings::default();
-        settings.arrivals_baseline_done = false;
-        settings.labeling_mode = false;
+        let settings = store::Settings {
+            arrivals_baseline_done: false,
+            labeling_mode: false,
+            ..Default::default()
+        };
         store::save_settings(&dir.0, &settings).unwrap();
 
         let barrier = Arc::new(Barrier::new(2));
@@ -7076,6 +6532,40 @@ mod arrivals_settings_rmw_tests {
     }
 
     #[test]
+    fn legacy_queue_conflict_keeps_library_commit_available_and_baseline_pending() {
+        let dir = TempDir::new("library-legacy-conflict");
+        let queue = vec![QueueItem::manual(PathBuf::from("/synthetic/player.flac"))];
+        let catalog = playlists::Catalog {
+            normal: Some(playlists::NormalResume {
+                items: vec![QueueItem::manual(PathBuf::from("/synthetic/playlist.flac"))],
+                folder_pos: None,
+            }),
+            ..Default::default()
+        };
+        let originals = [
+            ("queue.json", serde_json::to_vec(&queue).unwrap()),
+            ("playlists.json", serde_json::to_vec(&catalog).unwrap()),
+        ];
+        for (name, bytes) in &originals {
+            std::fs::write(dir.0.join(name), bytes).unwrap();
+        }
+        assert!(playback_state::PlaybackStore::open(&dir.0).snapshot().is_err());
+        commit_arrivals_after_scan(
+            &dir.0,
+            &store::HashIndex::new(),
+            store::ArrivalsCommitPlan { save_index: true, mark_baseline_done: true },
+            store::save_hash_index,
+            mark_arrivals_baseline_done,
+        ).expect("detected tracks must remain available during queue recovery");
+        assert_eq!(store::load_hash_index(&dir.0).provenance, store::HashIndexProvenance::Loaded);
+        assert!(!store::load_settings(&dir.0).arrivals_baseline_done);
+        assert!(!dir.0.join("playback-state.json").exists());
+        for (name, bytes) in originals {
+            assert_eq!(std::fs::read(dir.0.join(name)).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn baseline_flag_save_failure_makes_commit_fail() {
         let dir = TempDir::new("baseline-save-fail");
         let index = store::HashIndex::new();
@@ -7091,7 +6581,6 @@ mod arrivals_settings_rmw_tests {
             |_data| Err("injected baseline save failure".into()),
         );
         assert!(err.is_err());
-        // Index was written; baseline flag must not be treated as success.
         assert!(store::load_hash_index(&dir.0).provenance == store::HashIndexProvenance::Loaded);
         assert!(!store::load_settings(&dir.0).arrivals_baseline_done);
     }
@@ -7133,9 +6622,6 @@ mod arrivals_settings_rmw_tests {
     }
 }
 
-/// Kick off a background analysis worker for a caller-supplied list of tracks
-/// that still need analysis. `refresh_library` builds this list from `track_row`
-/// so each file is content-hashed only once.
 fn analyze_these(
     app: &tauri::AppHandle,
     pending: Vec<PathBuf>,
@@ -7158,84 +6644,84 @@ fn analyze_these(
     );
 }
 
-/// Progress payload for the `library-scan` event.
-///
-/// Emitted while `refresh_library` walks the music folder and content-hashes
-/// each track — especially useful over SMB where hashing can take a long time
-/// and the UI would otherwise keep showing the previous library with no feedback.
 #[derive(serde::Serialize, Clone)]
 struct LibraryScanProgress {
-    /// `"walking"` while collecting paths; `"hashing"` while building rows.
     phase: String,
     found: usize,
     done: usize,
 }
 
-/// Scan `music_dir` (recursively, subfolders included) for supported tracks
-/// and report what the analysis cache already knows about each.
-///
-/// When `kick_analysis` is true, starts a background analysis worker for any
-/// unanalyzed tracks (startup / manual 再スキャン). When false, returns the
-/// listing only — used after `analysis-done` so permanent analysis failures
-/// (e.g. silent files) cannot re-queue forever via refresh → analyze → done.
-///
-/// Holds [`INDEX_LOCK`] for the whole resolve → stamp/baseline → commit
-/// transaction. Takes [`SAVE_LOCK`] only at commit when marking the arrivals
-/// baseline done (after a successful index save).
+#[derive(serde::Serialize)]
+struct LibraryScanResult {
+    rows: Vec<TrackRow>,
+    persistence_error: Option<String>,
+}
+
+struct ScannedLibrary {
+    reply: LibraryScanResult,
+    pending_analysis: Vec<PathBuf>,
+}
+
 #[tauri::command(async)]
-fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Vec<TrackRow>, String> {
+fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<LibraryScanResult, String> {
     use tauri::Emitter;
-
-    let _index_guard = INDEX_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-
+    let _index_guard = INDEX_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let dirs = resolve_dirs(&app)?;
     if dirs.music_dir_needed {
         tag_service::publish(Path::new(&dirs.data_dir), Default::default());
-        return Ok(Vec::new());
+        return Ok(LibraryScanResult { rows: Vec::new(), persistence_error: None });
     }
     let music_dir = PathBuf::from(&dirs.music_dir);
     let cache_dir = PathBuf::from(&dirs.cache_dir);
     let data_dir = PathBuf::from(&dirs.data_dir);
+    let result = scan_library_under_index_lock(&music_dir, &cache_dir, &data_dir, |progress| {
+        let _ = app.emit("library-scan", progress);
+    })?;
+    if kick_analysis {
+        analyze_these(&app, result.pending_analysis, &cache_dir, &data_dir);
+    }
+    Ok(result.reply)
+}
 
-    let baseline_done = store::load_settings(&data_dir).arrivals_baseline_done;
+fn scan_library_under_index_lock(
+    music_dir: &Path,
+    cache_dir: &Path,
+    data_dir: &Path,
+    mut progress: impl FnMut(LibraryScanProgress),
+) -> Result<ScannedLibrary, String> {
 
-    let _ = app.emit(
-        "library-scan",
-        LibraryScanProgress {
+    let baseline_done = store::load_settings(data_dir).arrivals_baseline_done;
+
+    progress(LibraryScanProgress {
             phase: "walking".into(),
             found: 0,
             done: 0,
-        },
-    );
+        });
 
-    let (paths, complete) = scan_tracks(&music_dir)?;
-    let overrides = store::load_overrides(&data_dir);
-    let labels = store::load_labels(&data_dir);
-    let history = store::load_history(&data_dir);
-    let loaded_index = store::load_hash_index(&data_dir);
+    let (paths, complete) = scan_tracks(music_dir)?;
+    let overrides = store::load_overrides(data_dir);
+    let labels = store::load_labels(data_dir);
+    let history = store::load_history(data_dir);
+    let loaded_index = store::load_hash_index(data_dir);
     let provenance = loaded_index.provenance;
-    let next_added_order = store::next_added_order(&loaded_index.index)
-        .ok_or_else(|| "library addition order exhausted".to_string())?;
+    let next_added_order = store::next_added_order(&loaded_index.index);
     let mut hash_index = loaded_index.index;
+    let original_index = (provenance == store::HashIndexProvenance::Loaded)
+        .then(|| hash_index.clone());
     let scan_now = store::utc_rfc3339_now();
     let original_keys: std::collections::BTreeSet<String> =
         hash_index.keys().cloned().collect();
     let found = paths.len();
 
-    let _ = app.emit(
-        "library-scan",
-        LibraryScanProgress {
+    progress(LibraryScanProgress {
             phase: "hashing".into(),
             found,
             done: 0,
-        },
-    );
+        });
 
-    // Explicit loop (not `.map`) so we can emit progress after each resolve.
     let mut rows: Vec<TrackRow> = Vec::with_capacity(found);
     let mut seen_paths = std::collections::BTreeSet::new();
+    let mut last_progress = Instant::now();
     for path in &paths {
         let path_key = path.to_string_lossy().into_owned();
         seen_paths.insert(path_key.clone());
@@ -7246,9 +6732,6 @@ fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Vec<Tra
                     title: resolved.title,
                     artist: resolved.artist,
                 };
-                // Seed TAG_CACHE from the index whenever tags are known so
-                // later cached_tags_for callers (MediaSession, analysis rows)
-                // neither re-open on hit nor keep stale tags after a re-probe.
                 if hash_index
                     .get(&path_key)
                     .is_some_and(|e| e.tags_cached)
@@ -7263,7 +6746,7 @@ fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Vec<Tra
                     .is_some_and(|prior| prior != &resolved.hash)
                 {
                     if let Some(entry) = hash_index.get_mut(&path_key) {
-                        entry.added_order = Some(next_added_order);
+                        entry.added_order = next_added_order;
                     }
                 }
                 (Some(resolved.hash), Some(tags))
@@ -7272,21 +6755,21 @@ fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Vec<Tra
         };
         rows.push(track_row(
             path,
-            &cache_dir,
+            cache_dir,
             &overrides,
             &labels,
             &history,
             hash.as_deref(),
             tags,
         ));
-        let _ = app.emit(
-            "library-scan",
-            LibraryScanProgress {
+        if rows.len() == found || last_progress.elapsed() >= Duration::from_millis(100) {
+            progress(LibraryScanProgress {
                 phase: "hashing".into(),
                 found,
                 done: rows.len(),
-            },
-        );
+            });
+            last_progress = Instant::now();
+        }
     }
 
     if complete {
@@ -7309,57 +6792,52 @@ fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Vec<Tra
         }
     }
 
-    let plan = store::arrivals_commit_plan(kind, complete);
-    if plan.save_index {
-        store::stamp_missing_added_order(&mut hash_index, next_added_order)
-            .ok_or_else(|| "library addition order exhausted".to_string())?;
-    }
-    for row in &mut rows {
-        row.added_order = hash_index
-            .get(&row.path)
-            .and_then(|entry| entry.added_order);
-    }
+    let arrivals_complete = complete && rows.iter().all(|row| row.content_hash.is_some());
+    let plan = store::arrivals_commit_plan(kind, arrivals_complete);
+    let ordering_ready = !plan.save_index || next_added_order
+        .and_then(|order| store::stamp_missing_added_order(&mut hash_index, order)).is_some();
     let mut index_saved = false;
-    let commit_result = commit_arrivals_after_scan(
-        &data_dir,
+    let commit_result = if ordering_ready { commit_arrivals_after_scan(
+        data_dir,
         &hash_index,
         plan,
         |dir, index| {
+            if kind == store::ArrivalsKind::Normal
+                && original_index.as_ref().is_some_and(|orig| orig == index)
+            {
+                store_cache::cache_in_memory(dir, index);
+                index_saved = true;
+                return Ok(());
+            }
             store_cache::save_hash_index(dir, index)?;
             index_saved = true;
             Ok(())
         },
         mark_arrivals_baseline_done,
-    );
+    ) } else { Err("library addition order exhausted".into()) };
 
-    // A later baseline-settings failure does not undo a successful index save.
-    // Publish that committed metadata revision before returning the error, so
-    // an editor cannot accept the old automatic snapshot against the new index.
+    store_cache::with_index(data_dir, |index| {
+        for row in &mut rows {
+            row.added_order = index.get(&row.path)
+                .filter(|entry| Some(&entry.hash) == row.content_hash.as_ref())
+                .and_then(|entry| entry.added_order);
+        }
+    });
+
     if index_saved || !plan.save_index {
-      let committed = store_cache::with_index(&data_dir, |index| {
+      let committed = store_cache::with_index(data_dir, |index| {
         rows.iter().map(|row| {
             let entry = index.get(&row.path).filter(|entry| Some(&entry.hash) == row.content_hash.as_ref()).cloned();
             (row.path.clone(), entry)
         }).collect()
       });
-      tag_service::publish(&data_dir, committed);
+      tag_service::publish(data_dir, committed);
     }
-    commit_result?;
-
-    if kick_analysis {
-        // Reuse what `track_row` already worked out so we do not hash every
-        // file a second time: `analyzed` is exactly
-        // `analyzed_cache_entry(...).is_some()`.
-        let pending: Vec<PathBuf> = paths
-            .iter()
-            .zip(&rows)
-            .filter(|(_, row)| !row.analyzed)
-            .map(|(path, _)| path.clone())
-            .collect();
-        analyze_these(&app, pending, &cache_dir, &data_dir);
-    }
-
-    Ok(rows)
+    let persistence_error = commit_result.err();
+    if let Some(error) = &persistence_error { log::warn!("library persistence: {error}"); }
+    let pending_analysis = paths.into_iter().zip(&rows)
+        .filter(|(_, row)| !row.analyzed).map(|(path, _)| path).collect();
+    Ok(ScannedLibrary { reply: LibraryScanResult { rows, persistence_error }, pending_analysis })
 }
 
 #[tauri::command(async)]
@@ -7369,13 +6847,176 @@ fn list_track_tags(app: tauri::AppHandle) -> Result<tag_service::Snapshot, tag_s
 }
 
 #[tauri::command(async)]
+fn playback_recovery_status(
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+) -> Result<playback_state::PlaybackRecoveryStatus, playlist_service::CommandError> {
+    let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError {
+        code: "store_read_only".into(), message,
+    })?;
+    let service = playlist_service::get(
+        Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue,
+    );
+    let owner = service.lock().unwrap_or_else(|error| error.into_inner());
+    Ok(owner.recovery_status())
+}
+
+#[derive(serde::Deserialize)]
+struct PlaybackRecoveryRequest {
+    token: u64,
+    choice: playback_state::LegacyNormalChoice,
+}
+
+#[tauri::command(async)]
+fn resolve_playback_recovery(
+    request: PlaybackRecoveryRequest,
+    app: tauri::AppHandle,
+    state: tauri::State<AppState>,
+) -> Result<playback_state::PlaybackRecoveryStatus, playlist_service::CommandError> {
+    let started = state.started.lock().unwrap_or_else(|error| error.into_inner());
+    if *started {
+        return Err(playlist_service::CommandError { code: "busy".into(), message: "playback has started".into() });
+    }
+    let _prestart = playlist_service::lock_prestart_queue();
+    let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError {
+        code: "store_read_only".into(), message,
+    })?;
+    let service = playlist_service::get(
+        Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue,
+    );
+    let mut owner = service.lock().unwrap_or_else(|error| error.into_inner());
+    let _saving = SAVE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let restored = owner.resolve_legacy_normal_conflict(request.token, request.choice)?;
+    *SESSION.lock().unwrap_or_else(|error| error.into_inner()) = store::Session::new();
+    ALLOW_NON_FUNKOT.store(restored.settings.allow_non_funkot, Ordering::Relaxed);
+    *LOCALE_TAG.lock().unwrap_or_else(|error| error.into_inner()) = restored.settings.locale.unwrap_or_default();
+    Ok(owner.recovery_status())
+}
+
+#[tauri::command(async)]
+fn playlist_catalog(app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<playlist_service::CatalogView, playlist_service::CommandError> {
+    let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError { code: "store_read_only".into(), message })?;
+    let service = playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue);
+    let (mut view, lists) = {
+        let owner = service.lock().unwrap_or_else(|e|e.into_inner());
+        (owner.catalog_view(), owner.list_hashes())
+    };
+    let durations = playlist_mix_durations(&lists, Path::new(&dirs.cache_dir), Path::new(&dirs.data_dir), ALLOW_NON_FUNKOT.load(Ordering::Relaxed));
+    for list in &mut view.lists {
+        list.duration = durations.get(&list.id).copied();
+    }
+    Ok(view)
+}
+
+/// How a saved entry takes part in a playlist run, from its cached analysis.
+enum RunPart {
+    Plays(mix_duration::TrackTiming),
+    /// Refused at playback because it is not a Funkot track; the run skips it.
+    Refused,
+    Unanalyzed,
+}
+
+/// The on-air length of each saved list, keyed by list id.
+///
+/// `EngineOptions::default()` matches the running engine: `audio_thread`
+/// overrides only `output_sample_rate` and `cache_dir`, and neither changes a
+/// length in seconds. If the engine's rate or fade bars become configurable,
+/// this must read the same values.
+fn playlist_mix_durations(
+    lists: &[(String, Vec<String>)],
+    cache_dir: &Path,
+    data_dir: &Path,
+    allow_non_funkot: bool,
+) -> HashMap<String, mix_duration::MixDuration> {
+    let options = EngineOptions::default();
+    let overrides = store::load_overrides(data_dir);
+    let mut parts: HashMap<&str, RunPart> = HashMap::new();
+    lists
+        .iter()
+        .map(|(id, hashes)| {
+            let run = hashes.iter().filter_map(|hash| {
+                let part = parts.entry(hash.as_str()).or_insert_with(|| {
+                    let Some(analysis) = analyzed_cache_entry(cache_dir, hash) else {
+                        return RunPart::Unanalyzed;
+                    };
+                    let override_funkot = overrides.get(hash).and_then(|o| o.funkot);
+                    if !allow_non_funkot && !store::effective_is_funkot(analysis.is_funkot, override_funkot) {
+                        return RunPart::Refused;
+                    }
+                    mix_duration::TrackTiming::from_analysis(&analysis, &options)
+                        .map_or(RunPart::Unanalyzed, RunPart::Plays)
+                });
+                match part {
+                    RunPart::Plays(timing) => Some(Some(*timing)),
+                    RunPart::Refused => None,
+                    RunPart::Unanalyzed => Some(None),
+                }
+            });
+            (id.clone(), mix_duration::mix_duration(run.collect::<Vec<_>>(), &options))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod playlist_mix_durations_tests {
+    use super::*;
+    use mix_duration::{test_analysis, MixDuration, TrackTiming};
+
+    #[test]
+    fn lists_are_timed_from_the_cache_without_refused_or_unanalyzed_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let (cache, data) = (root.path().join("cache"), root.path().join("data"));
+        std::fs::create_dir_all(&data).unwrap();
+        let (a, b, missing) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let funkot = test_analysis(180.0, 1, 64, 16, 32, 16);
+        let mut other = test_analysis(170.0, 1, 40, 16, 16, 16);
+        other.is_funkot = false;
+        funkot_core::cache::store(&cache, &a, &funkot).unwrap();
+        funkot_core::cache::store(&cache, &b, &other).unwrap();
+                let lists = vec![("mix".to_string(), vec![a.clone(), b.clone(), missing, a.clone()]), ("empty".to_string(), vec![])];
+        let options = EngineOptions::default();
+        let timing = |a| Some(TrackTiming::from_analysis(a, &options).unwrap());
+        let expect = |run: Vec<Option<TrackTiming>>| mix_duration::mix_duration(run, &options);
+
+        let refused = playlist_mix_durations(&lists, &cache, &data, false);
+        assert_eq!(refused["mix"], expect(vec![timing(&funkot), None, timing(&funkot)]));
+        assert_eq!(refused["mix"].unanalyzed, 1);
+        assert_eq!(refused["empty"], MixDuration { secs: 0.0, unanalyzed: 0 });
+
+        let allowed = playlist_mix_durations(&lists, &cache, &data, true);
+        assert_eq!(allowed["mix"], expect(vec![timing(&funkot), timing(&other), None, timing(&funkot)]));
+        assert!(allowed["mix"].secs > refused["mix"].secs);
+
+        let mut overrides = store::Overrides::new();
+        overrides.insert(b.clone(), store::BarOverride { funkot: Some(true), ..Default::default() });
+        store::save_overrides(&data, &overrides).unwrap();
+        assert_eq!(playlist_mix_durations(&lists, &cache, &data, false)["mix"], allowed["mix"]);
+    }
+}
+
+#[tauri::command(async)]
+fn playlist_entries(id: String, app: tauri::AppHandle, state: tauri::State<AppState>) -> Result<playlist_service::Details, playlist_service::CommandError> {
+    let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError { code: "store_read_only".into(), message })?;
+    let service = playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue);
+    let mut owner = service.lock().unwrap_or_else(|e|e.into_inner());
+    owner.reconcile();
+    owner.inspect_entries(&id)
+}
+
+#[tauri::command(async)]
+async fn playlist_command(request: playlist_service::Request, app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<playlist_service::CommandResult, playlist_service::CommandError> {
+    let dirs = resolve_dirs(&app).map_err(|message| playlist_service::CommandError { code: "store_read_only".into(), message })?;
+    let service = playlist_service::get(Path::new(&dirs.data_dir), Path::new(&dirs.cache_dir), &state.queue);
+    tauri::async_runtime::spawn_blocking(move || playlist_service::command(&service, request))
+        .await.map_err(|e| playlist_service::CommandError { code: "busy".into(), message: e.to_string() })?
+}
+
+#[tauri::command(async)]
 fn update_track_tags(app: tauri::AppHandle, request: tag_service::UpdateRequest) -> Result<tag_service::UpdateResult, tag_service::CommandError> {
     let dirs = resolve_dirs(&app).map_err(|_| tag_service::CommandError { code: "store_read_only", message: "data directory unavailable".into() })?;
     tag_service::update(Path::new(&dirs.data_dir), request)
 }
 
-/// Persist hash-index / baseline flag per [`store::ArrivalsCommitPlan`].
-/// Injected save ops make baseline-flag failure testable without mock crates.
 fn commit_arrivals_after_scan(
     data_dir: &Path,
     index: &store::HashIndex,
@@ -7387,14 +7028,15 @@ fn commit_arrivals_after_scan(
         save_index(data_dir, index)
             .map_err(|e| format!("cannot save hash-index.json: {e}"))?;
     }
-    if plan.mark_baseline_done {
+    if plan.mark_baseline_done
+        && playback_state::PlaybackStore::open(data_dir).load_state()
+            != playlists::LoadState::LegacyNormalConflict
+    {
         mark_baseline(data_dir)?;
     }
     Ok(())
 }
 
-/// Reload Settings under `SAVE_LOCK` and set `arrivals_baseline_done = true`.
-/// Caller must already hold [`INDEX_LOCK`].
 fn mark_arrivals_baseline_done(data_dir: &Path) -> Result<(), String> {
     let _saving = SAVE_LOCK
         .lock()
@@ -7405,12 +7047,6 @@ fn mark_arrivals_baseline_done(data_dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot save settings: {e}"))
 }
 
-/// Push stored corrections into the engine's analysis cache for one track.
-///
-/// Only the sides present in `o` are written; the rest stay whatever the
-/// analyzer decided. Run after every fresh analysis — the analyzer has just
-/// overwritten the entry, and a `CACHE_VERSION` bump discards it entirely, so
-/// this is what makes a correction outlive an engine update.
 fn apply_override(
     cache_dir: &std::path::Path,
     hash: &str,
@@ -7429,18 +7065,6 @@ fn apply_override(
     Ok(())
 }
 
-/// Hand-edit one track's intro bars and/or outro boundary.
-///
-/// The outro number is the *structural* boundary — where the track collapses,
-/// which is what a listener can actually judge. The engine re-derives the mix
-/// trigger from it, so the transition keeps finishing exactly where the outro
-/// begins; pinning the trigger directly would break that relation.
-///
-/// Sides left as `null` are not touched, so the UI can send one cell at a time.
-///
-/// `mark_manual` defaults to `true` (confirm / normal chip edit). Pass `false`
-/// when reverting a cancel/undo so the `*_manual` flags and `library.json`
-/// overrides for the touched side are cleared instead of re-pinned.
 #[tauri::command(async)]
 fn set_bars(
     app: tauri::AppHandle,
@@ -7465,13 +7089,6 @@ fn set_bars(
     )
 }
 
-/// Core of [`set_bars`], split out so unit tests can drive cache + library.json
-/// without an `AppHandle` / global lock.
-///
-/// Caller must hold `SAVE_LOCK` (or be single-threaded in tests): the
-/// `library.json` read-modify-write below is the same one [`set_label_impl`]
-/// and [`set_folder_label_impl`] do for the funkot mirror, so without the lock
-/// a concurrent bar edit and label write lose one of the two.
 fn set_bars_impl(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
@@ -7488,10 +7105,6 @@ fn set_bars_impl(
         outro_structure_bars,
         funkot: None,
     };
-    // `edit_bars` derives the trigger, changes the requested manual flags, and
-    // persists under the core cache lock. Keeping the undo path in that single
-    // operation prevents an old snapshot from overwriting a concurrent manual
-    // edit between apply_override/load/store.
     funkot_core::cache::edit_bars(
         cache_dir,
         &hash,
@@ -7511,8 +7124,6 @@ fn set_bars_impl(
             entry.outro_structure_bars = Some(n);
         }
     } else if let Some(entry) = overrides.get_mut(&hash) {
-        // Revert: drop the touched side's override; remove the hash entry when
-        // both sides are empty. No entry → nothing to do.
         if intro_bars.is_some() {
             entry.intro_bars = None;
         }
@@ -7526,12 +7137,8 @@ fn set_bars_impl(
             overrides.remove(&hash);
         }
     }
-    // Warn-only, as with the queue: the edit already took effect for playback,
-    // so failing the command here would misreport what happened. What is lost
-    // is only the ability to re-apply it after a future reanalysis.
-    if let Err(e) = store::save_overrides(data_dir, &overrides) {
-        log::warn!("cannot persist manual bars: {e}");
-    }
+    store::save_overrides(data_dir, &overrides)
+        .map_err(|e| format!("cannot persist manual bars: {e}"))?;
 
     let labels = store::load_labels(data_dir);
     let history = store::load_history(data_dir);
@@ -7546,10 +7153,6 @@ fn set_bars_impl(
     ))
 }
 
-/// Set or clear the human Funkot label for one track.
-///
-/// `verdict: Some(true/false)` writes `labels.json` and mirrors into
-/// `BarOverride.funkot`. `None` removes the label and clears the mirror.
 #[tauri::command(async)]
 fn set_label(
     app: tauri::AppHandle,
@@ -7565,17 +7168,12 @@ fn set_label(
     set_label_impl(&cache_dir, &data_dir, Path::new(&path), verdict)
 }
 
-/// Core of [`set_label`], split out so unit tests can drive labels + library
-/// without an `AppHandle` / global lock.
 fn set_label_impl(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
     track: &std::path::Path,
     verdict: Option<bool>,
 ) -> Result<TrackRow, String> {
-    // Read-only, like `record_heard`: this path labels one track and never
-    // persists the index. Reading it from memory is what keeps a keypress off
-    // the size of the library.
     let hash = store_cache::content_hash(data_dir, track)
         .map_err(|e| format!("cannot hash {}: {e}", track.display()))?;
 
@@ -7594,9 +7192,8 @@ fn set_label_impl(
             labels.remove(&hash);
         }
     }
-    if let Err(e) = store::save_labels(data_dir, &labels) {
-        log::warn!("cannot persist labels: {e}");
-    }
+    store::save_labels(data_dir, &labels)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
 
     let mut overrides = store::load_overrides(data_dir);
     match verdict {
@@ -7615,9 +7212,9 @@ fn set_label_impl(
             }
         }
     }
-    if let Err(e) = store::save_overrides(data_dir, &overrides) {
-        log::warn!("cannot persist manual bars: {e}");
-    }
+    store::save_overrides(data_dir, &overrides).map_err(|e| {
+        format!("label saved, but playback override could not be saved: {e}")
+    })?;
 
     let history = store::load_history(data_dir);
     Ok(track_row(
@@ -7631,12 +7228,6 @@ fn set_label_impl(
     ))
 }
 
-/// Label every supported track under `dir` (recursive) with the same verdict.
-///
-/// Returns how many tracks were labeled (hash successes, including relabels).
-/// There is no bulk-clear: `verdict` is always a concrete bool.
-///
-/// Arms [`undo_last_folder_label`] with what this overwrote.
 #[tauri::command(async)]
 fn set_folder_label(
     app: tauri::AppHandle,
@@ -7655,11 +7246,6 @@ fn set_folder_label(
     Ok(count)
 }
 
-/// Core of [`set_folder_label`], split for unit tests without `AppHandle`.
-///
-/// Returns `(labeled count, undo snapshot)`. The count is per *path* (what
-/// the toast reports as 曲数); the snapshot is per *content hash*, which is
-/// what the label files are keyed by.
 fn set_folder_label_impl(
     data_dir: &std::path::Path,
     dir: &std::path::Path,
@@ -7678,10 +7264,6 @@ fn set_folder_label_impl(
         let Ok(hash) = store::resolve_content_hash(path, &mut index) else {
             continue;
         };
-        // Snapshot before the write, and at most once per hash: the same
-        // track copied into two subfolders resolves to one hash, and the
-        // second visit would otherwise record the verdict written moments
-        // ago as if it were the previous state.
         if snapshotted.insert(hash.clone()) {
             undo.push(FolderLabelUndo {
                 hash: hash.clone(),
@@ -7700,18 +7282,14 @@ fn set_folder_label_impl(
         count += 1;
     }
 
-    if let Err(e) = store::save_labels(data_dir, &labels) {
-        log::warn!("cannot persist labels: {e}");
-    }
-    if let Err(e) = store::save_overrides(data_dir, &overrides) {
-        log::warn!("cannot persist manual bars: {e}");
-    }
+    store::save_labels(data_dir, &labels)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
+    store::save_overrides(data_dir, &overrides).map_err(|e| {
+        format!("labels saved, but playback override could not be saved: {e}")
+    })?;
     Ok((count, undo))
 }
 
-/// Restore what the most recent [`set_folder_label`] overwrote (single-shot).
-///
-/// Returns how many tracks were restored.
 #[tauri::command(async)]
 fn undo_last_folder_label(app: tauri::AppHandle) -> Result<usize, String> {
     let dirs = resolve_dirs(&app)?;
@@ -7728,15 +7306,12 @@ fn undo_last_folder_label(app: tauri::AppHandle) -> Result<usize, String> {
     };
 
     let restored = undo_folder_label_impl(&data_dir, &entries)?;
-    // Only consume the token after both writes land, so a failed save leaves
-    // the toast's 取消 usable — same rule as [`undo_last_flag`].
     *LAST_FOLDER_LABEL_UNDO
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     Ok(restored)
 }
 
-/// Core of [`undo_last_folder_label`], split for unit tests without `AppHandle`.
 fn undo_folder_label_impl(
     data_dir: &std::path::Path,
     entries: &[FolderLabelUndo],
@@ -7758,11 +7333,6 @@ fn undo_folder_label_impl(
                 overrides.entry(entry.hash.clone()).or_default().funkot = Some(v);
             }
             None => {
-                // Restore only `funkot`. A `set_bars` edit may have landed on
-                // this entry since the bulk write, and removing the entry
-                // outright would take those hand-set bars with it. Drop it
-                // only once nothing is left — same rule as `set_label_impl`'s
-                // `None` branch.
                 if let Some(o) = overrides.get_mut(&entry.hash) {
                     o.funkot = None;
                     if o.intro_bars.is_none() && o.outro_structure_bars.is_none() {
@@ -7779,7 +7349,6 @@ fn undo_folder_label_impl(
     Ok(entries.len())
 }
 
-/// Summarise human labels vs the current music library size.
 #[tauri::command(async)]
 fn label_stats(app: tauri::AppHandle) -> Result<LabelStats, String> {
     let dirs = resolve_dirs(&app)?;
@@ -7795,7 +7364,6 @@ fn label_stats(app: tauri::AppHandle) -> Result<LabelStats, String> {
     Ok(label_stats_impl(&data_dir, music_dir))
 }
 
-/// Core of [`label_stats`], split for unit tests without `AppHandle`.
 fn label_stats_impl(data_dir: &std::path::Path, music_dir: Option<&Path>) -> LabelStats {
     let labels = store::load_labels(data_dir);
     let labeled = labels.len();
@@ -7813,10 +7381,6 @@ fn label_stats_impl(data_dir: &std::path::Path, music_dir: Option<&Path>) -> Lab
     }
 }
 
-/// Wipe all human labels and clear `BarOverride.funkot` mirrors.
-///
-/// Intro/outro hand edits are kept. Empty override entries (no intro, outro, or
-/// funkot) are removed — same rule as [`set_label_impl`]'s `None` branch.
 #[tauri::command(async)]
 fn clear_labels(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -7831,7 +7395,6 @@ fn clear_labels(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Core of [`clear_labels`], split for unit tests without `AppHandle`.
 fn clear_labels_impl(data_dir: &std::path::Path) -> Result<(), String> {
     store::save_labels(data_dir, &store::Labels::new())
         .map_err(|e| format!("cannot persist labels: {e}"))?;
@@ -7847,7 +7410,6 @@ fn clear_labels_impl(data_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Wipe the chronological play log (`play-log.jsonl`), keeping aggregate play counts.
 #[tauri::command(async)]
 fn clear_play_log(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -7860,16 +7422,11 @@ fn clear_play_log(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Core of [`clear_play_log`], split for unit tests without `AppHandle`.
 fn clear_play_log_impl(data_dir: &std::path::Path) -> Result<(), String> {
     store::clear_play_log(data_dir).map_err(|e| format!("cannot clear play log: {e}"))?;
     Ok(())
 }
 
-/// Wipe aggregate play counts (`history.json`), keeping the chronological play log.
-///
-/// Before wiping counts, folds played arrivals in the hash index (decision 8).
-/// Index save failure aborts the command and leaves history intact.
 #[tauri::command(async)]
 fn clear_play_counts(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -7884,9 +7441,6 @@ fn clear_play_counts(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Core of [`clear_play_counts`], split for unit tests without `AppHandle`.
-///
-/// Caller must hold `INDEX_LOCK` → `SAVE_LOCK` (or be single-threaded in tests).
 fn clear_play_counts_impl(data_dir: &std::path::Path) -> Result<(), String> {
     clear_play_counts_with_index_save(
         data_dir,
@@ -7895,9 +7449,6 @@ fn clear_play_counts_impl(data_dir: &std::path::Path) -> Result<(), String> {
     )
 }
 
-/// Same as [`clear_play_counts_impl`], with injectable index save and
-/// revision counter so tests can prove history is kept on index-save failure
-/// and that revision bumps without racing the process-wide atomic.
 fn clear_play_counts_with_index_save(
     data_dir: &std::path::Path,
     save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
@@ -7914,7 +7465,6 @@ fn clear_play_counts_with_index_save(
     Ok(())
 }
 
-/// Remove one playback entry from the chronological play log (`play-log.jsonl`) by `at_ms`.
 #[tauri::command(async)]
 fn remove_play_log_entry(app: tauri::AppHandle, at_ms: u64) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -7927,15 +7477,11 @@ fn remove_play_log_entry(app: tauri::AppHandle, at_ms: u64) -> Result<(), String
     Ok(())
 }
 
-/// Core of [`remove_play_log_entry`], split for unit tests without `AppHandle`.
 fn remove_play_log_entry_impl(data_dir: &std::path::Path, at_ms: u64) -> Result<(), String> {
     store::remove_play_log_entry(data_dir, at_ms).map_err(|e| format!("cannot remove play log entry: {e}"))?;
     Ok(())
 }
 
-/// Clear aggregate play count for one track (`history.json`) by content hash.
-///
-/// Folds the track's arrival in the hash index if it was played (decision 8).
 #[tauri::command(async)]
 fn clear_track_play_count(app: tauri::AppHandle, hash: String) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
@@ -7950,7 +7496,6 @@ fn clear_track_play_count(app: tauri::AppHandle, hash: String) -> Result<(), Str
     Ok(())
 }
 
-/// Core of [`clear_track_play_count`], split for unit tests without `AppHandle`.
 fn clear_track_play_count_impl(data_dir: &std::path::Path, hash: &str) -> Result<(), String> {
     clear_track_play_count_with_index_save(
         data_dir,
@@ -7979,20 +7524,6 @@ fn clear_track_play_count_with_index_save(
     Ok(())
 }
 
-/// Both halves of play history for the 履歴 tab: the newest `limit` plays in
-/// order, plus the per-track aggregate.
-///
-/// Reads three files and does no Music-folder I/O — unlike
-/// [`list_flagged_tracks`], which walks it — so this is cheap enough to run on
-/// every `history_revision` bump, which is once per track change.
-///
-/// `SAVE_LOCK` covers the reads only. The join runs after the guard drops, so
-/// formatting a few hundred rows never blocks [`record_heard`] on the events
-/// thread. The hash index is parsed fresh rather than taken from
-/// `store_cache`, whose contract is to keep the closure short — holding that
-/// mutex across an O(library) join would stall the same events thread on its
-/// `content_hash` lookup. `list_new_arrivals_impl` reads it the same way on
-/// the same trigger.
 #[tauri::command(async)]
 fn list_play_history(app: tauri::AppHandle, limit: usize) -> Result<store::PlayHistory, String> {
     let dirs = resolve_dirs(&app)?;
@@ -8011,16 +7542,6 @@ fn list_play_history(app: tauri::AppHandle, limit: usize) -> Result<store::PlayH
     Ok(store::build_play_history(&log, &history, &index, limit))
 }
 
-/// Fold played arrivals if needed, then list every new arrival (gate-agnostic).
-///
-/// Reads settings + hash-index + history only (no Music I/O). Holds
-/// `INDEX_LOCK` → `SAVE_LOCK` for the whole command; does not call
-/// [`persist_queue`].
-///
-/// `Err("arrivals_index_unavailable")` when the index is not authoritative
-/// (`!baseline_done` or provenance is not [`store::HashIndexProvenance::Loaded`])
-/// so the front end cannot treat a miss as an empty list. Authoritative
-/// absence of stamps is `Ok([])`.
 #[tauri::command(async)]
 fn list_new_arrivals(app: tauri::AppHandle) -> Result<Vec<store::NewArrival>, String> {
     let dirs = resolve_dirs(&app)?;
@@ -8056,55 +7577,6 @@ fn list_new_arrivals_impl(data_dir: &std::path::Path) -> Result<Vec<store::NewAr
     ))
 }
 
-/// Queue every current new arrival at the front of pending (explicit action).
-///
-/// Locking / persist split: [`queue_new_arrivals_locked`] holds
-/// `INDEX_LOCK` → `SAVE_LOCK` → `SESSION` → queue, then drops all four before
-/// [`persist_queue`] (which takes `SAVE_LOCK` → queue again).
-#[tauri::command(async)]
-fn queue_new_arrivals(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<u32, String> {
-    let added = queue_new_arrivals_locked(&app, &state)?;
-    let mut prioritized = false;
-    if added > 0 {
-        let request = MANUAL_PRIORITY_REQUEST.fetch_add(1, Ordering::AcqRel) + 1;
-        prioritized = try_prioritize_manual(&state.queue, request);
-    }
-    persist_queue(&app, &state);
-    if prioritized {
-        persist_session();
-    }
-    Ok(added)
-}
-
-/// Extract / gate / prepend under INDEX → SAVE → SESSION → queue, then release all
-/// guards before returning so the caller can safely call [`persist_queue`].
-fn queue_new_arrivals_locked(app: &tauri::AppHandle, state: &AppState) -> Result<u32, String> {
-    let dirs = resolve_dirs(app)?;
-    let _index = INDEX_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _saving = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let session = SESSION
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    queue_new_arrivals_under_locks(
-        Path::new(&dirs.data_dir),
-        Path::new(&dirs.cache_dir),
-        &state.queue,
-        ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
-        &session.in_flight,
-    )
-}
-
-/// Testable body of [`queue_new_arrivals_locked`]: no `AppHandle`.
-///
-/// After return, `SAVE_LOCK` and the queue lock are free (so
-/// [`persist_queue`] can re-acquire them).
 #[cfg(test)]
 fn queue_new_arrivals_with(
     data_dir: &std::path::Path,
@@ -8123,8 +7595,7 @@ fn queue_new_arrivals_with(
     queue_new_arrivals_under_locks(data_dir, cache_dir, queue, allow_non_funkot, in_flight)
 }
 
-/// Body shared by production (which also holds `SESSION`) and tests (which
-/// pass an explicit in-flight snapshot). Callers must hold INDEX then SAVE.
+#[cfg(test)]
 fn queue_new_arrivals_under_locks(
     data_dir: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -8153,8 +7624,6 @@ fn queue_new_arrivals_under_locks(
     let candidates = if allow_non_funkot {
         candidates
     } else {
-        // Same policy as enqueue / `apply_non_funkot_gate_from_index`, using
-        // the already-loaded index (no Music file I/O).
         let overrides = store::load_overrides(data_dir);
         candidates
             .into_iter()
@@ -8162,7 +7631,6 @@ fn queue_new_arrivals_under_locks(
             .collect()
     };
 
-    // NOW while holding SAVE is allowed; NOW → SAVE is not.
     let now_playing = {
         let now = NOW
             .lock()
@@ -8176,83 +7644,17 @@ fn queue_new_arrivals_under_locks(
         now_playing.as_deref(),
         in_flight,
     );
-    // `_saving` / `_index` / queue guard (inside prepend) drop here.
     Ok(added as u32)
 }
 
-/// What [`enqueue_many`] did with the paths it was handed.
-///
-/// Three numbers rather than one because the two ways a path can fail to be
-/// queued mean different things to the listener: `rejected` is "the app
-/// refused it", `skipped` is "it was already coming up".
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 struct EnqueueManyResult {
     added: u32,
-    /// Dropped by the non-Funkot gate.
     rejected: u32,
-    /// Already reserved, pending, playing, or in flight.
     skipped: u32,
 }
 
-/// Add `paths` to the queue as manual items, in order, at the manual boundary.
-///
-/// Two things differ from single [`enqueue`], both deliberate:
-///
-/// * a path that is already reserved / pending / now-playing / in-flight is
-///   **skipped rather than duplicated** (`queue::prepend_pending_filtered`),
-///   where tapping `+` twice queues the track twice;
-/// * a non-Funkot path is **counted**, not turned into a failed call — one
-///   rejected row out of forty must not lose the other thirty-nine.
-///
-/// Empty `paths` is `Ok` with all zeros. Locking / persist split is
-/// [`queue_new_arrivals`]'s: all guards drop before [`persist_queue`].
-#[tauri::command(async)]
-fn enqueue_many(
-    paths: Vec<String>,
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<EnqueueManyResult, String> {
-    let result = enqueue_many_locked(&app, &state, &paths)?;
-    let mut prioritized = false;
-    if result.added > 0 {
-        let request = MANUAL_PRIORITY_REQUEST.fetch_add(1, Ordering::AcqRel) + 1;
-        prioritized = try_prioritize_manual(&state.queue, request);
-    }
-    persist_queue(&app, &state);
-    if prioritized {
-        persist_session();
-    }
-    Ok(result)
-}
-
-/// Gate / prepend under INDEX → SAVE → SESSION → queue, then release all
-/// guards before returning so the caller can safely call [`persist_queue`].
-fn enqueue_many_locked(
-    app: &tauri::AppHandle,
-    state: &AppState,
-    paths: &[String],
-) -> Result<EnqueueManyResult, String> {
-    let dirs = resolve_dirs(app)?;
-    let _index = INDEX_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _saving = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let session = SESSION
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    Ok(enqueue_many_under_locks(
-        Path::new(&dirs.data_dir),
-        Path::new(&dirs.cache_dir),
-        &state.queue,
-        ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
-        &session.in_flight,
-        paths,
-    ))
-}
-
-/// Testable body of [`enqueue_many_locked`]: no `AppHandle`.
 #[cfg(test)]
 fn enqueue_many_with(
     data_dir: &std::path::Path,
@@ -8279,8 +7681,7 @@ fn enqueue_many_with(
     )
 }
 
-/// Body shared by production (which also holds `SESSION`) and tests (which
-/// pass an explicit in-flight snapshot). Callers must hold INDEX then SAVE.
+#[cfg(test)]
 fn enqueue_many_under_locks(
     data_dir: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -8294,8 +7695,6 @@ fn enqueue_many_under_locks(
     let candidates = if allow_non_funkot {
         candidates
     } else {
-        // Same policy as enqueue / `queue_new_arrivals_under_locks`, from the
-        // index rather than the Music folder (no file I/O).
         let index = store::load_hash_index(data_dir).index;
         let overrides = store::load_overrides(data_dir);
         candidates
@@ -8305,7 +7704,6 @@ fn enqueue_many_under_locks(
     };
     let rejected = requested - candidates.len();
 
-    // NOW while holding SAVE is allowed; NOW → SAVE is not.
     let now_playing = {
         let now = NOW
             .lock()
@@ -8326,13 +7724,6 @@ fn enqueue_many_under_locks(
     }
 }
 
-/// Progress payload for the `analysis-progress` event.
-///
-/// Carries the row the analysis just produced (post `reapply_overrides`) so
-/// the webview can splice it into its table in place instead of calling
-/// `refresh_library` on every event -- see C-4: that command re-walks the
-/// music folder and re-reads the cache for every track, which is wasted work
-/// for an update that only ever touches the one track just analyzed.
 #[derive(serde::Serialize, Clone)]
 struct AnalysisProgress {
     done: usize,
@@ -8341,10 +7732,6 @@ struct AnalysisProgress {
     row: TrackRow,
 }
 
-/// Re-apply this track's stored corrections onto a just-written cache entry.
-///
-/// Skips hashing entirely when no corrections are stored, so the common case
-/// costs nothing on top of the analysis run.
 fn reapply_overrides(
     path: &std::path::Path,
     cache_dir: &std::path::Path,
@@ -8357,7 +7744,7 @@ fn reapply_overrides(
     if overrides.is_empty() {
         return;
     }
-    let Ok(hash) = funkot_core::cache::content_hash(path) else {
+    let Ok(hash) = store_cache::content_hash(data_dir, path) else {
         return;
     };
     let Some(entry) = overrides.get(&hash) else {
@@ -8368,44 +7755,18 @@ fn reapply_overrides(
     }
 }
 
-/// Longest the analysis worker will hold off waiting for playback to get
-/// going. Only a bound on a phase that should never stick: if the first track
-/// somehow never produces sound, analysing the rest of the folder is still
-/// better than analysing nothing.
 const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Block while Start / loader work should own decode CPU and disk.
-///
-/// Called by the analysis worker before each track, not once at thread entry:
-/// a worker started while Idle (refresh-before-start) would otherwise keep
-/// decoding other files after Start flips the phase to `Starting`, and steal
-/// CPU/disk from the loader. Mid-decode of the current file is not cancelled;
-/// yielding happens before the next track.
-///
-/// Waits while any of:
-/// - `Phase::Starting` — first non-silent buffer not yet reached
-/// - `Phase::Stalled` — silence; stop competing so the loader can recover
-/// - `Phase::Playing` and `YIELD_FOR_LOADER` — after first sound, still cover
-///   first-track Upgrade and the first next-slot prepare (`get_or_analyze` on
-///   cache miss). Cleared when the cpal callback sees `next_track_path()`.
-///
-/// The engine's loader analyses a track itself when the cache has no complete
-/// entry for it (`funkot-core` `cache::get_or_analyze`, reached from
-/// `prepare_track` and from the first track's Upgrade). That analysis is what
-/// this worker exists to do ahead of time — but overlapping it on Start is
-/// how a press of start turns into a wait for silence.
-///
-/// If the next slot never fills while still Playing (drain empty, prepare
-/// stuck, …), `YIELD_FOR_LOADER` stays true and each subsequent track wait
-/// can re-arm up to `STARTUP_WAIT`. Idle / Paused / Failed / Disconnected
-/// (or Playing with the flag cleared) does not wait — the plain
-/// press-scan-before-start case.
 fn wait_out_startup() {
     let until = std::time::Instant::now() + STARTUP_WAIT;
     while std::time::Instant::now() < until {
         let phase = get_phase();
+        let manual_plan_pending = manual_next_owns_analysis(
+            MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+            MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire));
         let hold = matches!(phase, Phase::Starting | Phase::Stalled)
-            || (phase == Phase::Playing && YIELD_FOR_LOADER.load(Ordering::Relaxed));
+            || (phase == Phase::Playing && YIELD_FOR_LOADER.load(Ordering::Relaxed))
+            || (matches!(phase, Phase::Playing | Phase::Paused) && manual_plan_pending);
         if !hold {
             break;
         }
@@ -8413,12 +7774,6 @@ fn wait_out_startup() {
     }
 }
 
-/// Spawn the single background analysis thread, if one is not already running.
-///
-/// Deliberately serial, not parallelised across tracks: this runs on a phone,
-/// and analysing more than one file at a time would mean more heat and battery
-/// drain for no benefit the user can perceive (the worker already runs
-/// unattended in the background).
 fn spawn_analysis_worker(
     app: tauri::AppHandle,
     paths: Vec<PathBuf>,
@@ -8428,8 +7783,6 @@ fn spawn_analysis_worker(
     history: store::History,
 ) {
     if ANALYZING.swap(true, Ordering::SeqCst) {
-        // Already running; refresh_library's caller will see progress events
-        // from the run already in flight.
         return;
     }
 
@@ -8438,22 +7791,19 @@ fn spawn_analysis_worker(
         .spawn(move || {
             use tauri::Emitter;
 
+            #[cfg(target_os = "android")]
+            {
+                // SAFETY: PRIO_PROCESS with pid 0 lowers scheduling priority of the calling analysis thread only.
+                unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10); }
+            }
+
             let total = paths.len();
             for (i, path) in paths.iter().enumerate() {
-                // Yield before starting the next track so Start's
-                // `prepare_first_live` is not fighting an in-flight library
-                // decode. See `wait_out_startup`.
                 wait_out_startup();
 
                 let name = file_name_str(path);
 
-                // Re-checked here, not just when the list was built: the
-                // engine's loader analyses whatever it prepares, so by the
-                // time this worker reaches a track the loader may already
-                // have done it. `fill_missing` would notice too, but only
-                // after a full decode — and it is the decode, tens of MB and
-                // seconds of CPU, that is worth not repeating on a phone.
-                let hash = funkot_core::cache::content_hash(path).ok();
+                let hash = store_cache::content_hash(&data_dir, path).ok();
                 if hash
                     .as_deref()
                     .and_then(|h| analyzed_cache_entry(&cache_dir, h))
@@ -8489,6 +7839,15 @@ fn spawn_analysis_worker(
                     continue;
                 }
 
+                loop {
+                    LIBRARY_ANALYSIS_BUSY.store(true, Ordering::Release);
+                    let manual_plan = manual_next_owns_analysis(
+                        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+                        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire));
+                    if !manual_plan { break; }
+                    LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
+                    wait_out_startup();
+                }
                 match funkot_core::decode::decode_file(path) {
                     Ok(buffer) => {
                         if let Err(e) = funkot_core::cache::fill_missing(path, &cache_dir, &buffer) {
@@ -8496,17 +7855,17 @@ fn spawn_analysis_worker(
                         } else {
                             reapply_overrides(path, &cache_dir, &data_dir);
                         }
-                        // `buffer` drops here, before the next track is decoded,
-                        // so only one track's worth of samples (tens of MB) is
-                        // ever resident at once.
                     }
                     Err(e) => {
                         log::warn!("decode failed for {}: {e}", path.display());
                     }
                 }
 
-                // Built after `reapply_overrides` so a successful run's row
-                // reflects the corrected numbers, not the analyzer's raw ones.
+                LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
+
+                #[cfg(target_os = "android")]
+                std::thread::sleep(Duration::from_millis(50));
+
                 let row = {
                     let _saving = SAVE_LOCK
                         .lock()
@@ -8537,49 +7896,6 @@ fn spawn_analysis_worker(
             let _ = app.emit("analysis-done", ());
         })
         .expect("spawn analysis thread");
-}
-
-/// Publish the Android `Context` to `ndk-context`.
-///
-/// Tauri v2 never does this: it ships its own Kotlin `Activity` instead of going
-/// through `android-activity`, and nothing in tauri/wry/tao touches `ndk-context`.
-/// cpal's AAudio host calls `ndk_context::android_context()` from
-/// `AudioManager::get_mixer_bursts()` while *building* a stream, and that function
-/// **panics** instead of returning an error — so it cannot be tolerated, only
-/// prevented. The AAudio stream itself opens fine without it; only the JNI-backed
-/// buffer sizing needs the context.
-///
-/// `JNI_OnLoad` is the one hook we get for free: the loader calls it on
-/// `System.loadLibrary`, and neither tao, wry nor tauri defines it.
-#[cfg(target_os = "android")]
-#[no_mangle]
-pub extern "C" fn JNI_OnLoad(
-    vm: *mut std::ffi::c_void,
-    _reserved: *mut std::ffi::c_void,
-) -> jni::sys::jint {
-    use jni::{errors::Result as JResult, Env, JavaVM};
-
-    let java_vm = unsafe { JavaVM::from_raw(vm.cast()) };
-    let result: JResult<()> = java_vm.attach_current_thread(|env: &mut Env<'_>| {
-        let class = env.find_class(jni::jni_str!("android/app/ActivityThread"))?;
-        let app = env
-            .call_static_method(
-                &class,
-                jni::jni_str!("currentApplication"),
-                jni::jni_sig!("()Landroid/app/Application;"),
-                &[],
-            )?
-            .l()?;
-        // Leaked on purpose: the context must outlive every audio stream.
-        let context = env.new_global_ref(&app)?.into_raw();
-        unsafe { ndk_context::initialize_android_context(vm, context.cast()) };
-        Ok(())
-    });
-    if let Err(e) = result {
-        // android_logger is not up yet; this lands in the RustStdoutStderr tag.
-        eprintln!("JNI_OnLoad: failed to initialise ndk-context: {e}");
-    }
-    jni::sys::JNI_VERSION_1_6
 }
 
 /// Start or stop the `PlaybackService` foreground service.
@@ -8651,18 +7967,12 @@ fn service_set_running(running: bool) {
     service_call(if running { "startFrom" } else { "stopFrom" });
 }
 
-/// Nudge the service to re-read the paused flag.
-///
-/// The notification and the in-app buttons are two views of one flag; without
-/// this, pausing from the app leaves the notification showing the old label
-/// until something else touches it.
 fn service_sync_state() {
     if SERVICE_RUNNING.load(Ordering::Relaxed) {
         service_call("syncFrom");
     }
 }
 
-/// `android.os.Build.MODEL` (device marketing name).
 #[cfg(target_os = "android")]
 fn android_device_model() -> String {
     use jni::objects::JString;
@@ -8683,19 +7993,12 @@ fn android_device_model() -> String {
             return Err(jni::errors::Error::NullPtr("Build.MODEL"));
         }
         let s = unsafe { JString::from_raw(env, model_obj.into_raw()) };
-        // Bound to a local on purpose: the MUTF8Chars view borrows `s`, and
-        // returning the expression directly drops them in the wrong order
-        // (same as `android_cache_dir` / `platform_dirs`).
         let model = String::from(s.mutf8_chars(env)?);
         Ok(model)
     })
     .unwrap_or_else(|_| "android".into())
 }
 
-/// `Context.getCacheDir()` absolute path (FileProvider `<cache-path>` root).
-///
-/// Distinct from [`AppDirs::cache_dir`] (`filesDir/funkot-cache`), which is
-/// outside the provider paths in `file_paths.xml`.
 #[cfg(target_os = "android")]
 fn android_cache_dir() -> Result<PathBuf, String> {
     use jni::objects::{JObject, JString};
@@ -8728,9 +8031,6 @@ fn android_cache_dir() -> Result<PathBuf, String> {
                 )?
                 .l()?;
             let s = unsafe { JString::from_raw(env, obj.into_raw()) };
-            // Bound to a local on purpose: the MUTF8Chars view borrows `s`, and
-            // returning the expression directly drops them in the wrong order
-            // (same as `platform_dirs` / `absolute_path`).
             let path = String::from(s.mutf8_chars(env)?);
             Ok(path)
         })
@@ -8738,10 +8038,6 @@ fn android_cache_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(path))
 }
 
-/// Open the system share sheet for a staged ZIP via `FeedbackShare.shareFrom`.
-///
-/// Same classloader routing as [`service_call`]: this runs on Tauri's blocking
-/// pool, so the system classloader cannot see app classes.
 #[cfg(target_os = "android")]
 fn feedback_share(absolute_path: &str, title: &str) -> Result<(), String> {
     use jni::objects::{JClassLoader, JObject};
@@ -8782,14 +8078,6 @@ fn feedback_share(absolute_path: &str, title: &str) -> Result<(), String> {
     result.map_err(|e| format!("FeedbackShare.shareFrom: {e}"))
 }
 
-/// `Import.hasInFlight()` — whether an `Import.onIntent` copy thread is still
-/// running. See [`ImportResult::in_flight`]'s doc comment for why
-/// `take_pending_import` needs this at all, and its own call site for why the
-/// order relative to its staging-dir walk matters.
-///
-/// Same classloader routing as [`feedback_share`] / [`service_call`]: this
-/// runs on Tauri's blocking pool, so the system classloader cannot see app
-/// classes.
 #[cfg(target_os = "android")]
 fn android_import_has_in_flight() -> Result<bool, String> {
     use jni::objects::{JClassLoader, JObject};
@@ -8828,13 +8116,6 @@ fn android_import_has_in_flight() -> Result<bool, String> {
     result.map_err(|e| format!("Import.hasInFlight: {e}"))
 }
 
-/// `Import.takeFailed()` — number of URIs that failed to stage since the
-/// last call (a destructive read: the Kotlin side resets its counter to
-/// zero). Must be called *after* [`android_import_has_in_flight`] on each
-/// poll — see [`ImportResult::failed`]'s doc comment and this function's own
-/// call site in `take_pending_import` for why that order matters.
-///
-/// Same classloader routing as [`android_import_has_in_flight`].
 #[cfg(target_os = "android")]
 fn android_import_take_failed() -> Result<u32, String> {
     use jni::objects::{JClassLoader, JObject};
@@ -8875,27 +8156,17 @@ fn android_import_take_failed() -> Result<u32, String> {
         .map_err(|e| format!("Import.takeFailed: {e}"))
 }
 
-/// Outcome of the most recent notification ⚑ (`CONTROL_FLAG` = 3).
 #[cfg(target_os = "android")]
 static LAST_FLAG_OK: AtomicBool = AtomicBool::new(false);
 
-/// Called from `PlaybackService`'s notification actions. `action` is
-/// 0 = toggle play/pause, 1 = skip to next track, 2 = query only,
-/// 3 = flag last automatic transition (no playback change).
 #[cfg(target_os = "android")]
 #[no_mangle]
-/// Returns packed `paused` + `phase` *after* the action so Kotlin can keep
-/// MediaSession / notification in step (see `pack_native_control_state`).
 pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeControl(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
     action: i32,
 ) -> jni::sys::jint {
-    // Flagging only needs `NOW` + `data_dir`; it must not depend on the audio
-    // thread having published `PLAYBACK` yet (and must still set LAST_FLAG_OK).
     if action == 3 {
-        // Do not touch LAST_FLAG_UNDO — the in-app toast's 取消 must keep
-        // pointing at whatever the listener himself flagged.
         let ok = match platform_dirs() {
             Ok(dirs) => flag_last_transition_impl(Path::new(&dirs.data_dir), false).is_ok(),
             Err(_) => false,
@@ -8912,31 +8183,33 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
         return pack_native_control_state(false, get_phase());
     };
     match action {
-        0 => {
-            // Audition transport is 〔再開〕 only — do not flip shared paused.
-            if ensure_pause_allowed(
+        0 | 4 | 5 => {
+            let audition = try_audition_lock();
+            if audition.is_ok() && ensure_pause_allowed(
                 AUDITIONING.load(Ordering::Relaxed),
                 AUDITION_PREPARING.load(Ordering::Relaxed),
             )
             .is_ok()
             {
-                flip_paused(&playback.paused);
+                let changed = match action {
+                    0 => { flip_paused(&playback.paused); true }
+                    4 => set_paused(&playback.paused, false),
+                    5 => set_paused(&playback.paused, true),
+                    _ => unreachable!(),
+                };
+                if changed {
+                    emit_playback_changed();
+                }
             }
         }
         1 => {
             let _ = request_skip_next();
         }
-        // 2 = query only, used when the app's own buttons changed the flag.
         _ => {}
     }
     pack_native_control_state(playback.paused.load(Ordering::Relaxed), get_phase())
 }
 
-/// Whether a playback session still stands behind the notification.
-///
-/// See [`playback_session_alive`]. Kotlin calls this on every service start
-/// and before re-posting the paused notification, because that notification
-/// outlives the service (and can outlive the process).
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_playbackAlive(
@@ -8946,7 +8219,6 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_playbackAlive(
     playback_session_alive(PLAYBACK.get().is_some(), get_phase()) as jni::sys::jboolean
 }
 
-/// Whether the last notification ⚑ (`onNativeControl(3)`) persisted successfully.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_lastFlagOk(
@@ -8956,36 +8228,36 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_lastFlagOk(
     LAST_FLAG_OK.load(Ordering::Relaxed) as jni::sys::jboolean
 }
 
-/// Current notification / MediaSession title (embedded tag or file name).
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentTitle<'local>(
+pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentTrack<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
 ) -> jni::sys::jstring {
-    let title = notification_title();
+    let track = serde_json::to_string(&notification_track()).unwrap();
     env.with_env(|env| {
-        Ok::<_, jni::errors::Error>(env.new_string(&title)?.into_raw())
+        Ok::<_, jni::errors::Error>(env.new_string(&track)?.into_raw())
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
-/// Current MediaSession artist (embedded tag, or empty when absent).
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentArtist<'local>(
+pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_addFavorite<'local>(
     mut env: jni::EnvUnowned<'local>,
     _class: jni::objects::JClass<'local>,
-) -> jni::sys::jstring {
-    let artist = notification_artist();
+    target: jni::objects::JString<'local>,
+) -> jni::sys::jboolean {
     env.with_env(|env| {
-        Ok::<_, jni::errors::Error>(env.new_string(&artist)?.into_raw())
+        let json = String::from(target.mutf8_chars(env)?);
+        let ok = serde_json::from_str::<playlist_service::TrackTarget>(&json).ok()
+            .zip(playlist_service::existing())
+            .is_some_and(|(track, service)| playlist_service::add_notification_favorite(&service, track).is_ok());
+        Ok::<_, jni::errors::Error>(ok as jni::sys::jboolean)
     })
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
-/// UI language tag for `Loc.kt`'s config context, or empty to follow the
-/// device locale.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentLocaleTag<'local>(
@@ -8999,13 +8271,7 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentLocaleT
     .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
-/// Reopen the desktop window at the last inner size, or leave the
-/// `tauri.conf.json` default (1024×760, wide enough for the two-pane
-/// browse layout). Android is always full-screen, so this is a no-op there.
-///
-/// Failures are `log::warn!`-only: a missing or unusable `window.json` must
-/// not block launch.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn restore_desktop_window(app: &tauri::AppHandle, data: &Path) {
     use tauri::{LogicalSize, Manager, Size};
 
@@ -9039,10 +8305,7 @@ fn restore_desktop_window(app: &tauri::AppHandle, data: &Path) {
     }
 }
 
-/// Write the live inner size to `window.json`. Best-effort: no window, no
-/// [`DATA_DIR`], or a write failure is `log::warn!`-only — closing the
-/// window must not fail because the size could not be saved.
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn persist_desktop_window(app: &tauri::AppHandle) {
     use tauri::Manager;
 
@@ -9069,7 +8332,7 @@ fn persist_desktop_window(app: &tauri::AppHandle) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(desktop)]
 fn on_desktop_run_event(app: &tauri::AppHandle, event: &tauri::RunEvent) {
     match event {
         tauri::RunEvent::WindowEvent {
@@ -9077,17 +8340,39 @@ fn on_desktop_run_event(app: &tauri::AppHandle, event: &tauri::RunEvent) {
             event: tauri::WindowEvent::CloseRequested { .. },
             ..
         } if label == "main" => persist_desktop_window(app),
+        #[cfg(windows)]
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(_),
+            ..
+        } if label == "main" => hide_webview_while_minimized(app),
         tauri::RunEvent::ExitRequested { .. } => persist_desktop_window(app),
         _ => {}
     }
 }
 
+/// WebView2 keeps a minimized window's page `visible`: its timers, polling and
+/// GPU tiles keep running. Telling the controller lets the page see `hidden`,
+/// which stops the UI's observation and frees the tiles until it is restored.
+#[cfg(windows)]
+fn hide_webview_while_minimized(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let visible = !w.is_minimized().unwrap_or(false);
+    if let Err(e) = w.with_webview(move |webview| {
+        // SAFETY: called on the UI thread that owns the controller.
+        if let Err(e) = unsafe { webview.controller().SetIsVisible(visible) } {
+            log::warn!("webview visibility({visible}): {e}");
+        }
+    }) {
+        log::warn!("webview visibility({visible}): {e}");
+    }
+}
+
 #[cfg(test)]
 mod desktop_window_default_tests {
-    /// `tauri.conf.json` width must open the two-pane browse layout on a
-    /// first desktop launch. `.browse` is a container query at 48rem, and
-    /// `body` side padding is `--space-xl` (1rem) each side; at the 16px
-    /// root used in `tokens.css` that is 768px + 32px.
     #[test]
     fn default_width_fits_two_browse_panes() {
         let conf: serde_json::Value =
@@ -9118,40 +8403,21 @@ pub fn run() {
     env_logger::init();
 
     let builder = tauri::Builder::default().manage(AppState::default());
-    // Desktop-only folder-picker for `set_music_dir`. Rust calls it directly
-    // (no `invoke` from the webview), so no `capabilities/default.json`
-    // permission is needed. Not registered on Android: `set_music_dir`'s
-    // Android branch never calls it (see its `#[cfg]` split), and no
-    // folder-picker backend exists there anyway.
-    #[cfg(not(target_os = "android"))]
-    let builder = builder.plugin(tauri_plugin_dialog::init());
     builder
         .setup(|app| {
-            // Optional Windows endpoint: failure must never affect launch or audio.
+            #[cfg(all(target_os = "windows", feature = "verified-capture"))]
+            let capture_control = verified_capture_control::prepare(app.handle())
+                .map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             current_track_http::start(current_track_http_snapshot);
-            // Preload the queue tab before ▶ is pressed: `start_impl` is
-            // otherwise the only place `queue.json` / `session.json` get
-            // read, so without this the queue screen shows nothing until
-            // the listener starts playback at least once. `start_impl`
-            // restores again (`exists` + strict gate) and overwrites;
-            // this preload skips music-folder I/O so the GUI thread
-            // does not stall on SMB.
-            //
-            // Best-effort end to end: on Android, the JNI context
-            // `platform_dirs` needs may not be ready this early in the
-            // app's lifecycle. Any failure here is `log::warn!`-only; this
-            // must never stop the app from launching, and `start_impl`
-            // still does the same restore later regardless, so nothing
-            // about playback depends on this succeeding.
+            #[cfg(not(target_os = "android"))]
             use tauri::Manager;
             let handle = app.handle().clone();
-            // Desktop: do not call `resolve_dirs` here — its music_dir probe
-            // (`read_dir` on SMB/UNC) can freeze the GUI thread (~10s). File
-            // existence and the strict gate run later in `start_impl`.
+            let _ = APP_HANDLE.set(handle.clone());
             #[cfg(not(target_os = "android"))]
             match handle.path().app_data_dir() {
                 Ok(data) => {
+                    #[cfg(desktop)]
                     restore_desktop_window(&handle, &data);
                     let cache = data.join("funkot-cache");
                     preload_queue_tab(&handle, data, &cache);
@@ -9174,9 +8440,13 @@ pub fn run() {
             // Linux GUI debug: open the WebKit inspector with the window so a
             // render throw is visible. Svelte 5 does not catch throws during
             // an effect flush; production minifies the message to a URL.
-            #[cfg(all(debug_assertions, not(target_os = "android")))]
+            #[cfg(all(debug_assertions, desktop))]
             if let Some(w) = app.get_webview_window("main") {
                 w.open_devtools();
+            }
+            #[cfg(all(target_os = "windows", feature = "verified-capture"))]
+            if let Some(control) = capture_control {
+                verified_capture_control::start(handle, control).map_err(std::io::Error::other)?;
             }
             Ok(())
         })
@@ -9199,7 +8469,12 @@ pub fn run() {
             dismiss_flags,
             undo_last_dismiss,
             refresh_library,
+            playback_recovery_status,
+            resolve_playback_recovery,
             list_track_tags,
+            playlist_catalog,
+            playlist_entries,
+            playlist_command,
             update_track_tags,
             set_bars,
             set_label,
@@ -9212,12 +8487,7 @@ pub fn run() {
             clear_track_play_count,
             remove_play_log_entry,
             list_new_arrivals,
-            queue_new_arrivals,
             list_play_history,
-            enqueue,
-            enqueue_many,
-            reorder,
-            dequeue,
             queue_state,
             get_allow_non_funkot,
             set_allow_non_funkot,
@@ -9231,7 +8501,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            #[cfg(not(target_os = "android"))]
+            #[cfg(target_os = "ios")]
+            let _ = (app, event);
+            #[cfg(desktop)]
             on_desktop_run_event(app, &event);
             #[cfg(target_os = "android")]
             {
@@ -9251,4 +8523,23 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(target_os = "ios")]
+fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
+    use tauri::Manager;
+
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let music = data.join("Music");
+    let cache = data.join("funkot-cache");
+    ensure_dirs(Some(&music), &cache, &data)?;
+    Ok(AppDirs {
+        music_dir: music.to_string_lossy().into_owned(),
+        cache_dir: cache.to_string_lossy().into_owned(),
+        data_dir: data.to_string_lossy().into_owned(),
+        music_dir_custom: None,
+        music_dir_unavailable: false,
+        music_dir_needed: false,
+        music_dir_configurable: false,
+    })
 }

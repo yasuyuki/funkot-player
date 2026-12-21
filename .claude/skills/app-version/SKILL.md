@@ -33,17 +33,7 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 ```
 
 書き込み後に自動で `--check` が走る。`consistent across 8 files` が出れば通っている。
-
-対象（Windows と Android は上流を共有する）:
-
-| ファイル | 形 | 効く先 |
-|---|---|---|
-| `package.json` / `package-lock.json` | `0.1.4` | npm |
-| `src-tauri/Cargo.toml` / `Cargo.lock` | `0.1.4` | `FUNKOT_VERSION_NAME` / `FUNKOT_VERSION_CODE`（`build.rs`） |
-| `src-tauri/tauri.conf.json` | `0.1.4` | **Windows バンドルと Android の両方の上流** |
-| `packaging/msix/Package.appxmanifest` | `0.1.4.0` | Store の Identity Version |
-| `packaging/msix/scripts/pack-msix.ps1` | `0.1.4.0` | MSIX のファイル名と中身のラベル |
-| `packaging/msix/README.md` | `0.1.4.0` | サイドロード手順のコピペコマンド |
+対象ファイル一覧（`SEMVER_SPOTS` / `MSIX_SPOTS`）は `scripts/set-version.sh` が正本である。
 
 **触らないもの**（スクリプトも避けている。手でも直さない）:
 
@@ -59,9 +49,10 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 
 1. **`main` に push する。** CI `Checks` が `set-version.sh --check` を回すので、
    取り残しがあればここで落ちる
-2. **`windows-msix` ワークフローを回す。`engine_ref` を必ず明示する。**
-   未指定だと `player/v0.1.1` にフォールバックする（`vars.FUNKOT_ENGINE_REF` は未設定）。
-   **タグ push 経路は入力欄が出ないので、黙って古いエンジンで焼かれる**
+2. **`v<X.Y.Z>` の tag を push する（または手動で `windows-msix` を回す）。**
+   tag push で `Windows Release`（`.github/workflows/windows-release.yml`）が回り、
+   `funkot-core.commit` の SHA と `toolchain.versions` の固定版で NSIS と同じビルドから
+   未署名 MSIX も生成する。branch 等から単独で焼く場合は `Windows MSIX`（`workflow_dispatch`）を使う。
 3. artifact `funkot-player-windows-msix` を **その版数の run から** 取る。古い run を使わない
 4. Partner Center で提出ドラフトを作り、未署名 MSIX を上げる。
    画面クリック順の正本は [docs/store-submission.md](../../../docs/store-submission.md)
@@ -70,7 +61,7 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
    だけ**書く。Android 固有は GitHub Release 本文（英語）へ。GitHub 本文を
    Store へコピーしない。書き方の正本は
    [docs/store-submission.md](../../../docs/store-submission.md)「新機能文の対象」。
-   提出前に Store の公開済み版数を確認する。HANDOFF の「認証待ち」は古くなりうる
+   提出前に Store の公開済み版数を確認する。
 
 ローカルで焼くなら Windows 側で `.\packaging\msix\scripts\pack-msix.ps1`。
 版数はスクリプトが持っているので、手順 1 を済ませてあれば引数は要らない。
@@ -86,14 +77,15 @@ description: funkot-player の版数（アプリのバージョン）を上げ�
 1. 版数を上げただけでは端末上のアプリは変わらない。**android ビルドを回して初めて反映される**
 
    ```sh
-   ./dev.sh npx tauri android build --debug --target aarch64
+   ./dev.sh npx tauri android build --debug --apk --target aarch64
    ```
 
    `set-version.sh` が `tauri.properties still says ...` と言う間は、
    その版数の APK はまだ存在しない
 2. release APK はローカルでしか焼かない（CI 経路が無い）。焼く前に
    `./scripts/check-release-invariants.sh` を通す
-3. `./scripts/install-apk.sh <debug|release>` で入れる（アドレスは自動で引く）。
+3. 端末を USB でつなぎ、`./scripts/install-apk.sh <debug|release> [役割]` で入れる。
+   役割の serial で端末を選ぶ。ワイヤレスは `FUNKOT_ADB_ADDR` を指定したときだけ使う。
    **debug と release は署名が違い、役割は端末に固定**。役割と端末の対応は
    この PC の設定側にあり、リポジトリには持たせない。端末まわりの正本は
    skill `android-device`

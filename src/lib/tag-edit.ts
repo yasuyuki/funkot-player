@@ -24,10 +24,6 @@ export function tagPatch(year: TagYear | undefined, add: readonly Tag[], remove:
   return patch;
 }
 
-export function sameTag(a: Tag, b: Tag): boolean {
-  return a.kind === b.kind && a.value === b.value;
-}
-
 export function summarizeTags(states: readonly TrackTagState[]): { tag: EffectiveTag; count: number }[] {
   const tags = new Map<string, { tag: EffectiveTag; count: number }>();
   for (const state of states) {

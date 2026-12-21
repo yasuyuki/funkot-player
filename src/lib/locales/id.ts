@@ -1,26 +1,47 @@
-// Indonesian catalogue.
 import type { Messages } from "./en";
 
 export const id: Messages = {
-  // --- App shell / navigation ---
-  playTabsLabel: "Tab pemutaran",
-  editTabsLabel: "Tab penyuntingan",
   queueHeading: "Diputar berikutnya",
   libraryHeading: "Pustaka",
+  viewTabsLabel: "Layar",
+  playlistsHeading: "Playlist",
+  menuHistory: "Riwayat putar",
+  menuTransitions: "Atur transisi",
+  transitionTabsLabel: "Tampilan transisi",
+  backToLibrary: "Kembali ke pustaka",
+  dockHeading: "Tujuan",
+  dockHint: "Lagu yang ditambah dengan + masuk ke sini",
+  dockCounts: (manual, automatic) => `${manual} dipilih · ${automatic} otomatis`,
+  dockRemaining: (count) => `Sisa ${count}`,
+  dockEmpty: "Belum ada",
+  playlistsPick: "Pilih playlist untuk melihat lagunya.",
+  playlistsEmpty: "Belum ada playlist. Buat di bawah.",
+  playlistUseAsDestination: "Tambahkan ke sini",
+  playlistCurrentDestination: "Tujuan saat ini",
+  playlistCreate: "Buat",
+  countUnit: "lagu",
+  countScopeAll: "di pustaka",
+  countScopeFiltered: "cocok",
   tabFlags: "Transisi yang perlu diperbaiki",
   tabAllTracks: "Semua lagu",
 
-  // --- Transport ---
   start: "Mulai",
-  pause: "⏸ Jeda",
-  resumePlayback: "▶ Lanjutkan",
   nextTrack: "⏭ Lagu berikutnya",
   playbackControlsLabel: "Kontrol pemutaran",
   resumeLabel: "Lanjutkan",
   pauseLabel: "Jeda",
   nextTrackLabel: "Lagu berikutnya",
 
-  // --- Now playing ---
+  playbackRecoveryTitle: "Pilih antrean saat ini",
+  playbackRecoverySummary: "Dua urutan antrean tersimpan berbeda. Pemutaran menunggu pilihan Anda.",
+  playbackRecoveryReview: "Tinjau antrean tersimpan",
+  playbackRecoveryDialog: "Pilih antrean saat ini",
+  playbackRecoveryExplain: "Kami tidak dapat mengetahui antrean mana yang lebih baru. Pilih urutan yang menjadi antrean saat ini.",
+  playbackRecoveryQueueFile: (count) => `Antrean pemutar (${count} entri)`,
+  playbackRecoveryCatalogNormal: (count) => `Antrean tersimpan di daftar putar (${count} entri)`,
+  playbackRecoveryPreserved: "Kedua antrean tersimpan asli tetap dipertahankan.",
+  playbackRecoveryFailed: "Pilihan itu tidak dapat disimpan. Tinjau antrean dan coba lagi.",
+
   phaseIdle: "Siaga",
   phaseStarting: "Menyiapkan",
   phasePlaying: "Memutar",
@@ -29,13 +50,11 @@ export const id: Messages = {
   phaseFailed: "Tidak dapat memutar",
   phaseDisconnected: "Menyambungkan ulang keluaran",
 
-  // --- Audition ---
   auditioning: (from, to) => `Mempratinjau “${from}” → “${to}”`,
   autoplayInterrupted: "Pemutaran otomatis dihentikan",
   resumeAction: "〔Lanjutkan〕",
   auditioningShort: "Pratinjau",
 
-  // --- Labels ---
   funkot: "Funkot",
   notFunkot: "Non-Funkot",
   noLabel: "—",
@@ -44,16 +63,15 @@ export const id: Messages = {
   labelMenuLabel: "Label trek",
   bulkLabeled: (n, verdict) => `${n} lagu dilabeli ${verdict ? "Funkot" : "non-Funkot"}`,
 
-  // --- Toast / boundary ---
   undo: "Urungkan",
   retry: "Coba lagi",
   changed: "Diubah",
   deleted: "Dihapus",
 
-  // --- New arrivals ---
-  queueNewArrivals: (count) => `Taruh ${count} lagu baru di awal antrean`,
+  queueNewArrivals: (count, playlistName) => playlistName
+    ? `Tambahkan ${count} lagu baru ke akhir ${playlistName}`
+    : `Taruh ${count} lagu baru di awal antrean`,
 
-  // --- Log panel ---
   logTitle: "Log",
   close: "Tutup",
   musicFolderLabel: "Folder musik",
@@ -64,19 +82,13 @@ export const id: Messages = {
   arrivalsPathsLabel: "Path baru",
   showLog: "Tampilkan log",
 
-  // --- Transition strip ---
   lastAutoTransition: "Transisi otomatis terakhir",
   secondsAgo: (s) => `${s} dtk lalu`,
   minutesAgo: (m) => `${m} mnt lalu`,
   noTransitionYet: "Belum ada transisi",
   flagBadTransition: "⚑ Transisi ini tidak pas",
   flagRecorded: (from, to) => `${from} → ${to} dicatat`,
-  toEditModeLabel: "Ke mode penyuntingan",
-  toPlayModeLabel: "Ke mode pemutaran",
-  editMode: "Sunting",
-  playMode: "Putar",
 
-  // --- Queue ---
   queueEmpty: "Antrean kosong — pemilihan otomatis tetap jalan",
   queuePreparing: "Menyiapkan",
   queuePrepared: "Siap",
@@ -90,10 +102,57 @@ export const id: Messages = {
   queueErrAuditioning: "Tidak bisa diubah saat pratinjau",
   queueErrOriginBoundary: "Lagu manual dan otomatis tidak dapat dipindahkan melewati batasnya",
   queueErrGeneric: "Tidak dapat memperbarui antrean",
+  queueHeadLocked: "Lagu berikutnya hanya bisa dipindah atau dihapus setelah siap dan tersisa lebih dari 30 detik sebelum pergantian.",
+  queueBelowHeadLocked: "Lagu di atas diputar berikutnya dan tidak bisa ditukar sekarang.",
+  playlistNormal: "Antrean",
+  favoritesTitle: "Favorit",
+  favoriteAddLabel: (title) => `Tambahkan ${title} ke Favorit`,
+  favoriteRemoveLabel: (title) => `Hapus ${title} dari Favorit`,
+  playlistLoading: "Memuat daftar putar…",
+  playlistTrackCount: (count) => `${count} lagu`,
+  playlistDestination: (name) => `Tambahkan ke: ${name}`,
+  playlistAddLabel: (title, destination) => `Tambahkan ${title} ke ${destination}`,
+  addToDestination: (destination) => `Tambahkan ke ${destination}`,
+  rowSameName: (format, count) => `${format} · ${count} bernama sama`,
+  rowSameContent: (count) => `${count} salinan identik`,
+  playbackFrom: (source) => `dari ${source}`,
+  playlistAddResult: (summary, destination) => `Ke ${destination}: ${summary}`,
+  playlistAddedAt: (destination, position) => `✓ Urutan ke-${position} di ${destination}`,
+  playlistChoose: "Pilih yang diputar berikutnya",
+  playlistSearch: "Cari daftar putar",
+  playlistNewName: "Nama daftar putar baru",
+  playlistCreateUse: "Buat dan gunakan",
+  playlistCount: (remaining, total) => `${remaining} tersisa / ${total} total`,
+  playlistTimeLeft: (time) => "~" + time,
+  playlistDuration: (time, unanalyzed) => (unanalyzed ? `${time}+ (${unanalyzed} belum dianalisis)` : time),
+  playlistDurationLabel: (time, unanalyzed) =>
+    unanalyzed ? `Diputar setidaknya ${time}; ${unanalyzed} lagu belum dianalisis` : `Diputar ${time} dengan transisi`,
+  playlistMenu: "Aksi daftar putar",
+  playlistEditAll: "Tampilkan dan edit semua lagu",
+  playlistShowRemaining: "Tampilkan lagu tersisa",
+  playlistRestart: "Putar daftar putar dari awal (setelah lagu saat ini)",
+  playlistEnded: "Pemutaran selesai",
+  playlistEmpty: "Daftar putar ini kosong",
+  playlistRemoveLabel: (title) => `Hapus ${title} dari daftar putar ini`,
+  playlistRemoved: "Dihapus dari daftar putar",
+  playlistError: (code) => ({ stale: "Daftar berubah. Muat ulang sebelum mengedit.", invalid_input: "Periksa nama daftar putar.", not_found: "Daftar putar tidak ditemukan.", store_read_only: "Daftar putar hanya dapat dibaca.", persist_failed: "Daftar putar tidak dapat disimpan.", busy: "Pengeditan daftar putar sedang sibuk.", transition_in_progress: "Tunggu perubahan lagu selesai, lalu coba lagi.", transition_paused: "Pergantian lagu terhenti saat dijeda. Lanjutkan pemutaran, lalu coba lagi setelah pergantian selesai.", active_upgrade_pending: "Tunggu lagu saat ini selesai disiapkan, lalu coba lagi.", navigation_pending: "Tunggu pergantian lagu berikutnya, lalu coba lagi.", no_runway: "Terlalu dekat dengan pergantian lagu untuk mengubah daftar. Coba lagi setelah lagu berikutnya mulai.", auditioning: "Daftar putar tidak dapat diubah selama pratinjau.", identity_unavailable: "Lagu ini tidak dapat diidentifikasi untuk daftar putar.", identity_changed: "Lagu berubah di penyimpanan. Muat ulang pustaka dan coba lagi.", duplicate_undo: "Penghapusan ini sudah dibatalkan." })[code] ?? "Tidak dapat memperbarui daftar putar",
+  playlistBrowse: "Telusuri semua lagu",
+  playlistBrowseLabel: (name) => `Telusuri ${name}`,
+  playlistRename: "Ganti nama",
+  playlistDuplicate: "Duplikat",
+  playlistDelete: "Hapus",
+  playlistDeleteSourceNote: "Sumber pemutaran akan beralih ke antrean.",
+  playlistSaveQueue: "Simpan antrean sebagai daftar putar",
+  playlistSaveQueueScope: "Menyalin lagu berikutnya yang ditampilkan, termasuk lagu yang siap dan pilihan otomatis. Lagu saat ini tidak disertakan; antrean dan sumber pemutaran tetap.",
+  playlistSave: "Simpan",
+  playlistConfirmName: (name) => `Ketik “${name}” untuk menghapus daftar putar ini`,
+  playlistReadOnly: "Daftar putar hanya dapat dibaca karena data tersimpan tidak dapat dimuat. Antrean tetap dapat diputar.",
+  playlistSaveFailedRetry: "Perubahan daftar putar terakhir tidak dapat disimpan. Periksa penyimpanan dan coba lagi.",
+  playlistSkipped: (count) => `${count} dilewati`,
+  playlistStatus: (status) => ({ pending: "Berikutnya", preparing: "Menyiapkan", prepared: "Siap", missing: "Tidak ditemukan", unplayable: "Tidak dapat diputar", played: "Sudah diputar", current: "Memutar" })[status] ?? status,
+  playlistFailureReason: (reason) => ({ missing: "File tidak ditemukan.", non_funkot: "Dikecualikan oleh pengaturan khusus Funkot.", identity_changed: "File berubah sejak ditambahkan.", identity_unavailable: "Lagu ini tidak dapat diidentifikasi.", load_failed: "Lagu tidak dapat dimuat.", loader_failure: "Lagu tidak dapat dimuat." })[reason] ?? "Lagu tidak dapat dimuat.",
+  playlistCreateSavedSelectionFailed: (name, reason) => `“${name}” dibuat, tetapi tidak dapat dialihkan: ${reason}`,
 
-  // --- Library ---
-  searchPlaceholder: "Cari",
-  searchLabel: "Cari di pustaka",
   newOnly: "Hanya yang baru",
   sortRecent: "Terbaru▾",
   sortTitle: "Judul▾",
@@ -107,6 +166,7 @@ export const id: Messages = {
   tagEditorScope: (count) =>
     count === 1 ? "Lagu ini" : `${count} lagu terpilih yang terlihat`,
   tagEdit: "Sunting tag",
+  editBars: "Ubah intro/outro",
   tagEditSelected: "Sunting tag",
   tagEditCount: (count) => `Sunting pilihan terlihat (${count})`,
   tagEnqueueCount: (count) => `Tambahkan ke antrean (${count})`,
@@ -117,25 +177,20 @@ export const id: Messages = {
   tagYearAuto: "Gunakan tahun otomatis",
   tagYearUnset: "Biarkan tahun kosong",
   tagYearSet: "Atur tahun",
-  tagKind: "Jenis",
-  tagGenre: "Genre",
-  tagCustom: "Kustom",
-  tagValue: "Tag",
   tagAdd: "Tambah tag",
   tagSave: "Simpan",
   tagSaving: "Menyimpan…",
   tagReload: "Muat ulang tag",
   tagError: (code) =>
     ({
-      stale_revision:
-        "Tag berubah di tempat lain. Muat ulang dan periksa target yang sama.",
-      store_read_only: "Penyimpanan tag hanya-baca.",
-      busy: "Penyuntingan tag sedang sibuk.",
-      identity_changed: "Lagu yang dipilih telah berubah.",
-      identity_unavailable: "Lagu ini belum siap disunting.",
-      persist_failed: "Tidak dapat menyimpan tag.",
-      invalid_input: "Periksa nilai tag.",
-    })[code] ?? "Tidak dapat menyimpan tag.",
+      stale_revision: "Tag berubah di tempat lain. Muat ulang, periksa lagu yang sama, lalu simpan lagi; draf Anda tetap ada.",
+      store_read_only: "Tag tidak bisa disimpan karena penyimpanan tag hanya-baca. Mulai ulang aplikasi; jika tetap, pindai ulang pustaka.",
+      busy: "Penyimpanan tag lain sedang berjalan. Tunggu sebentar, lalu simpan lagi.",
+      identity_changed: "File lagu berubah, jadi tag tidak disimpan. Pindai ulang pustaka, lalu ubah lagi.",
+      identity_unavailable: "Lagu ini masih diidentifikasi. Tunggu pemindaian selesai, lalu ubah lagi.",
+      persist_failed: "Tag tidak dapat ditulis. Periksa ruang disk, lalu simpan lagi; draf Anda tetap ada.",
+      invalid_input: "Tag atau tahun tidak valid. Perbaiki nilainya, lalu simpan lagi.",
+    })[code] ?? "Tag tidak dapat disimpan. Simpan lagi; draf Anda tetap ada.",
   tagSaved: (count) =>
     count === 1 ? "Tag disimpan" : `Tag disimpan untuk ${count} lagu`,
   tagNoop: "Tidak ada perubahan tag",
@@ -181,41 +236,17 @@ export const id: Messages = {
     count === total
       ? `Umum untuk semua ${total}`
       : `Ada pada ${count} dari ${total} / campuran`,
-  tagRemoveScope:
-    "Penghapusan berlaku untuk semua lagu terpilih dan menekan tag otomatis yang sama setelah pemindaian.",
   tagSuppressed: "Ditekan",
   tagRestore: "Pulihkan",
-  tagPendingAdds: "Tambahan tertunda",
-  tagPendingRemovals: "Penghapusan tertunda",
   tagUndo: "Urungkan",
   tagRemove: (value) => `Hapus ${value}`,
-  tagLimits: "128 karakter Unicode per nilai; 128 tag genre/kustom efektif.",
   tagDiagnostics: "Detail metadata",
-  tagFilterToggle: "Tag",
-  tagFilterTitle: "Filter menurut tag",
-  tagFilterCandidate: "Kandidat tag",
-  tagFilterPick: "Pilih tag",
-  tagFilterAdd: "Tambahkan kondisi",
-  tagCandidatePopulation: "Kandidat dan jumlah mencakup seluruh pustaka saat ini sebelum difilter.",
-  tagCandidateCount: (count) => `${count} lagu`,
-  tagFilterMode: "Cocokkan tag yang dipilih",
-  tagMatchAll: "AND — semua tag yang dipilih",
-  tagMatchAny: "OR — salah satu tag yang dipilih",
-  tagFilterUnset: "Tahun produksi kosong",
-  tagSelectedFilters: "Kondisi tag yang dipilih",
-  tagFilterClear: "Hapus semua kondisi tag",
-  tagFilterChoose: (kind, value) => `Filter menurut ${kind}: ${value}`,
-  tagFilterRemove: (kind, value) => `Hapus kondisi ${kind}: ${value}`,
-  tagMore: (count) => `Lihat ${count} tag lainnya`,
-  tagYearsAllHint: "Satu lagu hanya memiliki satu tahun produksi. Pilih OR untuk mencocokkan salah satu tahun.",
   tagFilterLoadFailed: "Tag tidak dapat dimuat. Hasil mungkin sudah lama; pindai ulang untuk mencoba lagi.",
-  tagNoMatches: "Tidak ada lagu yang cocok. Ubah teks, lagu baru, atau kondisi tag.",
   emptyHintDesktop:
     "Buka folder Musik, taruh berkas audio di dalamnya, lalu pilih “Pindai ulang” dari menu ⋮ untuk memasukkannya ke pustaka.",
   emptyHintAndroid:
     "Taruh berkas audio di folder Musik, lalu pilih “Pindai ulang” dari menu ⋮ untuk memasukkannya ke pustaka. Menu ⋮ → “Tampilkan log” menunjukkan letak folder itu.",
 
-  // --- Multi-select / bulk add ---
   selectMode: "Pilih",
   selectModeLabel: "Pilih beberapa lagu",
   selectTrackLabel: (title) => `Pilih ${title}`,
@@ -229,7 +260,6 @@ export const id: Messages = {
   enqueueManyNotes: (notes) => ` (${notes})`,
   listSeparator: ", ",
 
-  // --- History ---
   historyHeading: "Riwayat",
   historyByTrack: "Per lagu",
   historyByTime: "Urutan main",
@@ -250,7 +280,6 @@ export const id: Messages = {
   removedTrackFromPlayLog: "Lagu ini dihapus dari urutan main",
   removeTrackFromPlayLogFailed: "Tidak dapat menghapus dari urutan main",
 
-  // --- Music folder ---
   pickMusicFolderPrompt: "Pilih folder Musik",
   pickMusicFolder: "Pilih folder Musik",
   changeMusicFolder: "Ganti folder Musik",
@@ -268,7 +297,6 @@ export const id: Messages = {
   musicDirErrUnsupportedPlatform: "Perangkat ini tidak dapat menggantinya",
   musicDirErrGeneric: "Tidak dapat mengganti folder Musik",
 
-  // --- Overflow menu ---
   rescan: "Pindai ulang",
   scanFound: (count) => `${count} lagu ditemukan`,
   scanBusy: "Pemindaian sedang berjalan",
@@ -299,8 +327,29 @@ export const id: Messages = {
   clearPlayCountsFailed: "Tidak dapat menghapus jumlah pemutaran per lagu",
   sendFeedback: "Kirim masukan",
   languageItem: (name) => `Bahasa: ${name}`,
+  densityPreferenceLabel: "Ukuran kontrol",
+  densityAuto: "Otomatis",
+  densityMouse: "Untuk mouse",
+  densityTouch: "Untuk sentuhan",
+  themePreferenceLabel: "Tema",
+  themeDark: "Gelap",
+  themeLight: "Terang",
+  themeSystem: "Sistem",
 
-  // --- Edit: flagged list ---
+  editImmediate: "Perubahan langsung diterapkan",
+  playlistEditing: "Daftar yang diedit",
+  playlistPlaybackSource: "Sumber pemutaran",
+  playlistRemainingScope: "Lagu tersisa",
+  playlistAllScope: "Semua lagu",
+
+  flaggedApplyHint: "Bar langsung diterapkan. Konfirmasi menyelesaikan tanda; Batal memulihkan nilai awal. Kembali mempertahankan perubahan.",
+  flaggedBack: "Kembali · pertahankan perubahan",
+  flaggedCancel: "Batal · pulihkan nilai awal",
+  flaggedConfirm: "Konfirmasi · selesaikan tanda",
+  transitionPartner: "Pasangan transisi",
+  editTrack: "Edit lagu",
+  folderActions: "Tindakan folder",
+
   roleOutgoing: "Sisi keluar",
   roleIncoming: "Sisi masuk",
   noFlagged: "Tidak ada transisi yang perlu diperbaiki",
@@ -309,7 +358,6 @@ export const id: Messages = {
   unanalyzed: "Belum dianalisis",
   missingTrack: "Lagu tidak ada di pustaka",
 
-  // --- Edit: flagged detail ---
   backToList: "← Kembali ke daftar",
   flagCount: (n) => `${n}×`,
   listenTransitionTo: (title) => `Dengarkan transisi masuk ke “${title}”`,
@@ -318,18 +366,15 @@ export const id: Messages = {
   confirmAction: "〔Konfirmasi〕",
   cancelAction: "〔Batal〕",
 
-  // --- Edit: chip editor ---
   intro: "Intro",
   outro: "Outro",
   chipScale: "pendek ←──────→ panjang",
   outroHint: "Makin panjang, pergantian dimulai makin awal",
   introHint: "Makin panjang, makin banyak intro dilewati dan masuk dengan ancang-ancang pendek",
 
-  // --- Edit: all tracks ---
   rootFolder: "(akar)",
   colLabel: "label",
 
-  // --- Share-sheet import (Android) ---
   importedSummary: (tracks, skipped, failed) => {
     const notes: string[] = [];
     if (skipped > 0) notes.push(`${skipped} tidak didukung`);
@@ -343,4 +388,145 @@ export const id: Messages = {
     if (failed > 0) notes.push(`Gagal mengimpor ${failed} berkas`);
     return notes.join(". ");
   },
+
+  // One entry search (#199, #200)
+  viewOptions: "Tampilan",
+  searchEntryLabel: "Cari menurut tahun, tag, atau teks",
+  searchEntryPlaceholder: "Tahun, tag, atau teks",
+  searchOptionsLabel: "Pilihan pencarian",
+  searchKindYear: "Tahun",
+  searchKindTag: "Tag",
+  searchKindText: "Teks",
+  searchTextOption: (value) => `Judul atau artis memuat “${value}”`,
+  searchYearValue: (value) => value,
+  searchSimilar: (value) => `Nama mirip, tag yang berbeda dari “${value}”`,
+  searchInUse: "Sudah menjadi kondisi",
+  searchInUsePaused: "Sudah menjadi kondisi yang dijeda",
+  searchTextEmpty: "Tidak ada judul atau artis yang memuat ini",
+  searchColumnAll: "Seluruh pustaka",
+  searchColumnAfter: "Jika ditambah",
+  searchTracks: (count) => `${count} lagu`,
+  searchOptionLabel: (kind, value, total, after, note) =>
+    `${kind} ${value}, ${note || `${total} di pustaka${after === null ? "" : `, ${after} jika ditambah`}`}`,
+  conditionText: (value) => `memuat “${value}”`,
+  conditionUnset: "Tanpa tahun produksi",
+  joinAnd: "dan",
+  joinOr: "atau",
+  conditionsLabel: (count) => `${count} kondisi pencarian`,
+  conditionsButton: (count, paused, any) => `Kondisi ${count}${any ? " · salah satu" : ""}${paused ? ` · ${paused} dijeda` : ""}`,
+  conditionsAllPaused: "Semua kondisi dijeda",
+  conditionsMore: (count) => `+${count} lagi`,
+  conditionShow: (label) => `Kondisi ${label}: buka daftar kondisi`,
+  conditionRemove: (label) => `Hapus ${label}`,
+  conditionsClear: "Hapus semua kondisi",
+  searchSentence: (years, tags, mode, text, unset) => {
+    const parts: string[] = [];
+    if (mode === "all") {
+      if (years.length) parts.push(`dari ${years.join(" atau ")}`);
+      if (tags.length) parts.push(`bertag ${tags.join(" dan ")}`);
+    } else if (years.length + tags.length) parts.push(`yang cocok dengan salah satu dari ${[...years, ...tags].join(", ")}`);
+    if (text) parts.push(`dengan “${text}” di judul atau artis`);
+    if (unset) parts.push("tanpa tahun produksi");
+    return parts.length ? `Lagu ${parts.join(", ")}` : "Semua lagu (semua kondisi dijeda)";
+  },
+  searchAdded: (label, count) => `${label} ditambahkan. ${count} lagu.`,
+  searchRemoved: (label, count) => `${label} dihapus. ${count} lagu.`,
+  searchPaused: (label, count) => `${label} dijeda; tetap ada di daftar. ${count} lagu.`,
+  searchResumed: (label, count) => `${label} dilanjutkan. ${count} lagu.`,
+  searchCleared: (count) => `Semua kondisi dihapus. ${count} lagu.`,
+  searchRestored: (count) => `Kondisi dikembalikan. ${count} lagu.`,
+  searchModeChanged: (any, count) => `Sekarang mencocokkan ${any ? "salah satu" : "semua"}. ${count} lagu.`,
+  feedbackDismiss: "Tutup pesan ini",
+  sheetTitle: (count, paused) => `Kondisi ${count}${paused ? ` (${paused} dijeda)` : ""}`,
+  sheetClose: "Tutup daftar kondisi",
+  conditionPause: "Jeda",
+  conditionResume: "Lanjutkan",
+  conditionPausedState: "Dijeda",
+  conditionIfPaused: (count) => `Jika dijeda: ${count}`,
+  conditionIfResumed: (count) => `Jika dilanjutkan: ${count}`,
+  conditionPauseLabel: (label, count) => `Jeda ${label} (${count} lagu saat dijeda)`,
+  conditionResumeLabel: (label, count) => `Lanjutkan ${label} (${count} lagu saat dilanjutkan)`,
+  conditionRemoveCount: (label, count) => `Hapus ${label}${count === null ? "" : ` (${count} lagu tanpanya)`}`,
+  sheetMode: "Gabungkan kondisi",
+  sheetModeAll: "Cocok semua",
+  sheetModeAllHint: (count) => `${count} · tahun cocok salah satu`,
+  sheetModeAny: "Cocok salah satu",
+  sheetUnset: "Hanya lagu tanpa tahun produksi",
+  sheetUnsetHint: (count) => `${count} · selalu digabung dengan “dan”`,
+  sheetClearAll: "Hapus semua",
+  sheetShow: (count) => `Tampilkan ${count} lagu`,
+  zeroNone: "Tidak ada lagu yang cocok dengan kondisi ini.",
+  zeroUnsetVsYear: (years) => `“Tanpa tahun produksi” tidak bisa cocok dengan ${years} sekaligus; kondisi ini selalu digabung dengan “dan”.`,
+  zeroHowResume: "Kondisi yang dijeda bisa dilanjutkan dari daftar kondisi.",
+  zeroNoFix: "Hapus kondisi atau cari dengan kata lain.",
+  zeroPause: (label) => `Jeda ${label}`,
+  zeroPauseYears: (count) => `Jeda ${count} tahun`,
+  zeroAny: "Cocokkan salah satu",
+  zeroNewOnly: "Hanya lagu baru yang ditampilkan. Matikan “Baru” untuk mencari di seluruh pustaka.",
+  pendingNoYear: (count) => `${count} lagu yang tahunnya masih dimuat belum disertakan.`,
+
+  // Track panel (#200)
+  detailOpen: (title) => `Lihat detail ${title}`,
+  detailBack: (count) => `Kembali ke daftar ${count} lagu`,
+  detailHeading: "Detail lagu",
+  detailArtist: "Artis",
+  detailDuration: "Durasi",
+  detailUnknown: "Tidak diketahui",
+  detailYear: "Tahun produksi",
+  detailYearAuto: "dari file",
+  detailYearManual: "diatur di pemutar",
+  detailYearUnsetManual: "dibiarkan kosong di pemutar",
+  detailTags: "Tag",
+  detailNoTags: "Tidak ada tag",
+  detailTagSearch: (label) => `Cari menurut ${label}`,
+  detailMoreTags: (count) => `Tampilkan ${count} lagi`,
+  detailFewerTags: "Tampilkan lebih sedikit",
+  detailEdit: "Ubah tag dan tahun",
+  detailAdd: (destination) => `Tambahkan ke ${destination}`,
+  detailNamesakes: (count) => `File lain dengan nama yang sama: ${count}. Tagnya terpisah.`,
+  detailCopies: (count) => `${count} salinan audio ini berbagi tag yang sama.`,
+  detailTech: "File dan analisis",
+  detailFile: "File",
+  detailAnalysis: "Analisis",
+  detailAnalyzed: (funkot) => (funkot ? "Funkot" : "Bukan Funkot"),
+  detailNotAnalyzed: "Belum dianalisis",
+  detailBars: (intro, outro) => `Intro ${intro ?? "-"} bar · outro ${outro ?? "-"} bar`,
+  detailGone: "Lagu ini sudah tidak ada di pustaka.",
+  panelResize: "Ubah lebar panel lagu",
+  panelFullScreen: "Panel lagu",
+
+  // Tag editor in the panel (#199 B, #200)
+  tagEntryLabel: "Cari atau buat tag",
+  tagEntryPlaceholder: "Nama tag",
+  tagEntryOptions: "Tag",
+  tagEntryNew: (value) => `Buat tag baru “${value}”`,
+  tagEntryHas: "Sudah ada di semua lagu",
+  tagEntryPartial: (count, total) => `Ada di ${count} dari ${total}`,
+  tagEntryAdding: "Akan ditambahkan",
+  tagEntryRemoving: "Akan dihapus",
+  tagEntryLibrary: (count) => `${count} di pustaka`,
+  tagEntryChoose: "Pilih tag dari daftar. Tag baru hanya dibuat saat Anda memilih “Buat tag baru”.",
+  tagEntryNoMatch: "Tidak ada tag yang cocok. Pilih “Buat tag baru” untuk membuatnya.",
+  tagEntryTooLong: (max) => `Tag paling banyak ${max} karakter. Persingkat.`,
+  tagEntryFull: (max) => `Satu lagu paling banyak ${max} tag. Hapus salah satu dulu.`,
+  tagEntryAdded: (value) => `${value} akan ditambahkan.`,
+  tagChipRemove: (value) => `Hapus ${value}`,
+  tagChipAddAll: (value, total) => `Tambahkan ${value} ke semua ${total}`,
+  tagChipRemoveAll: (value, total) => `Hapus ${value} dari semua ${total}`,
+  tagChipKeep: (value) => `Biarkan ${value} apa adanya`,
+  tagChipUndo: (value) => `Urungkan perubahan ${value}`,
+  tagYearKeep: "Biarkan",
+  tagYearNow: (value) => `Sekarang: ${value}`,
+  tagYearInvalid: "Masukkan tahun empat digit seperti 2015.",
+  tagDiff: "Perubahan yang akan disimpan",
+  tagDiffNone: "Belum ada perubahan.",
+  tagDiffYear: (from, to) => `Tahun: ${from} → ${to}`,
+  tagDiffAdd: (value, count) => `+ ${value}${count > 1 ? ` (${count} lagu)` : ""}`,
+  tagDiffRemove: (value, count) => `− ${value}${count > 1 ? ` (${count} lagu)` : ""}`,
+  tagSaveCount: (count) => `Simpan ${count} perubahan`,
+  tagFrozen: (count) => `Mengubah ${count} lagu ini. Mengubah pilihan atau pencarian tidak mengubah target.`,
+  tagCancelled: "Ditutup tanpa menyimpan.",
+  tagDraftBack: "Kembali ke draf",
+  tagSavedNear: (count) => (count === 1 ? "Tag disimpan." : `Tag ${count} lagu disimpan.`),
+  tagSuppressedHint: "Tag otomatis yang Anda hapus. Pulihkan agar tampil lagi.",
 };

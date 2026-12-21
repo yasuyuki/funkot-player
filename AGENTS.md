@@ -1,15 +1,18 @@
 # AI workspace boundary
 
-AI tools may change only the `funkot-player` member declared by the selected
-`funkot-dev` working set's common-parent `WORKING-SET.json`. Resolve the member
-from that manifest; do not hard-code an absolute path or substitute another
-checkout. Start tool entry points from the common parent and read this file
-before changing the member.
+AI tools may change only the `funkot-player` member declared by the selected `funkot-dev` working set's common-parent `WORKING-SET.json`. Resolve it from that manifest rather than hard-coding paths, start from the common parent, and read this file before editing.
 
-This interactive working-set boundary is separate from isolated
-`wsl-agent-lifecycle` clone management. Do not access `.secrets/`, copy
-authentication, or handle signing material. Android builds, signing, Docker
+Before changing API, CLI, configuration, or persistent-data contracts, follow [the compatibility and data migration policy](docs/development-setup.md#compatibility-and-data-migration).
 
-For UI/layout/interaction changes, use [.claude/skills/ui-design/SKILL.md](.claude/skills/ui-design/SKILL.md)
-and [docs/ui-design.md](docs/ui-design.md) before implementation and for rendered-screen review.
-The skill defines the lightweight exception for changes with no layout or hierarchy impact.
+Start each task with `wl begin` and end it with `wl finish --retire`. Do not access `.secrets/`, copy authentication, or handle signing material; signed release builds are owner-only.
+
+## Verification triggers
+
+- UI/layout/interaction changes: [.claude/skills/ui-design/SKILL.md](.claude/skills/ui-design/SKILL.md) and [docs/ui-design.md](docs/ui-design.md) (defines the lightweight exception).
+- `src-tauri/src/engine_observation.rs`, its publish calls, or `verification/engine_snapshot` (including condition-only edits or renames): [.claude/skills/verify-engine-snapshot/SKILL.md](.claude/skills/verify-engine-snapshot/SKILL.md).
+- Transition audition, `resume_autodj`, pause transport, or `verification/audition`: [.claude/skills/verify-audition/SKILL.md](.claude/skills/verify-audition/SKILL.md).
+- Next button (`request_skip_next`, `press_manual_next`, `dispatch_manual_next`, `publish_next_state`, `forget_discarded_manual_next`, `LIBRARY_ANALYSIS_BUSY` handshake) or `verification/manual_next`: [.claude/skills/verify-manual-next/SKILL.md](.claude/skills/verify-manual-next/SKILL.md).
+- `src-tauri/src/playback_recovery.rs`, its call sites in `playback_state.rs`, `verification/playback_recovery.rs`, `verification/check.py`, or `.claude/skills/verify-playback-recovery/`: [.claude/skills/verify-playback-recovery/SKILL.md](.claude/skills/verify-playback-recovery/SKILL.md).
+- Source-switch/startup transaction ordering in `src-tauri/src/playlist_service.rs`, queue/session publication, or `verification/source_switch`: [verification/source_switch/SKILL.md](verification/source_switch/SKILL.md).
+- `isolated_source_fixture`, `funkot-core.commit`, or `verification/cache_lifecycle`: [verification/cache_lifecycle/SKILL.md](verification/cache_lifecycle/SKILL.md).
+- `src-tauri/src/output_guard.rs`, any `build_output_stream` call, device-buffer writes after engine render, or `verification/output_guard`: [verification/output_guard/SKILL.md](verification/output_guard/SKILL.md).

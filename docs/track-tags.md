@@ -18,25 +18,35 @@ malformed length is an error. A successful probe with no tags is still a
 successful extraction; an I/O or parser error is reported to the scanner as an
 error and must not be cached as a success.
 
-| Format | Native fields read by Symphonia | Production-year treatment | Genre treatment |
+| Format | Native fields read by Symphonia | Automatic-year treatment | Genre treatment |
 | --- | --- | --- | --- |
 | MP3 ID3v2.3 | `TYER` / `TYE`, `TCON` | recording candidate | preserve each native value |
 | MP3 ID3v2.4 | `TDRC`, `TCON` | recording candidate | preserve each native value |
 | FLAC | `DATE`, `YEAR`, `GENRE` Vorbis comments | generic candidate | preserve repeated `GENRE` values |
 | Ogg Vorbis | `DATE`, `YEAR`, `GENRE` comments | generic candidate | preserve repeated `GENRE` values |
-| M4A/MP4 | `©day`, `©gen` | `©day` is release-only and is not auto-adopted | preserve native value |
+| M4A/MP4 | `©day`, `©gen` | `©day` is adopted when recording/generic candidates are absent | preserve native value |
 | WAV RIFF INFO | `INAM`, `IART`, `ICRD`, `IGNR` | recording candidate | preserve native value |
 
 The source facts are kept as `raw_key`, `raw_value`, semantic kind and rank.
-Only recording dates (rank 0) and general `DATE`/`YEAR` (rank 1) can produce a
-production year.  Release and original dates remain visible candidates but are
-never silently substituted.  The resolver accepts only `YYYY`, `YYYY-MM`,
-`YYYY-MM-DD`, or an ISO date-time with a valid calendar date, `HH`, `HH:MM` or
-`HH:MM:SS` time (optional fractional seconds), and optional `Z` or `±HH:MM`
-offset.  Years before 1000 are invalid.  It
-returns distinct `missing`, `invalid`, `future`, and same-rank `conflict`
-states.  `TDAT`/`TDA` (day/month) and `TIME`/`TIM` (hour/minute) are never year
-keys.
+Automatic year means the best available embedded year: recording dates (rank 0),
+then general `DATE`/`YEAR` (rank 1), then release dates (rank 2). Original dates
+remain visible candidates but are not automatically adopted. A present higher
+priority with invalid, future, or conflicting values keeps that diagnostic;
+a lower priority does not hide it. Same-priority values must agree on the year.
+
+The resolver accepts `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or an ISO date-time with a
+valid calendar date, `HH`, `HH:MM` or `HH:MM:SS` time (optional fractional seconds),
+and optional `Z` or `±HH:MM` offset. Years before 1000 are invalid. Symphonia's
+newline-joined native string lists are evaluated element by element: duplicate
+years resolve, different years conflict, and invalid elements stay invalid.
+This uses saved candidates without changing extraction or `metadata_version`.
+It returns distinct `missing`, `invalid`, `future`, and same-rank `conflict`
+states. `TDAT`/`TDA` (day/month), `TIME`/`TIM` (hour/minute), encoding, tagging,
+and digitized dates are never year sources. Filenames and filesystem dates are
+not used. Manual set/unset takes precedence; returning to auto uses these rules.
+
+The [real-metadata observation and adoption decision](https://github.com/yasuyuki/funkot-player/issues/19#issuecomment-5725256387)
+records the anonymized evidence for release fallback and repeated year values.
 
 Genres are not split on punctuation, slash, or semicolon and are not
 deduplicated at extraction time. Extraction uses the tag store's `Tag::new`
@@ -47,8 +57,8 @@ value produces one diagnostic without discarding its siblings.
 
 Fixture audio is synthetic and contains no third-party song.  The set covers
 MP3 ID3v2.3, MP3 ID3v2.4, FLAC, Ogg Vorbis, M4A, and WAV, plus tagless, invalid,
-future, conflicting, release-only, original-only, and `TDAT`/`TIME` negative
-cases.
+future, conflicting, release-only and repeated-year cases, plus original-only
+and `TDAT`/`TIME` negative cases.
 Fixture generation is an offline preparation step; application tests open the
 committed files read-only.  Tests record each file's bytes and mtime before
 probing and assert that both remain unchanged afterwards.
@@ -72,10 +82,11 @@ fixtures contain generated silence and no copied recording.
 | `id3v24.mp3` | title/artist, recording date 2023-02-03, two native genres |
 | `vorbis.flac` / `vorbis.ogg` | title/artist, generic date/year, repeated genres |
 | `no-year-pop.ogg` | no year, genre Pop; integration fixture C |
-| `release-only.m4a` | title/artist and genre; `©day` retained as release-only |
+| `release-only.m4a` | title/artist and genre; release fallback year 2022 from `©day` |
+| `release-year.m4a` / `duplicate-year.mp3` | observed `YYYY` release and duplicate native `YYYY` list both resolve to 2024 |
 | `riff-info.wav` | title/artist and RIFF INFO `ICRD`/`IGNR` |
 | `future.mp3`, `invalid.flac`, `conflicting.flac` | distinct future, invalid, and conflict states |
-| `original-only.mp3`, `id3-time-only.mp3`, `tagless.wav` | no adopted production year |
+| `original-only.mp3`, `id3-time-only.mp3`, `tagless.wav` | no adopted automatic year |
 
 ## Index migration and identity
 
@@ -103,7 +114,9 @@ store generation. A track includes nullable `content_hash`, `effective` tags
 (`key`, `kind`, `value`, `origin`), `manual` year/additions/suppressions,
 `auto_year`, `year_status`, `metadata_status`, raw `candidates`, and
 `diagnostics`. Origin is `embedded`, `manual`, or `both`. Keys include their
-kind, for example `year:2024`, `genre:funkot`, and `custom:2024`.
+kind, for example `year:2024`, `tag:funkot`, and `tag:2024`. The only kinds are
+`year` and `tag`: an embedded genre and a value the user typed are the same tag
+([ADR 0002](adr/0002-tags-are-year-or-not.md)).
 
 The typed definitions in `src/lib/tauri.ts` and their corresponding Rust
 structures in `src-tauri/src/tag_service.rs` are the field-level contract.
@@ -115,8 +128,8 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
   "expected_revision": "opaque-revision-from-list",
   "patch": {
     "year_change": { "mode": "set", "value": 2024 },
-    "add": [{ "kind": "custom", "value": "Practice" }],
-    "remove": [{ "kind": "genre", "value": "Pop" }]
+    "add": ["Practice"],
+    "remove": ["Pop"]
   }
 }
 ```
@@ -124,7 +137,9 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
 Omitted year means no change; `auto` removes the manual override and `unset`
 suppresses the automatic year. Add/remove are patches, not replacements. Every
 target must still belong to the committed library and match its expected hash
-and current lightweight fingerprint before any write. Duplicate hashes share
+before any write. A file whose modification time or size no longer matches the
+library is rehashed, so a copy or sync that keeps the content can still be
+edited, while a replaced file is refused. Duplicate hashes share
 one manual record. The response is `{ snapshot, changed, no_op }`; both counts
 refer to unique content hashes, not displayed paths. An unchanged transaction
 does not rewrite the manual JSON or increment its generation.
@@ -143,86 +158,109 @@ and do not update queue, labels, history, or audio analysis.
 
 ## Editing tags
 
-Choose **Edit tags** from a track menu, or enter selection mode and edit the
-currently visible selected tracks. The editor fixes its paths, content hashes,
-and opaque revision when it opens. A later filter or library refresh does not
-add or remove a batch target. Tracks without a resolved identity cannot be
-edited; a path is never used as a replacement identifier.
+Open the editor from a track's detail (**Edit tags and year**), from a track
+menu, or from selection mode for the visible selected tracks. It opens in the
+track panel. The editor fixes its paths, content hashes and opaque revision
+when it opens; changing the selection, the search or the library afterwards
+does not add or remove a target, and a batch says so. Tracks without a resolved
+identity cannot be edited; a path is never used as a replacement identifier.
 
-Year controls distinguish no change, automatic, a fixed year, and fixed
-unset. Genre and custom values are patch additions or removals, never a whole
-collection replacement. Removing an embedded tag excludes it from the
-player's classification without modifying audio files. A failed save keeps the
-draft open. Reload is explicit after a stale revision so the UI never silently
-replays input against a different hash.
+The year has four choices: keep as is, automatic, a fixed year, and fixed
+unset. A batch starts with keep as is. For one track, the year candidates from
+its metadata (recording, general, release, original) can be adopted as a fixed
+year, and removed automatic tags can be restored.
 
-The current effective year, manual mode, automatic candidates and tag sources
-are shown separately. Expanding **Year candidates** exposes recording, general,
-release and original values; choosing a candidate explicitly sets a manual year.
-Every batch starts with **Do not change** for the year. Tag presence shows
-whether the value is common or mixed. A removal patch applies to every target
-and also suppresses the same automatic tag after a later scan; other tags stay
-unchanged. A suppressed value can be restored by explicitly adding it.
+Tags are found or created in one field. Existing tags that contain the typed
+text are listed first, most used first; **Create a new tag** is always the last
+option. Enter takes the first existing tag that is not already on every target,
+so typing "コー" and pressing Enter adds "コール", never a new tag "コー". A new
+tag is created only when **Create a new tag** is chosen; when only attached tags
+match, Enter takes nothing and the field says how to create one. Text left in
+the field is never saved. Near spellings are separate tags and are listed side
+by side, never merged. Identity follows `Tag::key`: trimmed NFC value with ASCII
+case folded.
 
-The selection bar shows separate queue and visible tag-edit counts. Non-Funkot
-tracks can be edited while their queue gate stays in force. Selected tracks
-hidden by a filter remain available to the existing queue action, but are never
-included in tag editing. An unresolved selected identity disables editing with
-an explanation. Duplicate copies with one content hash share a manual record;
-the dialog explains when the number of saved tracks differs from displayed rows.
+In a batch, each current tag shows on how many targets it is. A tag on every
+target can be removed; a tag on some can be added to all or removed from all.
+Changes are patch additions and removals, never a whole collection
+replacement. Removing an embedded tag excludes it from the player's
+classification, suppresses the same automatic tag after a later scan, and does
+not modify audio files.
 
-Save success and no-op have distinct notifications. On failure the draft stays
-open. **Reload tags** refreshes the displayed information and revision only if
-every original target still has the same hash; it does not change the draft or
-silently adopt a replacement track. Cancel discards the draft. Tab remains in
-the dialog, Escape cancels when no operation is pending, and focus returns to
-the opening row or selection button.
+**Changes to save** lists every change with the number of tracks it affects
+before anything is saved, and the save button counts them. Errors and the
+read-only, changed-elsewhere and reload states appear next to the save button
+and say what to do next. A failed save keeps the draft. **Reload tags**
+refreshes the shown information and revision only if every original target
+still has the same hash; it does not change the draft. Cancel or Escape closes
+the editor and shows **Back to the draft** where it was opened (the detail, the
+selection bar or the row), so a cancelled draft is one step away. After saving,
+the result is shown in the same place and focus returns there.
 
 ### Browser acceptance
 
-`scripts/test-track-tags-ui.mjs` starts the existing Vite application with the
-synthetic IPC fixture in `scripts/fixtures/track-tags-ui.js`. It checks editing,
-typed requests, failure/reload behavior, selection scope, keyboard focus and
-ja/en/id narrow layouts. It records screenshots and `results.json` under
-`.desktop-data/tag-ui-evidence` (or the explicit `UI_EVIDENCE_DIR`).
+`npm run ui:capture` runs the Playwright specs in `tests/ui` against the Vite
+application with the synthetic IPC fixture (`tests/ui/fixture.ts`).
+`tests/ui/one-entry.spec.mjs` covers the search, the track panel and the editor:
+the "コー" case, an explicit new tag, the batch diff and request payload, frozen
+targets, cancel and return, the panel width, and 200% text for English and
+Japanese at 1280×900 and 412×915. It makes no native player, music, signing,
+installation or device calls; native tests prove persistence and source-file
+protection, and a browser viewport does not prove Android or Windows WebView
+acceptance.
 
-The optional browser tool is Playwright 1.63.0; prepare it in the test checkout
-with `npm install --no-save --package-lock=false playwright@1.63.0`, using an
-already approved Chromium runtime and its OS dependencies. Run
-`node scripts/test-track-tags-ui.mjs` from the player root. Playwright is not an
-application dependency. This harness makes no native player, music, signing,
-installation, or device calls. It proves UI behavior against the typed IPC
-fixture; native tests prove persistence and source-file protection. A reduced
-browser viewport does not prove Android soft-keyboard or playback acceptance.
+## Library search
 
-## Filtering the library
+The library has one search entry. Typing offers production years (for digits),
+existing tags and the typed text as separate options, each with its count in the
+whole library and, when conditions are already set, the count if it were added.
+Choosing an option adds it as a condition; nothing is added without a choice. A
+year and a tag that read the same ("2015") are different conditions. Near
+spellings are listed as different tags with a note, never merged.
 
-Open **Filter by tags**, choose a year, genre or custom tag, and add the
-condition. Row chips add the same exact backend key. **Match all (AND)**
-requires every selected tag; **Match any (OR)** requires at least one.
-**Year unset** is always an additional AND condition. Selecting two different
-years with AND therefore returns no tracks. Year, genre and custom tags are
-different kinds even when their displayed values are identical.
+Conditions combine as follows:
 
-Tag conditions also combine with the existing text and new-track filters.
-Remove an individual condition or clear all tag conditions to broaden the
-results. Selected conditions stay visible when editing removes their last
-matching track. Candidate counts come from the whole current library, before
-these filters, and update from committed tag snapshots after edits or scans.
-Pending metadata is shown separately from a confirmed unset year; an explicit
-manual unset remains searchable while automatic metadata is pending.
+- Production years always join with OR: a track has one year.
+- **Match all**: (any selected year) AND every selected tag.
+- **Match any one**: any selected year OR any selected tag.
+- The text (title, artist or file name) and **only tracks without a production
+  year** are always an extra AND, whichever join is chosen.
 
-Each row shows a representative chip for each available kind and an overflow
-button that opens the editor. Filtering does not change selection, queues or
-playback. Bulk tag editing still includes only visible selected tracks; its
-count can differ from the queue count. Search uses a cached in-memory index of
-backend keys and sends no tag-search IPC or music-file requests.
+A condition can be paused. A paused condition keeps its value and its place in
+the list but takes no part in the result or in any count; it can be resumed or
+removed. The condition line shows the active conditions and how many are
+paused, and stays short with nine or more conditions by naming how many more
+there are. The condition list shows every condition with what pausing or
+removing it would give, the join, and the year-unset option.
 
-Synthetic browser evidence: [desktop](images/track-tags/filter-desktop.png),
-[Japanese](images/track-tags/filter-narrow-ja.png),
-[English](images/track-tags/filter-narrow-en.png),
-[Indonesian](images/track-tags/filter-narrow-id.png). These are browser layouts,
-not real-device acceptance.
+When nothing matches, the reason is named and fixes that keep the conditions are
+offered with their counts: pause a condition, pause all years, or match any one.
+"No production year" with a year is named as a contradiction. Tracks whose year
+is still loading are counted separately rather than treated as unset; an
+explicit manual unset stays searchable while automatic metadata is pending.
+
+Each result is shown next to the control that caused it (the entry, the
+condition list, the row, the detail, the selection bar) with **Undo** where a
+change can be undone, and is announced once to screen readers.
+
+Candidate counts come from committed tag snapshots and update after edits or
+scans. Searching does not change selection, queues or playback. Bulk tag
+editing includes only visible selected tracks; its count can differ from the
+queue count. Search uses a cached in-memory index of backend keys and sends no
+tag-search IPC or music-file requests.
+
+## Track panel
+
+Selecting a row opens its detail in the track panel: about 384 px wide to the
+right of the list on wide screens, and over the whole list on narrow ones, where
+the list keeps its scroll position underneath. The width is changed by dragging
+the divider or with the keyboard (arrow keys by 16 px, Shift by 64 px, Home and
+End for the limits, Enter for the default); the list keeps at least 640 px. The
+panel shows where **+** adds a track and lets the destination be switched, with
+the predicted playlist duration (`docs/playlists.md`). The detail shows the
+track's length (or unknown), its year and where the year came from, its tags
+(each one searches by that tag), the add and favorite actions, and file and
+analysis facts. **Back to the list** returns focus to the same row.
 
 ## Identity and data protection
 
@@ -231,5 +269,13 @@ copies and renames share them. External metadata rewriting can change that
 hash; this release does not automatically transfer manual tags to a new hash.
 The player itself never writes embedded metadata. `track-tags.json` is user
 data and must survive cache cleanup and reanalysis. See [local data](local-data.md)
-for backup, corrupt/unknown-schema and stale-lock recovery. Tags are not
+for backup, corrupt/unknown-schema and stale-lock recovery.
+
+`track-tags.json` schema 2 stores each tag as its value. A schema 1 store, whose
+tags carried a `genre` or `custom` kind, is converted when it is loaded: both
+kinds become the same tag, and when an addition and a suppression of one track
+meet on one value, the addition stays. Loading does not rewrite the file. The
+first save keeps the schema 1 bytes as `track-tags.v1.json` beside it and then
+writes schema 2; if a different `track-tags.v1.json` already exists, the save
+fails and neither file changes. Tags are not
 exported/imported or added to the feedback ZIP by this feature.

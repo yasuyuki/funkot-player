@@ -17,7 +17,7 @@
   }
 
   function seeAll() {
-    ui.setEditSub("all");
+    ui.open("all");
   }
 
   async function dismiss(row: FlaggedTrackRow) {
@@ -26,7 +26,6 @@
     busyKey = key;
     try {
       const n = await store.doDismissFlags(row.track_hash, row.role);
-      // Legacy: toast only when dismiss actually recorded a new key (`n` truthy).
       if (n) {
         toast.show(t.deleted, () => store.doUndoLastDismiss());
       }
@@ -38,9 +37,9 @@
 
 {#if rows.length === 0}
   <p class="empty">{t.noFlagged}</p>
-  <button type="button" class="linkish" onclick={seeAll}>{t.seeAllTracks}</button>
+  <button type="button" class="quiet linkish" onclick={seeAll}>{t.seeAllTracks}</button>
 {:else}
-  <ul class="list">
+  <ul class="list flagged-list">
     {#each rows as row (`${row.track_hash}:${row.role}`)}
       <li class="row">
         {#if row.missing}
@@ -52,7 +51,7 @@
           </button>
           <button
             type="button"
-            class="ok"
+            class="quiet ok"
             disabled={busyKey === `${row.track_hash}\t${row.role}`}
             onclick={() => dismiss(row)}
           >{t.dismissFlag}</button>
@@ -86,9 +85,6 @@
   }
 
   .linkish {
-    width: auto;
-    font-size: inherit;
-    padding: 0;
     background: transparent;
     color: var(--color-link);
     text-decoration: underline;
@@ -119,6 +115,8 @@
     flex-wrap: wrap;
     gap: var(--space-sm) var(--space-md);
     align-items: baseline;
+    min-height: calc(var(--row-min) * 1.6);
+    border-color: transparent;
     border-radius: 0;
   }
 
@@ -127,7 +125,8 @@
   }
 
   .title {
-    font-weight: 500;
+    font-size: 1.15rem;
+    font-weight: 700;
   }
 
   .artist {
@@ -153,17 +152,5 @@
     font-size: var(--font-size-sm);
   }
 
-  .ok {
-    width: auto;
-    flex: 0 0 auto;
-    font-size: var(--font-size-sm);
-    padding: var(--space-sm) var(--space-md);
-    background: var(--color-tab-bg);
-    color: var(--color-text);
-  }
-
-  .ok:disabled {
-    background: var(--color-transport-disabled-bg);
-    color: var(--color-transport-disabled-text);
-  }
+  .ok { flex: 0 0 auto; }
 </style>

@@ -1,32 +1,4 @@
 #!/bin/sh
-# Run a command inside the build container.
-#
-# This repo is mounted at /work/funkot-player and the sibling
-# funkot-autodj-for-ui checkout read-only at /work/funkot-autodj-for-ui, which
-# is what the `funkot-core` path dependency in src-tauri/Cargo.toml resolves to.
-#
-# funkot-autodj-for-ui is a second checkout of the funkot-autodj repo. Official
-# builds require its clean HEAD to equal funkot-core.commit; point
-# FUNKOT_CORE_REPO at a clean sibling with that SHA, or use the explicit
-# FUNKOT_CORE_CANDIDATE_SHA route for an unmerged candidate.
-#
-# Usage:
-#   ./dev.sh npx tauri android build --debug --target aarch64
-#   ./dev.sh cargo test --manifest-path src-tauri/Cargo.toml
-#
-# ADB=1 additionally shares the host network, for talking to a device over
-# wireless debugging. It first ensures the persistent adb server container
-# (`funkot-player-adb`, via ./scripts/adb-server.sh start) is running, then
-# runs as a client against that server on port 5037:
-#   ADB=1 ./dev.sh adb devices -l
-#
-# Connect once per session; later ADB=1 ./dev.sh adb ... calls reuse the same
-# device list. Multiple ADB=1 clients at once are fine (they share one server).
-# Commands that occupy the device (e.g. `android dev`) can still conflict with
-# each other. Do not `adb kill-server` casually — that stops the persistent
-# server; use ./scripts/adb-server.sh stop instead. Pairing keys live in the
-# funkot-player-android-home volume as before.
-#
 # Hot reload on the device needs BOTH --host 127.0.0.1 and adb reverse. Without
 # --host the Tauri CLI rewrites devUrl to WSL2's NAT address, which the phone
 # cannot reach, and the window comes up blank; setting TAURI_DEV_HOST first does
@@ -47,11 +19,7 @@
 # cargo does not rebuild when only dist/ changed:
 #   ./dev.sh npm run build
 #   ./dev.sh cargo build --manifest-path src-tauri/Cargo.toml --release --features custom-protocol
-#   GUI=1 ./dev.sh ./src-tauri/target/release/funkot-player
-#
-# /root/.android is a named volume on every run, not just for adb: the debug
-# keystore lives there, and letting it be regenerated per build changes the APK
-# signature and makes `adb install -r` fail with INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+#   GUI=1 ./dev.sh /cargo-target/release/funkot-player
 set -eu
 cd "$(dirname "$0")"
 
@@ -88,6 +56,27 @@ esac
     exit 1
 }
 
+# INVARIANT: STORE_MOUNT is fixed. Cargo bakes absolute OUT_DIR paths into
+# replayed build-script outputs; changing it invalidates the store.
+STORE_MOUNT=/cargo-target
+FUNKOT_CARGO_TARGET_EXPLICIT=0
+[ -n "${FUNKOT_CARGO_TARGET+x}" ] && FUNKOT_CARGO_TARGET_EXPLICIT=1
+FUNKOT_CARGO_TARGET=${FUNKOT_CARGO_TARGET:-funkot-player-cargo-target}
+FUNKOT_GRADLE_CACHE=${FUNKOT_GRADLE_CACHE:-funkot-player-gradle}
+export FUNKOT_CARGO_TARGET_EXPLICIT
+
+core_host=$(CDPATH= cd "$CORE_DIR" && pwd -P)
+player_host=$(pwd -P)
+core_seg=$(printf '%s' "$core_host" | sha256sum | cut -d ' ' -f 1)
+player_seg=$(printf '%s' "$player_host" | sha256sum | cut -d ' ' -f 1)
+bind_parent=/work/by-core${core_seg}
+PLAYER_MOUNT=${bind_parent}/${player_seg}
+CORE_MOUNT=${bind_parent}/funkot-autodj-for-ui
+
+if [ -d "$PWD/src-tauri/target" ] && [ ! -L "$PWD/src-tauri/target" ]; then
+    echo "note: $PWD/src-tauri/target is not the Cargo output; container store is $STORE_MOUNT" >&2
+fi
+
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     docker build -t "$IMAGE" .
 fi
@@ -105,7 +94,7 @@ if docker info --format '{{range .SecurityOptions}}{{.}}{{"\n"}}{{end}}' 2>/dev/
     | grep -qx 'name=rootless'; then
     CHOWN=':'
 else
-    CHOWN="chown -R \"\$HOST_UID:\$HOST_GID\" /work/funkot-player 2>/dev/null || true"
+    CHOWN="chown -R --one-file-system \"\$HOST_UID:\$HOST_GID\" '$PLAYER_MOUNT' 2>/dev/null || true"
 fi
 
 if [ "${ADB:-0}" = 1 ]; then
@@ -115,16 +104,6 @@ else
     NET=""
 fi
 
-# GUI=1 runs the desktop build with a screen and a sound card: the Wayland
-# and PulseAudio sockets from WSLg are passed in, and cpal's ALSA host
-# reaches Pulse through the pulse plugin (see /etc/asound.conf in the Dockerfile).
-#
-# The container must run as the WSLg session user (the wayland-0 owner) with
-# host PID/IPC. Root in a PID namespace is what produced a Windows taskbar
-# button and no window (weston ClientGetAppidReq pid:0). Default backend is
-# Wayland so RAIL binds a real Win32 window. GUI_X11=1 restores GDK_BACKEND=x11
-# for xdotool/import from a second container; that path can ghost again.
-#
 # The app's data lives on the host so the analysis cache and the queue survive a
 # restart; drop the tracks to play into .desktop-data/Music.
 GUI_ARGS=""
@@ -166,16 +145,19 @@ fi
 
 # shellcheck disable=SC2086
 exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
-    -v "$PWD":/work/funkot-player \
-    -v "$(cd "$CORE_DIR" && pwd)":/work/funkot-autodj-for-ui:ro \
+    -v "$PWD":"$PLAYER_MOUNT" \
+    -v "$core_host":"$CORE_MOUNT":ro \
+    -w "$PLAYER_MOUNT" \
     -v "$CORE_GIT_COMMON":"$CORE_GIT_COMMON":ro \
     -v funkot-player-cargo-registry:/usr/local/cargo/registry \
-    -v funkot-player-gradle:/root/.gradle \
+    -v "$FUNKOT_GRADLE_CACHE":/root/.gradle \
     -v funkot-player-android-home:/root/.android \
+    -v "$FUNKOT_CARGO_TARGET":"$STORE_MOUNT" \
+    -e CARGO_TARGET_DIR="$STORE_MOUNT" \
     -e CARGO_TERM_COLOR=never \
     -e GIT_CONFIG_COUNT=1 \
     -e GIT_CONFIG_KEY_0=safe.directory \
-    -e GIT_CONFIG_VALUE_0=/work/funkot-autodj-for-ui \
+    -e GIT_CONFIG_VALUE_0="$CORE_MOUNT" \
     -e HOST_UID="$(id -u)" \
     -e HOST_GID="$(id -g)" \
-    "$IMAGE" sh -c '"$@"; status=$?; '"$CHOWN"'; exit $status' -- "$@"
+    "$IMAGE" sh -c 'core=$1; shift; python3 scripts/dev_source_guard.py --source-root "$PWD" --source-root "$PWD/src-tauri" --source-root "$core" -- "$@"; status=$?; '"$CHOWN"'; exit $status' -- "$CORE_MOUNT" "$@"

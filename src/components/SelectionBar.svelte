@@ -1,10 +1,4 @@
 <script lang="ts">
-  // The second line of a pane's toolbar while multi-select is on: how many are
-  // ticked, select-all / clear, and the bulk add.
-  //
-  // Takes props only -- no store access -- so the library and the history pane
-  // can both use it without either one's ordering or filtering rules leaking
-  // in here.
   import { i18n } from "../lib/i18n.svelte";
 
   let {
@@ -15,10 +9,12 @@
     count,
     allState,
     busy = false,
+    addDisabled = false,
     onSelectAll,
     onClear,
     onAdd,
     onEditTags,
+    addLabel,
   }: {
     totalSelected?: number;
     enqueueCount?: number;
@@ -27,10 +23,12 @@
     count?: number;
     allState: "none" | "some" | "all";
     busy?: boolean;
+    addDisabled?: boolean;
     onSelectAll: () => void;
     onClear: () => void;
     onAdd: () => void;
     onEditTags?: (event: MouseEvent) => void;
+    addLabel?: string;
   } = $props();
 
   let t = $derived(i18n.t);
@@ -55,10 +53,10 @@
   >{t.selectNone}</button>
   <button
     type="button"
-    class="add"
-    disabled={busy || queuedTotal === 0}
+    class="add primary"
+    disabled={busy || addDisabled || queuedTotal === 0}
     onclick={onAdd}
-  >{onEditTags ? t.tagEnqueueCount(queuedTotal) : t.addSelected}</button>
+  >{addLabel ?? (onEditTags ? t.tagEnqueueCount(queuedTotal) : t.addSelected)}</button>
   {#if onEditTags}
     <button type="button" class="mini" disabled={busy || editableTotal === 0 || tagUnavailable}
       title={tagUnavailable ? t.tagIdentityUnavailable : undefined} onclick={onEditTags}>{t.tagEditCount(editableTotal)}</button>
@@ -67,9 +65,6 @@
 </div>
 
 <style>
-  /* Wraps as the toolbar's second line rather than sticking on its own: the
-     toolbar's `top` is a hand-computed safe-area calc, and a second sticky
-     element would need a second, height-dependent copy of it. */
   .bar {
     display: flex;
     flex-wrap: wrap;
@@ -86,24 +81,10 @@
   }
   .unavailable { flex-basis: 100%; font-size: var(--font-size-sm); color: var(--color-text-dim); }
 
-  /* `width: auto` on every button here: the global rule in tokens.css makes a
-     bare button full-width. */
   .mini,
   .add {
     width: auto;
     flex: 0 0 auto;
-    font-size: var(--font-size-sm);
-    padding: var(--space-sm) var(--space-md);
-  }
-
-  .mini {
-    background: var(--color-transport-secondary-bg);
-    color: var(--color-transport-secondary-text);
-  }
-
-  .add {
-    background: var(--color-accent-bg);
-    color: var(--color-accent-text);
   }
 
   .mini:disabled,

@@ -63,7 +63,7 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 | # | 項目 | 判定 |
 |---|---|---|
 | 1 | メイン画面 UI | **最優先。ただし診断を差し替える**（§6） |
-| 2 | つなぎ修正画面 | 実使用待ちで正しい。**ただし funkot 手動 override は待たない**（下記） |
+| 2 | つなぎ修正画面 | 実使用待ちで正しい（funkot 判定の手動ラベル UI は実装済み） |
 | 3 | プレイリスト | **順序指定として作ると反戦略。** 意図の指定に読み替えれば中核（下記） |
 | 4 | エクスポート/インポート | 分離は正しい。**import は回収ループを双方向にする装置**で、backup より重い |
 | 5 | DJ モード | PC 専用で確定。**配管は今、操作設計は実使用待ち** |
@@ -71,18 +71,6 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 | 7 | rekordbox 書き出し | 降格。**技術的にも一番弱い**（下記） |
 | 8 | トランジション強化 | 最も簡単なものから。残りは実使用待ち |
 | 9 | 前半終了での移行 | 保留。来たら `funkot-autodj` の Stage 3 へ回す |
-
-### 項目2の例外 — funkot 判定の手動 override
-
-`Settings.allow_non_funkot` は既定 `false` で、解析が非 Funkot と判定した曲は
-**enqueue もフォルダ drain も拒否される**（`allow_non_funkot`（`src-tauri/src/store.rs`））。判定を誤ると曲が
-丸ごと消える、あるいは混ざるはずのない曲が混ざる。小節数の誤りは1回のつなぎが
-悪くなるだけだが、こちらは母集合そのものが壊れる。
-
-逃げ道は用意されていない。`BarOverride.funkot` と `effective_is_funkot` は
-実装済みだが **"Not written by the current UI (data model only)"**
-（`BarOverride::funkot` / `effective_is_funkot`（`src-tauri/src/store.rs`））。ゲートが実際に効くようになった分、override UI の不在は
-以前より重い。実使用を待つ理由が無い唯一の UI 項目。
 
 ### 項目3の読み替え — プレイリストではなく「ブリーフ」
 
@@ -136,51 +124,23 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 
 判断の根拠。数字は Pixel 8 Pro（412×916 CSS px）換算。
 
-### 再生画面のクロムは約 290px、予約された min-height がその過半である
+### リストは画面の上端近くから始まる（#141 で改修済み）
 
-| 帯 | 高さ |
-|---|---|
-| body padding-top（`env(safe-area-inset-top)` fallback 3rem） | 64px |
-| ヘッダ（再生/編集 segmented + ⋮） | 54px |
-| NowCard（うち予約 min-height 43px） | 106px |
-| Transport 行（**ボタン** ▶/⏸・⏭・⚑） | 46px |
-| TransitionStrip（1行。予約 min-height 23px） | 23px |
+24 曲の fixture を Chromium で測った値である（`tests/ui/density.spec.mjs`）。Pixel 8 Pro 実機では測っていない。
 
-**ボタンは 46px の1行、予約された min-height が 66px。** 予約は 500ms ポーリングで値が
-遅れて届いてもレイアウトが跳ねないためにある（`nowTitle` / `nowArtist`（`src/components/NowCard.svelte`）、
-`fromTitle` / `toTitle`（`src/components/TransitionStrip.svelte`）の予約領域）。**残る削減余地は
-NowCard の予約 43px であり、ボタンではない。**
+| 幅 | Library の開始位置 | 見える行 | #141 | 改修前 |
+|---|---|---|---|---|
+| desktop 1280×900 | 178px | 10 行 | 88px、19 行 | 474px、6 行 |
+| narrow 412×915 | 263px | 7 行 | 116px、14 行 | 544px、5 行 |
 
-ライブラリ1行目は画面上端から約 492px に出る見込みである。**この行だけは実測ではなく、
-1行化した TransitionStrip の高さ（`--font-size-md` × 1.5）と削れた flag-row から引いた算出値で、
-Pixel 8 Pro 実機での再測が要る。** 上の表の残りは改修前の実測（412×916 CSS px 換算）に、
-変更した帯だけを同じ方法で置き換えたものである。
+#201 で One Entry Liner の 2 行の行と大きな件数表示に替えたため、#141 より行数が減った。
 
-### base button 規則が全コンポーネントに波及している
+画面は上端のナビ 1 行、pane ごとにスクロールする作業領域、下端の再生バーでできている
+（`src/App.svelte`、`src/components/PlaybackBar.svelte`）。再生バーはどの画面にも出るので、開始・一時停止・次の曲・フラグはどの画面からも 1 回で押せる。
+操作部の寸法は入力の種類で決まり、マウスで 28px、指で 44px である（`docs/adr/0001-control-size-follows-input-kind.md`）。
 
-`src/tokens.css:105-116`:
-
-```css
-button { font-size: var(--font-size-lg);   /* 1.2rem */
-         padding: var(--space-lg) 1.6rem;  /* .8rem 1.6rem */
-         width: 100%; ... }
-```
-
-素の button が 54.4px 高・全幅になる。これを打ち消す `width: auto` が
-**22 箇所・15 ファイル**に散っている（`git grep -c "width: auto" -- src` で再取得できる。
-19 箇所と書いていたのは古い）。単発では base 規則の修正が最大の効果。
-
-### 再生クロムは play モードだけが描く（改修済み）
-
-`src/App.svelte` は NowCard / Transport / TransitionStrip を
-`{#if ui.mode === "play"}` の内側に置く。編集モードで残るのは AuditionBanner
-（試聴は FlaggedDetail から始まるので両モードで描く）と MiniBar だけで、**つなぎ修正画面は
-ヘッダの直下から始まる。**
-
-モード切替は `.header` の再生/編集 segmented control（`src/App.svelte`）である。編集モードでは
-Transport ごと消えるので、切替をそこへ置くことはできない。**両モードの一段目はこの segmented
-control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは `backToList` で、
-どの画面からも上位へ返る道がある。**
+ナビは Fk、ライブラリ・再生待ち・プレイリストの 3 タブ、⋯ メニューで、再生の履歴とつなぎの調整は ⋯ から開き「ライブラリに戻る」で返る（#201）。FlaggedDetail からの戻りは `backToList` で、
+どの画面からも上位へ返る道がある。
 
 ### 項目8/9 はエンジン案件
 
@@ -189,22 +149,13 @@ control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは
 使うのは `NavAction::TransitionToNext`（`src-tauri/src/lib.rs`）**1種だけ**。残り4種は配線するだけ。
 
 「前半終了の検出」は `funkot-core/src/structure.rs` の Foote checkerboard novelty
-（`:97`）/ ループ性 / 前置モデルからのマハラノビス距離（`:137`）を、イントロ・
+/ ループ性 / 前置モデルからのマハラノビス距離を、イントロ・
 アウトロ窓ではなく**全曲に回す**話。実質 Stage 3 区間解析の拡張であり、
 `funkot-autodj` 側の案件。
 
 ### 永続データの構成
 
-`data_dir` の JSON 一式（`QUEUE_FILE` / `SETTINGS_FILE`（`src-tauri/src/store.rs`）とその並び）。**性質が2種類混ざっている**:
-
-`*_FILE` 定数は12本ある（この節が「8本」と書いていた時期がある。再取得は
-`grep -c '^const .*_FILE' src-tauri/src/store.rs`）。
-
-| 分類 | ファイル | 失うと |
-|---|---|---|
-| **ユーザー所有**（捨てられない） | `queue.json` `library.json` `flags.json` `labels.json` `dismissed.json` `session.json` `settings.json` `window.json` | 手直しが消える |
-| **ユーザー所有だが手直しではない** | `history.json` `play-log.jsonl` | 何をいつ聴いたかが消える。作り直せないが、手直しは1つも失われない |
-| **導出**（捨ててよい） | `hash-index.json` `meta.json`、および `cache_dir/*.json` | 再構築される |
+`data_dir` のファイル群（`QUEUE_FILE` / `SETTINGS_FILE`（`src-tauri/src/store.rs`）など）はユーザー所有データと導出キャッシュが混在しており、各ファイルの分類と保全境界は [local data](local-data.md) を正とする。
 
 **版数フィールドはユーザー所有側に一つも無い。** 前方互換の手当ては
 `#[serde(default)]` と「壊れていたら空で起動」だけ。エンジン側は
@@ -214,7 +165,7 @@ control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは
 `play-log.jsonl` だけは1行1件の JSON Lines で、他と違って追記しかしない。
 壊れた1行は1回の再生を失うだけで済み、全損しない。**版数フィールドはここにも
 入れていない** — record 単位の `#[serde(default)]` で足り、それで吸えない形の変更は
-新しいファイル名で移行する方が安い。§7-1 の問いは既に利用者の端末にある上段の
+新しいファイル名で移行する方が安い。§7-1 の問いは既に利用者の端末にあるユーザー所有
 ファイルの話であり、この新規1ファイルは答えを出さない。
 
 ### 識別子は二層になっている（衝突ではない）
@@ -229,16 +180,6 @@ control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは
 つまり手直しはハッシュに、表示はパスに紐づいており、両者は共存している。
 **足りないのは逆引き（hash → path）だけ**で、材料は既にある。
 
-### リリース済み `main` と作業線が 15 コミット離れている
-
-- `main` = `origin/main` = `2c9172e`（Store 認証待ちのもの）
-- 作業線 `recursive-music-scan` は **15 コミット先行**（再帰スキャン、フルパス
-  キー化、hash-index とタグキャッシュ、`settings.json` とデスクトップの Music
-  フォルダ変更、非 Funkot ゲート、Android share-sheet からの音源取り込み、
-  起動レイテンシ修正）
-- `is_funkot` / `CACHE_VERSION 13` への追随は**作業線では完了済み**。
-  `main` にはそもそも `is_funkot` が無い
-
 ---
 
 ## 7. 実装前に決めるべき問い（未決）
@@ -247,11 +188,9 @@ control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは
 
 1. **ユーザー所有データに版数をいつ・どう入れるか。**
    項目4はこの形式を世に出す。利用者の端末にデータが溜まった後で入れると移行が要る。
-2. **リリース済み `main` と 15 コミット先行の作業線をどう合流させるか。**
-   Store 認証の結果が出る前か後か。
-3. **hash → path の逆引きをどこに置くか。** 可搬なプレイリストと別環境への移行は
+2. **hash → path の逆引きをどこに置くか。** 可搬なプレイリストと別環境への移行は
    これに乗る。`hash-index.json` を逆引きしてよいか、別に持つか。
-4. **Phase 4 の着手条件 N / M（§5）をいくつにするか。**
+3. **Phase 4 の着手条件 N / M（§5）をいくつにするか。**
 
 ---
 
@@ -259,14 +198,9 @@ control、二段目はそれぞれの subtabs、FlaggedDetail からの戻りは
 
 順序は「回収レートを上げる → ループを双方向にする → 配管 → 実使用が来てから」。
 
-### Phase 0 — 判断（§7 の4問。実装ほぼ無し）
+### Phase 0 — 判断（§7 の3問。実装ほぼ無し）
 
 ### Phase 1 — 回収レートを上げる（Android / 共通 UI）
-- `tokens.css` の base button 規則を直し、散った `width: auto` を消す（§6 に件数）
-- NowCard / TransitionStrip の予約 min-height を、跳ねない別手段
-  （固定スロットかスケルトン）に置き換える
-- ~~編集モードで再生クロムを描かない。ナビゲーションを新設する~~（済。§6）
-- funkot 判定の手動 override UI（`BarOverride.funkot` を UI から書けるようにする）
 - 回収の計器 — 手直しが何件溜まっているか、いつ送ったか
 
 ### Phase 2 — 回収ループを双方向にする

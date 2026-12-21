@@ -1,33 +1,45 @@
-// Canonical message catalogue. `Messages` is derived from this object, so
-// every other locale is checked against it by `npm run check`: a missing key,
-// a stray key, or a function whose parameters drifted all fail to compile.
-//
-// Interpolated messages are *functions*, not templates with placeholders.
-// Word order moves between the three languages ("Found 3 tracks" /
-// "3曲見つかりました" / "3 lagu ditemukan"), and a function lets each locale
-// put the pieces where its own grammar wants them -- including the plural
-// suffix English needs and Indonesian does not.
-
 export const en = {
-  // --- App shell / navigation ---
-  playTabsLabel: "Playback tabs",
-  editTabsLabel: "Edit tabs",
   queueHeading: "Up next",
   libraryHeading: "Library",
+  viewTabsLabel: "Screens",
+  playlistsHeading: "Playlists",
+  menuHistory: "Play history",
+  menuTransitions: "Adjust transitions",
+  transitionTabsLabel: "Transition views",
+  backToLibrary: "Back to the library",
+  dockHeading: "Adding to",
+  dockHint: "Tracks you add with + go here",
+  dockCounts: (manual: number, automatic: number) => `${manual} picked · ${automatic} automatic`,
+  dockRemaining: (count: number) => `${count} left`,
+  dockEmpty: "Nothing here yet",
+  playlistsPick: "Pick a playlist to see its tracks.",
+  playlistsEmpty: "No playlists yet. Create one below.",
+  playlistUseAsDestination: "Add here",
+  playlistCurrentDestination: "Adding here",
+  playlistCreate: "Create",
+  countUnit: "tracks",
+  countScopeAll: "in the library",
+  countScopeFiltered: "match",
   tabFlags: "Transitions to fix",
   tabAllTracks: "All tracks",
 
-  // --- Transport ---
   start: "Start",
-  pause: "⏸ Pause",
-  resumePlayback: "▶ Resume",
   nextTrack: "⏭ Next track",
   playbackControlsLabel: "Playback controls",
   resumeLabel: "Resume",
   pauseLabel: "Pause",
   nextTrackLabel: "Next track",
 
-  // --- Now playing ---
+  playbackRecoveryTitle: "Choose the current queue",
+  playbackRecoverySummary: "Two saved queue orders differ. Choose one before starting playback.",
+  playbackRecoveryReview: "Review saved queues",
+  playbackRecoveryDialog: "Choose the current queue",
+  playbackRecoveryExplain: "We cannot tell which saved queue is newer. Choose the order that should become the current queue.",
+  playbackRecoveryQueueFile: (count: number) => `Player queue (${count} ${count === 1 ? "item" : "items"})`,
+  playbackRecoveryCatalogNormal: (count: number) => `Playlist-saved queue (${count} ${count === 1 ? "item" : "items"})`,
+  playbackRecoveryPreserved: "Both original saved queues are preserved.",
+  playbackRecoveryFailed: "Could not save that choice. Review the queues and try again.",
+
   phaseIdle: "Idle",
   phaseStarting: "Starting",
   phasePlaying: "Playing",
@@ -36,13 +48,11 @@ export const en = {
   phaseFailed: "Cannot play",
   phaseDisconnected: "Reconnecting output",
 
-  // --- Audition ---
   auditioning: (from: string, to: string) => `Auditioning “${from}” → “${to}”`,
   autoplayInterrupted: "Auto-play interrupted",
   resumeAction: "〔Resume〕",
   auditioningShort: "Auditioning",
 
-  // --- Labels ---
   funkot: "Funkot",
   notFunkot: "Non-Funkot",
   noLabel: "—",
@@ -52,17 +62,16 @@ export const en = {
   bulkLabeled: (n: number, verdict: boolean) =>
     `Labeled ${n} ${n === 1 ? "track" : "tracks"} as ${verdict ? "Funkot" : "non-Funkot"}`,
 
-  // --- Toast / boundary ---
   undo: "Undo",
   retry: "Retry",
   changed: "Changed",
   deleted: "Deleted",
 
-  // --- New arrivals ---
-  queueNewArrivals: (count: number) =>
-    `Put ${count} new ${count === 1 ? "track" : "tracks"} at the front of the queue`,
+  queueNewArrivals: (count: number, playlistName: string | null) =>
+    playlistName
+      ? `Append ${count} new ${count === 1 ? "track" : "tracks"} to ${playlistName}`
+      : `Put ${count} new ${count === 1 ? "track" : "tracks"} at the front of the queue`,
 
-  // --- Log panel ---
   logTitle: "Log",
   close: "Close",
   musicFolderLabel: "Music folder",
@@ -73,19 +82,13 @@ export const en = {
   arrivalsPathsLabel: "New paths",
   showLog: "Show log",
 
-  // --- Transition strip ---
   lastAutoTransition: "Last automatic transition",
   secondsAgo: (s: number) => `${s}s ago`,
   minutesAgo: (m: number) => `${m}m ago`,
   noTransitionYet: "No transitions yet",
   flagBadTransition: "⚑ This transition is wrong",
   flagRecorded: (from: string, to: string) => `Recorded ${from} → ${to}`,
-  toEditModeLabel: "Go to edit mode",
-  toPlayModeLabel: "Go to playback mode",
-  editMode: "Edit",
-  playMode: "Play",
 
-  // --- Queue ---
   queueEmpty: "Queue is empty — auto-select keeps going",
   queuePreparing: "Preparing",
   queuePrepared: "Ready",
@@ -99,10 +102,59 @@ export const en = {
   queueErrAuditioning: "Cannot edit while auditioning",
   queueErrOriginBoundary: "Manual and automatic tracks cannot be reordered across each other",
   queueErrGeneric: "Could not update the queue",
+  queueHeadLocked: "The next track can be moved or removed only once it is ready and more than 30 seconds remain before the switch.",
+  queueBelowHeadLocked: "The track above plays next and cannot be swapped right now.",
+  playlistNormal: "Queue",
+  favoritesTitle: "Favorites",
+  favoriteAddLabel: (title: string) => `Add ${title} to Favorites`,
+  favoriteRemoveLabel: (title: string) => `Remove ${title} from Favorites`,
+  playlistLoading: "Loading playlist…",
+  playlistTrackCount: (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`,
+  playlistDestination: (name: string) => `Adding to: ${name}`,
+  playlistAddLabel: (title: string, destination: string) => `Add ${title} to ${destination}`,
+  addToDestination: (destination: string) => `Add to ${destination}`,
+  rowSameName: (format: string, count: number) => `${format} · ${count} with this name`,
+  rowSameContent: (count: number) => `${count} identical copies`,
+  playbackFrom: (source: string) => `from ${source}`,
+  playlistAddResult: (summary: string, destination: string) => `To ${destination}: ${summary}`,
+  playlistAddedAt: (destination: string, position: number) => `✓ No. ${position} in ${destination}`,
+  playlistChoose: "Choose what plays next",
+  playlistSearch: "Search playlists",
+  playlistNewName: "New playlist name",
+  playlistCreateUse: "Create and use",
+  playlistCount: (remaining: number, total: number) => `${remaining} remaining / ${total} total`,
+  playlistTimeLeft: (time: string) => "~" + time,
+  playlistDuration: (time: string, unanalyzed: number) => (unanalyzed ? `${time}+ (${unanalyzed} not analyzed)` : time),
+  playlistDurationLabel: (time: string, unanalyzed: number) =>
+    unanalyzed
+      ? `Plays for at least ${time}; ${unanalyzed} ${unanalyzed === 1 ? "track is" : "tracks are"} not analyzed yet`
+      : `Plays for ${time} with transitions`,
+  playlistMenu: "Playlist actions",
+  playlistEditAll: "Show and edit all tracks",
+  playlistShowRemaining: "Show remaining tracks",
+  playlistRestart: "Play the playlist from the top (after the current song)",
+  playlistEnded: "Playback ended",
+  playlistEmpty: "No tracks in this playlist",
+  playlistRemoveLabel: (title: string) => `Remove ${title} from this playlist`,
+  playlistRemoved: "Removed from playlist",
+  playlistError: (code: string) => ({ stale: "This list changed. Refreshed it for review.", invalid_input: "Check the playlist name.", not_found: "That playlist no longer exists.", store_read_only: "Playlists are read-only.", persist_failed: "Could not save the playlist.", busy: "Playlist editing is busy.", transition_in_progress: "Cannot switch while tracks are changing.", transition_paused: "The track change is paused. Resume playback, then try again after the change finishes.", active_upgrade_pending: "Wait for the current track to finish preparing, then try again.", navigation_pending: "Wait for the next track change, then try again.", no_runway: "Too close to the next track to change the list. Try again after it starts.", auditioning: "Cannot change playlists while auditioning.", identity_unavailable: "This track cannot be identified for a playlist.", identity_changed: "The track changed on disk. Refresh the library and try again.", duplicate_undo: "This removal was already undone." })[code] ?? "Could not update the playlist.",
+  playlistBrowse: "Browse all tracks",
+  playlistBrowseLabel: (name: string) => `Browse ${name}`,
+  playlistRename: "Rename",
+  playlistDuplicate: "Duplicate",
+  playlistDelete: "Delete",
+  playlistDeleteSourceNote: "Playback will switch to the queue.",
+  playlistSaveQueue: "Save queue as playlist",
+  playlistSaveQueueScope: "Copies the upcoming tracks shown here, including prepared and automatic picks. The current song is excluded; the queue and playback source stay as they are.",
+  playlistSave: "Save",
+  playlistConfirmName: (name: string) => `Type “${name}” to delete this playlist`,
+  playlistReadOnly: "Playlists are read-only because saved data could not be loaded. Queue playback remains available.",
+  playlistSaveFailedRetry: "The latest playlist change could not be saved. Check storage and try again.",
+  playlistSkipped: (count: number) => `${count} skipped`,
+  playlistStatus: (status: string) => ({ pending: "Next", preparing: "Preparing", prepared: "Ready", missing: "Missing", unplayable: "Cannot play", played: "Played", current: "Playing" })[status] ?? status,
+  playlistFailureReason: (reason: string) => ({ missing: "The file is missing.", non_funkot: "Excluded by the Funkot-only setting.", identity_changed: "The file changed since it was added.", identity_unavailable: "This track could not be identified.", load_failed: "The track could not be loaded.", loader_failure: "The track could not be loaded." })[reason] ?? "The track could not be loaded.",
+  playlistCreateSavedSelectionFailed: (name: string, reason: string) => `Created “${name}”, but could not switch to it: ${reason}`,
 
-  // --- Library ---
-  searchPlaceholder: "Search",
-  searchLabel: "Search the library",
   newOnly: "New only",
   sortRecent: "Newest▾",
   sortTitle: "Title▾",
@@ -118,6 +170,7 @@ export const en = {
   tagEditorScope: (count: number) =>
     count === 1 ? "This track" : `${count} displayed selected tracks`,
   tagEdit: "Edit tags",
+  editBars: "Edit intro/outro",
   tagEditSelected: "Edit tags",
   tagEditCount: (count: number) => `Edit visible selected (${count})`,
   tagEnqueueCount: (count: number) => `Add to queue (${count})`,
@@ -128,25 +181,20 @@ export const en = {
   tagYearAuto: "Use automatic year",
   tagYearUnset: "Keep year unset",
   tagYearSet: "Set year",
-  tagKind: "Kind",
-  tagGenre: "Genre",
-  tagCustom: "Custom",
-  tagValue: "Tag",
   tagAdd: "Add tag",
   tagSave: "Save",
   tagSaving: "Saving…",
   tagReload: "Reload tags",
   tagError: (code: string) =>
     ({
-      stale_revision:
-        "Tags changed elsewhere. Reload and review the same targets.",
-      store_read_only: "The tag store is read-only.",
-      busy: "Tag editing is busy.",
-      identity_changed: "A selected track changed.",
-      identity_unavailable: "This track is not ready for tag editing.",
-      persist_failed: "Could not save tags.",
-      invalid_input: "Check the tag value.",
-    })[code] ?? "Could not save tags",
+      stale_revision: "Tags changed elsewhere. Reload, check the same tracks, then save again; your draft is kept.",
+      store_read_only: "Tags cannot be saved right now because the tag store is read-only. Restart the app; if it stays read-only, rescan the library.",
+      busy: "Another tag save is still running. Wait a moment, then save again.",
+      identity_changed: "A track changed on disk, so these tags were not saved. Rescan the library, then edit again.",
+      identity_unavailable: "This track is still being identified. Wait for the scan to finish, then edit again.",
+      persist_failed: "Could not write the tags. Check free disk space, then save again; your draft is kept.",
+      invalid_input: "A tag or year is not valid. Check the highlighted value, then save again.",
+    })[code] ?? "Could not save tags. Save again; your draft is kept.",
   tagSaved: (count: number) =>
     count === 1 ? "Tag saved" : `Tags saved for ${count} tracks`,
   tagNoop: "No tag changes",
@@ -192,42 +240,17 @@ export const en = {
     count === total
       ? `Common to all ${total}`
       : `Present in ${count} of ${total} / mixed`,
-  tagRemoveScope:
-    "Removal applies to every selected track and suppresses a matching automatic tag after a scan.",
   tagSuppressed: "Suppressed",
   tagRestore: "Restore",
-  tagPendingAdds: "Pending additions",
-  tagPendingRemovals: "Pending removals",
   tagUndo: "Undo",
   tagRemove: (value: string) => `Remove ${value}`,
-  tagLimits:
-    "128 Unicode characters per value; 128 effective genre/custom tags.",
   tagDiagnostics: "Metadata details",
-  tagFilterToggle: "Tags",
-  tagFilterTitle: "Filter by tags",
-  tagFilterCandidate: "Tag candidate",
-  tagFilterPick: "Choose a tag",
-  tagFilterAdd: "Add condition",
-  tagCandidatePopulation: "Candidates and counts cover the whole current library, before filtering.",
-  tagCandidateCount: (count: number) => `${count} tracks`,
-  tagFilterMode: "Match selected tags",
-  tagMatchAll: "AND — all selected tags",
-  tagMatchAny: "OR — any selected tag",
-  tagFilterUnset: "Production year unset",
-  tagSelectedFilters: "Selected tag conditions",
-  tagFilterClear: "Clear tag conditions",
-  tagFilterChoose: (kind: string, value: string) => `Filter by ${kind}: ${value}`,
-  tagFilterRemove: (kind: string, value: string) => `Remove condition ${kind}: ${value}`,
-  tagMore: (count: number) => `View ${count} more tags`,
-  tagYearsAllHint: "A track cannot have two production years. Use OR to match either year.",
   tagFilterLoadFailed: "Tags could not be loaded. Existing results may be out of date; rescan to retry.",
-  tagNoMatches: "No matching tracks. Adjust the text, new-only or tag conditions.",
   emptyHintDesktop:
     "Open the Music folder, put audio files in it, then pick “Rescan” from the ⋮ menu to bring them into the library.",
   emptyHintAndroid:
     "Put audio files in the Music folder, then pick “Rescan” from the ⋮ menu to bring them into the library. The ⋮ menu’s “Show log” tells you where that folder is.",
 
-  // --- Multi-select / bulk add ---
   selectMode: "Select",
   selectModeLabel: "Select several tracks",
   selectTrackLabel: (title: string) => `Select ${title}`,
@@ -244,7 +267,6 @@ export const en = {
   enqueueManyNotes: (notes: string) => ` (${notes})`,
   listSeparator: ", ",
 
-  // --- History ---
   historyHeading: "History",
   historyByTrack: "By track",
   historyByTime: "In order",
@@ -265,7 +287,6 @@ export const en = {
   removedTrackFromPlayLog: "Removed this song from play order",
   removeTrackFromPlayLogFailed: "Could not remove from play order",
 
-  // --- Music folder ---
   pickMusicFolderPrompt: "Pick a Music folder",
   pickMusicFolder: "Pick Music folder",
   changeMusicFolder: "Change Music folder",
@@ -283,7 +304,6 @@ export const en = {
   musicDirErrUnsupportedPlatform: "This device cannot change it",
   musicDirErrGeneric: "Could not change the Music folder",
 
-  // --- Overflow menu ---
   rescan: "Rescan",
   scanFound: (count: number) => `Found ${count} ${count === 1 ? "track" : "tracks"}`,
   scanBusy: "A scan is already running",
@@ -314,20 +334,37 @@ export const en = {
   clearPlayCountsFailed: "Could not clear per-song play counts",
   sendFeedback: "Send feedback",
   languageItem: (name: string) => `Language: ${name}`,
+  densityPreferenceLabel: "Control size",
+  densityAuto: "Automatic",
+  densityMouse: "For mouse",
+  densityTouch: "For touch",
+  themePreferenceLabel: "Theme",
+  themeDark: "Dark",
+  themeLight: "Light",
+  themeSystem: "System",
 
-  // --- Edit: flagged list ---
+  editImmediate: "Changes apply immediately",
+  playlistEditing: "Editing playlist",
+  playlistPlaybackSource: "Playback source",
+  playlistRemainingScope: "Remaining tracks",
+  playlistAllScope: "All tracks",
+
+  flaggedApplyHint: "Bars apply immediately. Confirm resolves the flag; Cancel restores the starting values. Back keeps changes.",
+  flaggedBack: "Back · keep changes",
+  flaggedCancel: "Cancel · restore starting values",
+  flaggedConfirm: "Confirm · resolve flag",
+  transitionPartner: "Transition partner",
+  editTrack: "Edit track",
+  folderActions: "Folder actions",
+
   roleOutgoing: "Outgoing",
   roleIncoming: "Incoming",
   noFlagged: "No transitions to fix",
   seeAllTracks: "See all tracks",
   dismissFlag: "〔Dismiss〕",
   unanalyzed: "Not analyzed",
-  /// Stand-in title for a flagged track that is no longer in the library.
-  /// The host sends an empty title with `missing: true`; the wording lives
-  /// here so it stays in one catalogue with everything else.
   missingTrack: "Track not in the library",
 
-  // --- Edit: flagged detail ---
   backToList: "← Back to list",
   flagCount: (n: number) => `${n}×`,
   listenTransitionTo: (title: string) => `Listen to the transition into “${title}”`,
@@ -336,18 +373,15 @@ export const en = {
   confirmAction: "〔Confirm〕",
   cancelAction: "〔Cancel〕",
 
-  // --- Edit: chip editor ---
   intro: "Intro",
   outro: "Outro",
   chipScale: "short ←──────→ long",
   outroHint: "Longer means the switch starts earlier",
   introHint: "Longer skips more of the intro and comes in on a short run-up",
 
-  // --- Edit: all tracks ---
   rootFolder: "(root)",
   colLabel: "label",
 
-  // --- Share-sheet import (Android) ---
   importedSummary: (tracks: number, skipped: number, failed: number) => {
     const notes: string[] = [];
     if (skipped > 0) notes.push(`${skipped} unsupported`);
@@ -361,10 +395,150 @@ export const en = {
     if (failed > 0) notes.push(`Failed to import ${failed} file(s)`);
     return notes.join(". ");
   },
+
+  // One entry search (#199, #200)
+  viewOptions: "View",
+  searchEntryLabel: "Search by year, tag or text",
+  searchEntryPlaceholder: "Year, tag or text",
+  searchOptionsLabel: "Search options",
+  searchKindYear: "Year",
+  searchKindTag: "Tag",
+  searchKindText: "Text",
+  searchTextOption: (value: string) => `Title or artist contains “${value}”`,
+  searchYearValue: (value: string) => value,
+  searchSimilar: (value: string) => `Similar name, a different tag from “${value}”`,
+  searchInUse: "Already a condition",
+  searchInUsePaused: "Already a paused condition",
+  searchTextEmpty: "No title or artist contains this",
+  searchColumnAll: "Whole library",
+  searchColumnAfter: "If added",
+  searchTracks: (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`,
+  searchOptionLabel: (kind: string, value: string, total: number, after: number | null, note: string) =>
+    `${kind} ${value}, ${note || `${total} in the library${after === null ? "" : `, ${after} if added`}`}`,
+  conditionText: (value: string) => `contains “${value}”`,
+  conditionUnset: "No production year",
+  joinAnd: "and",
+  joinOr: "or",
+  conditionsLabel: (count: number) => `${count} search ${count === 1 ? "condition" : "conditions"}`,
+  conditionsButton: (count: number, paused: number, any: boolean) =>
+    `Conditions ${count}${any ? " · any" : ""}${paused ? ` · ${paused} paused` : ""}`,
+  conditionsAllPaused: "Every condition is paused",
+  conditionsMore: (count: number) => `+${count} more`,
+  conditionShow: (label: string) => `Condition ${label}: open the condition list`,
+  conditionRemove: (label: string) => `Remove ${label}`,
+  conditionsClear: "Remove every condition",
+  searchSentence: (years: string[], tags: string[], mode: string, text: string, unset: boolean) => {
+    const parts: string[] = [];
+    if (mode === "all") {
+      if (years.length) parts.push(`from ${years.join(" or ")}`);
+      if (tags.length) parts.push(`tagged ${tags.join(" and ")}`);
+    } else if (years.length + tags.length) parts.push(`matching any of ${[...years, ...tags].join(", ")}`);
+    if (text) parts.push(`with “${text}” in the title or artist`);
+    if (unset) parts.push("without a production year");
+    return parts.length ? `Tracks ${parts.join(", ")}` : "All tracks (every condition is paused)";
+  },
+  searchAdded: (label: string, count: number) => `Added ${label}. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchRemoved: (label: string, count: number) => `Removed ${label}. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchPaused: (label: string, count: number) => `Paused ${label}; it stays in the list. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchResumed: (label: string, count: number) => `Resumed ${label}. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchCleared: (count: number) => `Removed every condition. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchRestored: (count: number) => `Put the conditions back. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  searchModeChanged: (any: boolean, count: number) => `Now matching ${any ? "any one" : "all"}. ${count} ${count === 1 ? "track" : "tracks"}.`,
+  feedbackDismiss: "Dismiss this message",
+  sheetTitle: (count: number, paused: number) => `Conditions ${count}${paused ? ` (${paused} paused)` : ""}`,
+  sheetClose: "Close the condition list",
+  conditionPause: "Pause",
+  conditionResume: "Resume",
+  conditionPausedState: "Paused",
+  conditionIfPaused: (count: number) => `If paused: ${count}`,
+  conditionIfResumed: (count: number) => `If resumed: ${count}`,
+  conditionPauseLabel: (label: string, count: number) => `Pause ${label} (${count} ${count === 1 ? "track" : "tracks"} when paused)`,
+  conditionResumeLabel: (label: string, count: number) => `Resume ${label} (${count} ${count === 1 ? "track" : "tracks"} when resumed)`,
+  conditionRemoveCount: (label: string, count: number | null) => `Remove ${label}${count === null ? "" : ` (${count} ${count === 1 ? "track" : "tracks"} without it)`}`,
+  sheetMode: "Join conditions",
+  sheetModeAll: "Match all",
+  sheetModeAllHint: (count: number) => `${count} · years match any one`,
+  sheetModeAny: "Match any one",
+  sheetUnset: "Only tracks without a production year",
+  sheetUnsetHint: (count: number) => `${count} · always joined with “and”`,
+  sheetClearAll: "Remove all",
+  sheetShow: (count: number) => `Show ${count} ${count === 1 ? "track" : "tracks"}`,
+  zeroNone: "No track matches these conditions.",
+  zeroUnsetVsYear: (years: string) => `“No production year” cannot match ${years} at the same time; it always joins with “and”.`,
+  zeroHowResume: "A paused condition can be resumed from the condition list.",
+  zeroNoFix: "Remove a condition or search with other words.",
+  zeroPause: (label: string) => `Pause ${label}`,
+  zeroPauseYears: (count: number) => `Pause the ${count} years`,
+  zeroAny: "Match any one",
+  zeroNewOnly: "Only new tracks are shown. Turn off “New” to search the whole library.",
+  pendingNoYear: (count: number) => `${count} ${count === 1 ? "track whose year is" : "tracks whose years are"} still loading ${count === 1 ? "is" : "are"} not included yet.`,
+
+  // Track panel (#200)
+  detailOpen: (title: string) => `Show details of ${title}`,
+  detailBack: (count: number) => `Back to the list of ${count} ${count === 1 ? "track" : "tracks"}`,
+  detailHeading: "Track details",
+  detailArtist: "Artist",
+  detailDuration: "Length",
+  detailUnknown: "Unknown",
+  detailYear: "Production year",
+  detailYearAuto: "from the file",
+  detailYearManual: "set in the player",
+  detailYearUnsetManual: "kept unset in the player",
+  detailTags: "Tags",
+  detailNoTags: "No tags",
+  detailTagSearch: (label: string) => `Search by ${label}`,
+  detailMoreTags: (count: number) => `Show ${count} more`,
+  detailFewerTags: "Show fewer",
+  detailEdit: "Edit tags and year",
+  detailAdd: (destination: string) => `Add to ${destination}`,
+  detailNamesakes: (count: number) => `Another file with the same name: ${count}. Its tags are separate.`,
+  detailCopies: (count: number) => `${count} copies of this audio share the same tags.`,
+  detailTech: "File and analysis",
+  detailFile: "File",
+  detailAnalysis: "Analysis",
+  detailAnalyzed: (funkot: boolean) => (funkot ? "Funkot" : "Not Funkot"),
+  detailNotAnalyzed: "Not analyzed yet",
+  detailBars: (intro: number | null, outro: number | null) => `Intro ${intro ?? "-"} bars · outro ${outro ?? "-"} bars`,
+  detailGone: "This track is no longer in the library.",
+  panelResize: "Resize the track panel",
+  panelFullScreen: "Track panel",
+
+  // Tag editor in the panel (#199 B, #200)
+  tagEntryLabel: "Find or create a tag",
+  tagEntryPlaceholder: "Tag name",
+  tagEntryOptions: "Tags",
+  tagEntryNew: (value: string) => `Create a new tag “${value}”`,
+  tagEntryHas: "Already on every track",
+  tagEntryPartial: (count: number, total: number) => `On ${count} of ${total}`,
+  tagEntryAdding: "To be added",
+  tagEntryRemoving: "To be removed",
+  tagEntryLibrary: (count: number) => `${count} in the library`,
+  tagEntryChoose: "Choose a tag from the list. A new tag is created only when you choose “Create a new tag”.",
+  tagEntryNoMatch: "No tag matches. Choose “Create a new tag” to create it.",
+  tagEntryTooLong: (max: number) => `A tag can have up to ${max} characters. Shorten it.`,
+  tagEntryFull: (max: number) => `A track can have up to ${max} tags. Remove one first.`,
+  tagEntryAdded: (value: string) => `Will add ${value}.`,
+  tagChipRemove: (value: string) => `Remove ${value}`,
+  tagChipAddAll: (value: string, total: number) => `Add ${value} to all ${total}`,
+  tagChipRemoveAll: (value: string, total: number) => `Remove ${value} from all ${total}`,
+  tagChipKeep: (value: string) => `Keep ${value} as it is`,
+  tagChipUndo: (value: string) => `Undo the change to ${value}`,
+  tagYearKeep: "Keep as is",
+  tagYearNow: (value: string) => `Now: ${value}`,
+  tagYearInvalid: "Enter a four-digit year such as 2015.",
+  tagDiff: "Changes to save",
+  tagDiffNone: "No changes yet.",
+  tagDiffYear: (from: string, to: string) => `Year: ${from} → ${to}`,
+  tagDiffAdd: (value: string, count: number) => `+ ${value}${count > 1 ? ` (${count} tracks)` : ""}`,
+  tagDiffRemove: (value: string, count: number) => `− ${value}${count > 1 ? ` (${count} tracks)` : ""}`,
+  tagSaveCount: (count: number) => `Save ${count} ${count === 1 ? "change" : "changes"}`,
+  tagFrozen: (count: number) => `Editing these ${count} tracks. Changing the selection or the search does not change the targets.`,
+  tagCancelled: "Closed without saving.",
+  tagDraftBack: "Back to the draft",
+  tagSavedNear: (count: number) => (count === 1 ? "Saved the tags." : `Saved the tags of ${count} tracks.`),
+  tagSuppressedHint: "Automatic tags you removed. Restore one to show it again.",
 };
 
-/// The shape every locale has to satisfy. Derived rather than hand-written so
-/// adding a key to `en` is the only edit needed to make the other two fail.
 type MessageValue<T> = T extends (...args: infer Args) => unknown
   ? (...args: Args) => string
   : string;

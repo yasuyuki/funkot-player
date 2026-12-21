@@ -28,11 +28,10 @@ test("engine hand-off keeps an arrival excluded while reserved advances", () => 
     null,
     ["/music/new-a.wav"],
     [],
+    [],
   );
   assert.deepEqual(afterManualEnqueue.map((a) => a.path), ["/music/new-b.wav"]);
 
-  // Starting playback consumes new-a from pending. The durable hand-off list
-  // keeps it excluded even after `reserved` advances to another track.
   const afterPlaybackStarts = actionableArrivals(
     arrivals,
     library,
@@ -41,6 +40,7 @@ test("engine hand-off keeps an arrival excluded while reserved advances", () => 
     "/music/base-a.wav",
     [],
     ["/music/new-a.wav", "/music/base-a.wav"],
+    [],
   );
   assert.deepEqual(afterPlaybackStarts.map((a) => a.path), ["/music/new-b.wav"]);
 });
@@ -54,6 +54,7 @@ test("reserved closes the gap before the hand-off list is updated", () => {
     "/music/new-b.wav",
     [],
     ["/music/new-a.wav"],
+    [],
   );
   assert.deepEqual(duringHandOff, []);
 });
@@ -71,6 +72,34 @@ test("an arrival stays excluded after reserved advances past it", () => {
       "/music/new-b.wav",
       "/music/base-b.wav",
     ],
+    [],
   );
   assert.deepEqual(afterRunwayAdvances, []);
+});
+
+
+test("active playlist occurrences are excluded without borrowing another playlist", () => {
+  const normal = actionableArrivals(
+    arrivals,
+    library,
+    true,
+    null,
+    null,
+    [],
+    [],
+    [],
+  );
+  assert.deepEqual(normal.map((a) => a.path), ["/music/new-a.wav", "/music/new-b.wav"]);
+
+  const activePlaylist = actionableArrivals(
+    arrivals,
+    library,
+    true,
+    null,
+    null,
+    [],
+    [],
+    ["/music/new-a.wav", "/music/new-b.wav"],
+  );
+  assert.deepEqual(activePlaylist, []);
 });

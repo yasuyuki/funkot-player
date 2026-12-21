@@ -1,18 +1,17 @@
 <script lang="ts">
   import { i18n } from "../../lib/i18n.svelte";
 
-  /// Shared intro/outro step set (legacy INTRO_STEPS / OUTRO_STEPS).
   const STEPS = [16, 32, 48, 64, 80];
 
   interface Props {
     kind: "intro" | "outro";
     current: number | null;
     manual: boolean;
-    /// Called with the newly picked bar count. Parent runs `set_bars`.
+    disabled?: boolean;
     onPick: (value: number) => Promise<void>;
   }
 
-  let { kind, current, manual, onPick }: Props = $props();
+  let { kind, current, manual, onPick, disabled = false }: Props = $props();
 
   let busy = $state(false);
 
@@ -20,8 +19,6 @@
     current === null || current === undefined ? null : Number(current),
   );
 
-  /// Current value is included even when it is outside the default steps
-  /// (legacy `chipValues`).
   let values = $derived.by(() => {
     const set = new Set(STEPS);
     if (cur !== null) set.add(cur);
@@ -33,8 +30,7 @@
   let hint = $derived(kind === "outro" ? t.outroHint : t.introHint);
 
   async function pick(v: number) {
-    // Re-tapping the current chip is a no-op (legacy).
-    if (cur === v || busy) return;
+    if (cur === v || busy || disabled) return;
     busy = true;
     try {
       await onPick(v);
@@ -51,9 +47,9 @@
     {#each values as v (v)}
       <button
         type="button"
-        class="chip"
+        class="quiet chip"
         class:current={cur === v}
-        disabled={busy}
+        disabled={busy || disabled}
         onclick={() => pick(v)}
       >{v}{cur === v && manual ? "*" : ""}</button>
     {/each}
@@ -84,22 +80,9 @@
     gap: var(--space-sm);
   }
 
-  .chip {
-    width: auto;
-    font-size: var(--font-size-md);
-    padding: var(--space-xs) var(--space-md);
-    background: var(--color-tab-bg);
-    color: var(--color-text);
-  }
-
   .chip.current {
     background: var(--color-chip-current-bg);
     color: var(--color-chip-current-text);
-  }
-
-  .chip:disabled {
-    background: var(--color-transport-disabled-bg);
-    color: var(--color-transport-disabled-text);
   }
 
   .hint {

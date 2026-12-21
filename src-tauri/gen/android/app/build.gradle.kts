@@ -65,11 +65,26 @@ android {
             )
         }
     }
-    kotlinOptions {
-        jvmTarget = "1.8"
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         buildConfig = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+if (providers.gradleProperty("funkotUsbDev").orNull == "true") {
+    // The Tauri CLI removes applicationIdSuffix declarations before Gradle runs.
+    android.sourceSets.getByName("debug").res.srcDir("src/usb/res")
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+        variant.applicationId.set("jp.hatsuboshi.funkotplayer.dev")
     }
 }
 

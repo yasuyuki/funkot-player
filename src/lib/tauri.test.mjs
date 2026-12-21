@@ -6,7 +6,6 @@ import { transformWithEsbuild } from "vite";
 const libDir = new URL(".", import.meta.url);
 
 async function importTypeScript(name, replacements = []) {
-  // Windows checkouts may use CRLF; imports are matched as logical lines.
   let source = (await readFile(new URL(name, libDir), "utf8")).replace(/\r\n?/g, "\n");
   for (const [from, to] of replacements) {
     assert.ok(source.includes(from), "expected test replacement in " + name);
@@ -53,6 +52,17 @@ test("IPC wrappers preserve Tauri command names and argument shapes", async () =
     { command: "list_track_tags", args: undefined },
     { command: "update_track_tags", args: { request: { targets: [{path: "/music/a.mp3", expected_hash: "hash"}], expected_revision: "opaque", patch: {year_change: {mode: "unset"}} } } },
   ]);
+});
+
+test("playlist commands retain the clicked source target and repeated paths", async () => {
+  const tauri = await importTypeScript("tauri.ts", tauriImports);
+  const calls = [];
+  const restore = tauri.installIpcForTesting({ invoke: async (command, args) => { calls.push({ command, args }); return { added: 2, rejected: 0, skipped: 0, created_id: null, undo_id: null }; }, listen: async () => () => {} });
+  try {
+    const target = { playlist_id: "night", generation: 7, revision: 3 };
+    await tauri.playlistCommand({ request_id: "click-1", target, action: { kind: "append", mode: "many", tracks: [{ path: "/music/a.mp3", expected_hash: "a" }, { path: "/music/a.mp3", expected_hash: "a" }] } });
+  } finally { restore(); }
+  assert.deepEqual(calls, [{ command: "playlist_command", args: { request: { request_id: "click-1", target: { playlist_id: "night", generation: 7, revision: 3 }, action: { kind: "append", mode: "many", tracks: [{ path: "/music/a.mp3", expected_hash: "a" }, { path: "/music/a.mp3", expected_hash: "a" }] } } } }]);
 });
 
 test("IPC listener wrapper forwards callback and unlisten", async () => {

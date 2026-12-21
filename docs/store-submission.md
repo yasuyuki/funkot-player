@@ -20,10 +20,17 @@ Windows の本配布は **MSIX + Partner Center**。署名は提出後に Micros
 3. Partner Center で **今 Store に出ている版数** を確認する。HANDOFF の「認証待ち」は古くなりうる。
    認証中の提出があるなら、終わるか取り消すまで次を出さない。
 4. `main` に push する。CI `Checks` が版数の一致と新機能文の対象 OS を見る。
-5. `windows-msix` を回す。**`engine_ref` を必ず明示する**（未指定は `player/v0.1.1`）。
-6. その run の未署名 MSIX を Partner Center の新しい提出に上げ、新機能を貼って
-   **Submit for certification**。
-7. 認証通過後、下の「公開後の実機確認」。
+5. `v<X.Y.Z>` の tag を push すると `Windows Release`（`.github/workflows/windows-release.yml`）が回り、同じビルドから未署名 MSIX（artifact `funkot-player-windows-msix`）も生成される（`main` 等から単独で作りたい場合は手動で `Windows MSIX` を回せる）。その run の未署名 MSIX を取る。
+6. Windows で下書きを作る（下の「下書きの自動化」。初回だけ `setup` が要る）:
+
+   ```powershell
+   node scripts\store-draft.mjs stage --msix <その run の .msix>
+   ```
+
+   版数・三言語の新機能文を照合し、パッケージを上げて listing の新機能を書き、
+   **下書きのまま止まる**。`--dry` はブラウザを開かず照合だけする。
+7. Partner Center で下書きを目視し、**Submit for certification** を押す。
+8. 認証通過後、下の「公開後の実機確認」。
 
 Properties / Age ratings / Pricing / 短い説明 / 説明 / アプリの機能は、
 **前回から変わっていなければ触らない。** UI が大きく変わったときだけスクショを差し替える。
@@ -46,8 +53,8 @@ Privacy policy URL: https://yasuyuki.github.io/funkot-player/privacy.html
 
 ### CI（正）
 
-1. GitHub → Actions → **Windows MSIX**（`.github/workflows/windows-msix.yml`）。
-2. **Run workflow**: branch `main`、`engine_ref` は焼くエンジンのタグまたは SHA。
+1. **`v<X.Y.Z>` の tag push** で **Windows Release**（`.github/workflows/windows-release.yml`）が自動で回り、NSIS と同じビルドから未署名 `.msix` も作る（tag を切らずに branch から単独で焼く場合は GitHub → Actions → **Windows MSIX**（`.github/workflows/windows-msix.yml`）を `Run workflow` する）。
+2. sibling は `funkot-core.commit` の SHA で checkout され、toolchain は `toolchain.versions` に固定される。
 3. artifact **`funkot-player-windows-msix`** を **この提出の版数の run** から取る。古い run を使わない。
 4. 中身（例）`Funkot_0.5.0.0_x64.msix` を **そのまま** アップロードする（自分で署名しない）。
 
@@ -68,15 +75,67 @@ npm ci
 
 ---
 
+## 下書きの自動化
+
+Partner Center の API は Entra ID の資格情報を要求し、このアカウントはテナントを持たない。
+そのため **今の既定はブラウザ経路**で、テナントが取れた時点で API 経路へ移る。
+どちらも **Submit for certification は押さない**。
+
+### 今の経路: ブラウザ（[`scripts/store-draft.mjs`](../scripts/store-draft.mjs)）
+
+この repo が既に持つ Playwright で、専用プロファイルの Chromium を動かす。パスワードは扱わない。
+サインインは初回だけ人が行い、そのプロファイルに残る。
+
+```powershell
+node scripts\store-draft.mjs setup                        # 初回: サインインと各ページ URL の記録
+node scripts\store-draft.mjs stage --msix <.msix>         # 下書き作成
+node scripts\store-draft.mjs stage --msix <.msix> --dry   # ブラウザを開かず照合だけ
+node scripts\store-draft.mjs probe                        # 画面が変わったとき要素を出力する
+```
+
+`setup` は Packages と各言語の Store listing の URL を人に開いてもらって記録する。
+Partner Center の URL は id を含み、script からは推測できないため。**この URL は submission 単位**
+なので、新しい提出を始めたら `setup` をもう一度回す（ページを 4 枚開いて Enter を押すだけ）。
+記録が古いと `stage` はその段で止まり、同じことを案内する。
+
+状態は `%LOCALAPPDATA%\funkot-store-draft\` に置く。プロファイルには**サインイン済みの
+Microsoft セッション**が入るので、資格情報と同じ扱いにする（repo に入れない、共有しない）。
+段が一致しなかったときは screenshot と要素一覧を同じ場所へ残して止まるので、それを見て
+selector を直す。Partner Center の UI は変わるので、壊れること自体は想定内とする。
+
+### テナント取得後: msstore（[`scripts/store-publish.ps1`](../scripts/store-publish.ps1)）
+
+Microsoft Store Developer CLI (`msstore`) 経由で Partner Center API を叩く。preview 版で、
+**アプリ更新 API は無料アプリのみ**対応（Funkot は無料なので該当する）。**現時点では未使用**で、
+下の設定が済むまで動かない。
+
+1. Partner Center に Entra ID テナントを関連付け、そのテナントにアプリ登録を作り、Partner Center 側で
+   **Manager** ロールを与える。サインイン自体は個人 MSA のままでよい
+   （[store-first-submission.md](store-first-submission.md) の work アカウントの注意を参照）。
+2. `winget install Microsoft.DotNet.DesktopRuntime.9` と
+   `winget install "Microsoft Store Developer CLI"`。
+3. `msstore reconfigure --tenantId … --sellerId … --clientId … --clientSecret …` を**本人が**実行する。
+
+資格情報はローカルの msstore 設定にだけ置く。**この repo は public なので、TenantId / SellerId /
+ClientId / ClientSecret を docs にも script にも書かない。** product id は `msstore apps list` から
+Identity Name で引くので、通常は指定不要（`-ProductId` で上書きできる）。
+
+script は **Submit for certification を押さない**。認証中・保留中の提出を見つけたら止まり、
+`-Force` を付けたときだけ続行する（`msstore publish` は保留中の下書きを作り直すため）。
+
+---
+
 ## Partner Center
 
-エージェントはログインできない。**ブラウザ操作。**
+サインインと **Submit for certification** はブラウザ操作。エージェントはログインできない。
+手順 6 の script を使った場合、Packages と「このバージョンの新機能」は下書きに入っている。
 
-1. https://aka.ms/submitwindowsapp → **Funkot** → **Start submission**（または **Resume**）。
-2. **Packages** に、この版の未署名 `.msix` を上げる。Identity は上の固定値と一致すること。
-3. **Store listings** の各言語で「このバージョンの新機能」だけを下のドラフトから貼る。
-4. テスター向けの動きが変わっていれば **Notes for certification** を下の認証メモで更新する。
-5. チェックリストが揃ったら **Submit for certification**。
+1. https://aka.ms/submitwindowsapp → **Funkot** → **Resume**（script が作った下書き）。
+   script を使わない場合は **Start submission** し、**Packages** にこの版の未署名 `.msix` を上げ、
+   **Store listings** の各言語に下のドラフトの「このバージョンの新機能」を貼る。
+2. **Packages** の版数と Identity、各言語の「このバージョンの新機能」が、この版のものか目視する。
+3. テスター向けの動きが変わっていれば **Notes for certification** を下の認証メモで更新する。
+4. チェックリストが揃ったら **Submit for certification**。
 
 提出後:
 
@@ -208,9 +267,9 @@ intro / outro の手直し
 不適切なつなぎのフラグと意見 ZIP
 ```
 
-**このバージョンの新機能（0.7.0）:**
+**このバージョンの新機能（1.0.0）:**
 ```text
-保存したラベル、再生順の履歴、曲別の再生回数をそれぞれ独立して消去できるようになりました。履歴の右クリックメニューから、1曲の再生回数や再生順の1件だけを削除できます。音声ファイルは削除しません。
+画面を3つのタブと下部のドックに作り直し、一覧に表示できる曲数を増やしました。検索はひとつの入力欄にまとめ、曲の詳細パネルからタグを直接編集できます。再生中の曲を押すと詳細を開き、プレイリストには残りの再生時間を表示します。再生待ちへ多数の曲を一度に追加したときに音が途切れる不具合を直しました。
 ```
 
 ### English
@@ -256,9 +315,9 @@ Adjust intro / outro
 Flag a bad transition and keep a feedback ZIP
 ```
 
-**What's new in this version (0.7.0):**
+**What's new in this version (1.0.0):**
 ```text
-Clear saved labels, the chronological play log, and per-track play counts independently. Use the history context menus to clear one track’s play count or remove a single play-log entry. Audio files are not deleted.
+A redesigned layout with three tabs and a bottom dock fits more tracks on screen. Search now uses a single field, and you can edit tags directly in the track detail panel. Tap the playing track to open its details; playlists show their remaining play time. Fixed a gap of silence when adding many tracks to Up next at once.
 ```
 
 ### Bahasa Indonesia
@@ -304,9 +363,9 @@ Sesuaikan intro / outro
 Tandai transisi yang tidak pas dan simpan ZIP masukan
 ```
 
-**Yang baru di versi ini (0.7.0):**
+**Yang baru di versi ini (1.0.0):**
 ```text
-Hapus label tersimpan, log urutan pemutaran, dan jumlah pemutaran per lagu secara terpisah. Gunakan menu konteks riwayat untuk menghapus jumlah pemutaran satu lagu atau satu entri log pemutaran. Berkas audio tidak dihapus.
+Tata letak baru dengan tiga tab dan dok di bawah menampilkan lebih banyak lagu di layar. Pencarian kini memakai satu kolom, dan tag dapat disunting langsung di panel detail lagu. Ketuk lagu yang sedang diputar untuk membuka detailnya; playlist menampilkan sisa waktu putarnya. Memperbaiki jeda hening saat menambahkan banyak lagu ke Diputar berikutnya sekaligus.
 ```
 
 ---

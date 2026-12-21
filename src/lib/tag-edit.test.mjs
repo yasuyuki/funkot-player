@@ -11,12 +11,12 @@ test("tag targets keep only resolved content hashes and patch omits no-change ye
   const snapshot = { tracks: { "/a": { content_hash: "h" }, "/b": { content_hash: null } } };
   assert.deepEqual(mod.tagTargets([{ path: "/a", content_hash: "h" }, { path: "/b", content_hash: null }], snapshot), [{ path: "/a", expected_hash: "h" }]);
   assert.deepEqual(mod.tagPatch(undefined, [], []), {});
-  assert.deepEqual(mod.tagPatch({ mode: "unset" }, [{ kind: "custom", value: "x" }], []), { year_change: { mode: "unset" }, add: [{ kind: "custom", value: "x" }] });
+  assert.deepEqual(mod.tagPatch({ mode: "unset" }, ["x"], []), { year_change: { mode: "unset" }, add: ["x"] });
 });
 
 test("tag summary uses backend keys and counts each state once", () => {
-  const tag = { key: "genre:pop", kind: "genre", value: "Pop", origin: "embedded" };
-  assert.deepEqual(mod.summarizeTags([{ effective: [tag, tag] }, { effective: [tag, { key: "custom:x", kind: "custom", value: "x", origin: "manual" }] }]), [{ tag: { key: "custom:x", kind: "custom", value: "x", origin: "manual" }, count: 1 }, { tag, count: 2 }]);
+  const tag = { key: "tag:pop", kind: "tag", value: "Pop", origin: "embedded" };
+  assert.deepEqual(mod.summarizeTags([{ effective: [tag, tag] }, { effective: [tag, { key: "tag:x", kind: "tag", value: "x", origin: "manual" }] }]), [{ tag, count: 2 }, { tag: { key: "tag:x", kind: "tag", value: "x", origin: "manual" }, count: 1 }]);
 });
 
 test("visible tag selection and queue gate remain independent, preserving hidden queue selection", () => {
@@ -38,11 +38,11 @@ test("stale snapshot identity cannot be used as an editing target", () => {
   assert.deepEqual(mod.tagTargets([{path:"a",content_hash:"new"}],{tracks:{a:{content_hash:"old"}}}),[]);
 });
 
-test("aggregation preserves display sources and separates same-name different-kind tags", () => {
-  const embedded={key:"genre:pop",kind:"genre",value:"Pop",origin:"embedded"};
+test("an embedded genre and a typed value are one tag, apart from the same-looking year", () => {
+  const embedded={key:"tag:pop",kind:"tag",value:"Pop",origin:"embedded"};
   const manual={...embedded,origin:"manual"};
-  const result=mod.summarizeTags([{effective:[embedded]},{effective:[manual,{key:"custom:pop",kind:"custom",value:"Pop",origin:"manual"}]}]);
-  assert.equal(result.length,2);
-  assert.equal(result.find(x=>x.tag.key==="genre:pop").tag.origin,"both");
+  const result=mod.summarizeTags([{effective:[embedded,{key:"year:2024",kind:"year",value:"2024",origin:"embedded"}]},{effective:[manual,{key:"tag:2024",kind:"tag",value:"2024",origin:"manual"}]}]);
+  assert.deepEqual(result.map(x=>x.tag.key),["tag:2024","tag:pop"]);
+  assert.equal(result.find(x=>x.tag.key==="tag:pop").tag.origin,"both");
   assert.equal(embedded.origin,"embedded");
 });

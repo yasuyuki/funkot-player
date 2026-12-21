@@ -1,12 +1,4 @@
 <script lang="ts">
-  // The row menu: pick Funkot or 非Funkot for one track, from wherever the
-  // track is listed. Opened by right-click or long press (`createLongPress`
-  // in the panes), so it is drawn at the pointer rather than under a button.
-  //
-  // What it writes is the *human* label — the same `set_label` the now-playing
-  // badge and the edit pane's label column write, with the same undo toast.
-  // The label also moves `is_funkot`, which is what greys a library row out
-  // and what the non-Funkot gate reads, so the answer is visible immediately.
   import { untrack } from "svelte";
   import { store } from "../lib/state.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -14,6 +6,8 @@
   import { clampMenuPosition, shownVerdict, type MenuPoint } from "../lib/track-menu";
   import { tagTargets } from "../lib/tag-edit";
   import { tagEditorSession } from "../lib/tag-editor.svelte";
+  import { ui } from "../lib/ui.svelte";
+  import { enqueueManyMessage } from "../lib/messages";
 
   let {
     path = null,
@@ -35,15 +29,14 @@
   let row = $derived(path ? store.trackForPath(path) : null);
   let tagReady = $derived(!!row?.content_hash && !!store.trackTags?.ready && store.trackTags.tracks[row.path]?.content_hash === row.content_hash);
   let current = $derived(shownVerdict(row));
+  let barsReady = $derived(!!row?.analyzed && (row.intro_bars !== null || row.outro_structure_bars !== null));
   let title = $derived(explicitTitle ?? (path ? store.titleForPath(path) : ""));
+  let favorite = $derived(store.isFavorite(row?.content_hash ?? null));
+  let favoriteReady = $derived(!!row?.content_hash && store.canFavoriteMutate && !store.isFavoriteBusy(row.path, row.content_hash));
+  let addReady = $derived(!!row && store.canAddToSource && !(row.analyzed && !row.is_funkot && !store.allowNonFunkot));
   let busy = $state(false);
   let menuEl = $state<HTMLDivElement | null>(null);
-  /// Null until the popup has been measured — its size depends on the track
-  /// title, so where it fits cannot be worked out before it is in the DOM.
-  /// Hidden rather than mispositioned for that one frame.
   let pos = $state<{ left: number; top: number } | null>(null);
-  // Capture before this popup covers the source row. Its menu item is removed
-  // on opening the editor and cannot be the focus-return target.
   const sourceElement = untrack(() => document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>("li")
     ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null));
   function editTags() {
@@ -57,14 +50,25 @@
     onclose();
   }
 
+  function editBars() {
+    if (!row || !barsReady) return;
+    ui.openBarsEditor(row.path);
+    onclose();
+  }
+
   $effect(() => {
     const el = menuEl;
     if (!el) return;
     const rect = el.getBoundingClientRect();
+    // The menu is fixed at the measured position, so read the safe-area
+    // insets as the same element resolves them.
+    const style = getComputedStyle(el);
+    const inset = (name: string) => parseFloat(style.getPropertyValue(name)) || 0;
     pos = clampMenuPosition(
       at,
       { width: rect.width, height: rect.height },
       { width: window.innerWidth, height: window.innerHeight },
+      { top: inset("--safe-top"), right: inset("--safe-right"), bottom: inset("--safe-bottom"), left: inset("--safe-left") },
     );
   });
 
@@ -81,8 +85,6 @@
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onclose();
     };
-    // Fixed to the viewport: after a scroll it would be hanging over an
-    // unrelated row, still holding the first row's path.
     const onScroll = () => onclose();
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKey);
@@ -97,7 +99,6 @@
   async function pick(verdict: boolean) {
     if (busy || !path) return;
     busy = true;
-    // Read before the await: `row` follows the store, which this call moves.
     const previous = row?.label ?? null;
     try {
       const updated = await store.doSetLabel(path, verdict);
@@ -106,6 +107,31 @@
         const restored = await store.doSetLabel(path, previous);
         return restored !== null;
       });
+    } finally {
+      busy = false;
+      onclose();
+    }
+  }
+
+  async function addToDestination() {
+    if (busy || !row || !addReady) return;
+    busy = true;
+    const destination = store.destinationLabel;
+    try {
+      const result = await store.doEnqueue(row.path);
+      toast.notify(result ? t.playlistAddResult(enqueueManyMessage(t, result), destination) : t.playlistError(store.lastError ?? "busy"));
+    } finally {
+      busy = false;
+      onclose();
+    }
+  }
+
+  async function toggleFavorite() {
+    if (busy || !row || !favoriteReady) return;
+    busy = true;
+    try {
+      const result = await store.doSetFavorite(row.path, !favorite, row.content_hash);
+      if (!result) toast.notify(t.playlistError(store.lastError ?? "busy"));
     } finally {
       busy = false;
       onclose();
@@ -144,12 +170,22 @@
   style:top={`${pos?.top ?? at.y}px`}
   style:visibility={pos === null ? "hidden" : "visible"}
 >
-  <!-- Which track this is about. The menu covers whatever it is drawn over,
-       including the row it came from. -->
   <p class="for">{title}</p>
   {#if path}
+    <button type="button" role="menuitem" disabled={busy || !addReady} onclick={addToDestination}>{t.addToDestination(store.destinationLabel)}</button>
     <button type="button" role="menuitem" disabled={busy || !tagReady} title={!tagReady ? t.tagIdentityUnavailable : undefined} onclick={editTags}>{t.tagEdit}</button>
     {#if !tagReady}<p class="for">{t.tagIdentityUnavailable}</p>{/if}
+    <button type="button" role="menuitem" disabled={busy || !barsReady} title={!barsReady ? t.unanalyzed : undefined} onclick={editBars}>{t.editBars}</button>
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={favorite}
+      disabled={busy || !favoriteReady}
+      onclick={toggleFavorite}
+    >
+      <span class="tick" aria-hidden="true">{favorite ? "✓" : ""}</span>
+      {t.favoritesTitle}
+    </button>
     <button
       type="button"
       role="menuitemradio"
@@ -200,17 +236,18 @@
 </div>
 
 <style>
-  /* Fixed, not absolute: the coordinates come from a pointer event, and the
-     panes it is opened from are inside the centred `#app` column. */
   .menu {
     position: fixed;
     z-index: 20;
     min-width: 10rem;
     max-width: 16rem;
+    max-height: var(--overlay-max-height);
+    overflow-y: auto;
     padding: var(--space-xs);
     background: var(--color-menu-bg);
-    border: 1px solid var(--color-menu-border);
-    border-radius: var(--radius-sm);
+    border: 1.5px solid var(--color-menu-border);
+    border-radius: var(--radius-field);
+    box-shadow: 4px 4px 0 var(--color-ink-pink);
   }
 
   .for {
@@ -223,30 +260,23 @@
     text-overflow: ellipsis;
   }
 
-  /* Same item shape as OverflowMenu's, including the `:active` fill that
-     stands in for tokens.css's brightness filter on a transparent button. */
   .menu button {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
     width: 100%;
-    font-size: var(--font-size-md);
-    padding: var(--space-sm) var(--space-md);
-    background: transparent;
-    color: var(--color-text);
+
     text-align: left;
-    border-radius: var(--radius-sm);
   }
 
   .menu button:active {
     background: var(--color-transport-secondary-bg);
   }
 
-  /* Fixed width so both items' text starts at the same place, ticked or not. */
   .tick {
     flex: 0 0 auto;
     width: 1rem;
-    color: var(--color-accent-text);
+    color: var(--color-ink-pink-text);
   }
 
   .divider {

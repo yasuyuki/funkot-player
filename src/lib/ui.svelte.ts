@@ -1,46 +1,47 @@
-// Screen-only UI state: menu open, log panel open, mode tabs, and the play /
-// edit sub-navigation. None of this is playback state, so it lives here rather
-// than in `state.svelte.ts` -- there is nothing here that needs the poll
-// loop or its "what changed since last time" guard.
+import { libraryView } from "./library-view.svelte";
 
-/// The play-mode screens. Exported so the store, `App.svelte`'s tab handler
-/// and its per-screen scroll memory all widen together when one is added.
-export type PlaySub = "queue" | "library" | "history";
+/// One screen at a time. The three tabs are the everyday screens; the play history and
+/// the transition editor (flagged transitions, all tracks) open from the ⋯ menu.
+export type View = "library" | "queue" | "playlists" | "history" | "flags" | "all";
+export type TabView = "library" | "queue" | "playlists";
+export const TAB_VIEWS: readonly TabView[] = ["library", "queue", "playlists"];
+
+/// The transition editor is the two views that change labels and bars.
+export function isTransitionView(view: View): view is "flags" | "all" {
+  return view === "flags" || view === "all";
+}
 
 class UiStore {
   menuOpen = $state(false);
   logOpen = $state(false);
-  /// Play / edit mode segment. Pure UI: flipping this never invokes transport.
-  mode = $state<"play" | "edit">("play");
-  /// Play-mode screen. Queue and library are exclusive screens rather than
-  /// stacked sections: the startup queue preload restores the persisted queue
-  /// before the first poll, so a long queue used to push the library -- the
-  /// whole list of files -- off the bottom of the page. Defaults to the
-  /// library, which is what gets browsed; the queue is one tap away.
-  playSub = $state<PlaySub>("library");
-  /// Edit-panel subtab. `flags` = 直すべきつなぎ, `all` = すべての曲.
-  editSub = $state<"flags" | "all">("flags");
-  /// Open flagged-detail identity, or `null` while the list is showing.
-  /// Bars edits mutate the store row in place so reopening the same key keeps
-  /// dirty values (legacy closes over the same row object).
+  private screen = $state<View>("library");
+  get view(): View { return libraryView.fromPlayback ? "library" : this.screen; }
   flaggedDetailKey = $state<{ trackHash: string; role: string } | null>(null);
+  /// A track whose intro/outro editor the All tracks view opens on arrival.
+  barsEditPath = $state<string | null>(null);
 
-  setMode(mode: "play" | "edit"): void {
-    this.mode = mode;
-    if (mode === "play") {
-      this.flaggedDetailKey = null;
-    }
-  }
+  private previous: View[] = [];
 
-  /// Deliberately does not reset on `setMode`: coming back from 編集 to the
-  /// screen you left is what makes the flag-then-check loop bearable.
-  setPlaySub(sub: PlaySub): void {
-    this.playSub = sub;
-  }
-
-  setEditSub(sub: "flags" | "all"): void {
-    this.editSub = sub;
+  back(): boolean {
+    const view = this.previous.pop();
+    if (!view) return false;
+    this.screen = view;
     this.flaggedDetailKey = null;
+    return true;
+  }
+
+  open(view: View): void {
+    if (libraryView.fromPlayback) libraryView.closeDetail();
+    if (view !== this.view) {
+      this.previous = view === "library" ? [] : [...this.previous.filter(item => item !== view), this.view];
+    }
+    this.screen = view;
+    this.flaggedDetailKey = null;
+  }
+
+  openBarsEditor(path: string): void {
+    this.open("all");
+    this.barsEditPath = path;
   }
 
   openFlaggedDetail(trackHash: string, role: string): void {

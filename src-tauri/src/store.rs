@@ -1,23 +1,3 @@
-//! Persistence for the playback queue (`queue.json`), the bar counts the
-//! user has corrected by hand (`library.json`), transition flags the
-//! listener marked as bad (`flags.json`), human Funkot / non-Funkot
-//! labels (`labels.json`), and play history (`history.json`).
-//!
-//! # Why the app keeps its own copy of the manual bars
-//!
-//! The engine already stores them in its analysis cache, but that cache is
-//! keyed by `CACHE_VERSION` and thrown away wholesale when the analyzer
-//! changes: `cache::load` returns `None` on a version mismatch, and the next
-//! scan re-analyzes the file and overwrites the entry. A correction the user
-//! typed in would disappear silently at the next engine update — which is
-//! exactly when the analyzer's own numbers move and the correction matters
-//! most. Keeping our own copy lets the app re-apply it after every fresh
-//! analysis, and it is the honest ownership anyway: what the listener decided
-//! is the app's data, not a byproduct of an analysis run.
-//!
-//! Entries are keyed by `funkot_core::cache::content_hash`, the same key the
-//! engine's cache uses, so moving or renaming a file keeps its corrections.
-//!
 //! # Where these files live
 //!
 //! In `AppDirs::data_dir`, and deliberately *not* in the analysis cache.
@@ -32,9 +12,6 @@
 //! new permission and stays out of the MTP-visible folder. `labels.json` and
 //! `history.json` have never lived in the cache, so they are not part of
 //! [`migrate_from`].
-//!
-//! Early builds did keep queue/library in the cache; `migrate_from` moves
-//! anything still there (including `flags.json` if present).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -42,6 +19,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 
+use crate::playback_state::PlaybackStore;
+use crate::playlists::LoadState;
 use crate::queue::{QueueItem, QueueOrigin};
 
 const QUEUE_FILE: &str = "queue.json";
@@ -53,11 +32,11 @@ const DISMISSED_FILE: &str = "dismissed.json";
 const META_FILE: &str = "meta.json";
 const SESSION_FILE: &str = "session.json";
 const SETTINGS_FILE: &str = "settings.json";
+#[cfg(desktop)]
 const WINDOW_FILE: &str = "window.json";
 const HASH_INDEX_FILE: &str = "hash-index.json";
 const PLAY_LOG_FILE: &str = "play-log.jsonl";
 
-/// Metadata bundled with a feedback ZIP (`share_feedback`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FeedbackMeta {
     pub version_name: String,
@@ -67,7 +46,6 @@ pub struct FeedbackMeta {
     pub sent_at: String,
 }
 
-/// Seconds since UNIX epoch → `YYYY-MM-DDTHH:MM:SSZ` (UTC; leap seconds ignored).
 pub fn utc_rfc3339_from_unix_secs(secs: u64) -> String {
     const SECONDS_PER_DAY: u64 = 86_400;
     let days = secs / SECONDS_PER_DAY;
@@ -79,7 +57,6 @@ pub fn utc_rfc3339_from_unix_secs(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-/// Current UTC time as RFC3339 with second precision.
 pub fn utc_rfc3339_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -88,12 +65,10 @@ pub fn utc_rfc3339_now() -> String {
     utc_rfc3339_from_unix_secs(secs)
 }
 
-/// `2026-08-05T13:37:00Z` → `20260805T133700Z` for feedback ZIP filenames.
 pub fn feedback_filename_stamp(sent_at: &str) -> String {
-    sent_at.replace('-', "").replace(':', "")
+    sent_at.replace(['-', ':'], "")
 }
 
-/// Days since 1970-01-01 (UTC) → `(year, month, day)`.
 fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -105,19 +80,9 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
-    (year as i32, m as u32, d as u32)
+    (year as i32, m, d)
 }
 
-/// Move persisted files from a previous location into `dir`, if they are
-/// still there. Safe to call on every launch; a no-op once nothing is left
-/// behind.
-///
-/// A file already present at the destination wins and the stale copy is left
-/// alone: the destination is the live one, and overwriting it with an older
-/// copy would undo everything that happened since the move.
-///
-/// Failures are logged, not returned. Losing the move costs the user their
-/// queue and corrections *later*; failing the launch costs them the app now.
 pub fn migrate_from(old_dir: &Path, dir: &Path) {
     if old_dir == dir {
         return;
@@ -128,29 +93,11 @@ pub fn migrate_from(old_dir: &Path, dir: &Path) {
         if !from.exists() || to.exists() {
             continue;
         }
-        // Both directories are inside the app's own storage, so this is always
-        // a same-filesystem rename — there is no cross-device case to handle.
         match fs::rename(&from, &to) {
             Ok(()) => log::info!("moved {name} out of {}", old_dir.display()),
             Err(e) => log::warn!("cannot move {name} out of {}: {e}", old_dir.display()),
         }
     }
-}
-
-/// Load the queue previously saved under `dir`.
-///
-/// Returns an empty `Vec` (not an error) if the file does not exist yet, so
-/// first-run callers do not need to special-case "no queue saved".
-pub fn load_queue(dir: &Path) -> io::Result<Vec<QueueItem>> {
-    let path = dir.join(QUEUE_FILE);
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let paths: Vec<PersistedQueueItem> = serde_json::from_slice(&bytes)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(paths.into_iter().map(PersistedQueueItem::into_item).collect())
 }
 
 #[derive(serde::Deserialize)]
@@ -169,35 +116,60 @@ impl PersistedQueueItem {
     }
 }
 
-/// Persist `queue`'s current contents under `dir`, overwriting any previous
-/// save.
+pub(crate) fn load_legacy_queue_strict(dir: &Path) -> Result<Option<Vec<QueueItem>>, LoadState> {
+    let path = dir.join(QUEUE_FILE);
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(LoadState::IoError),
+    };
+    let items: Vec<PersistedQueueItem> =
+        serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
+    Ok(Some(items.into_iter().map(PersistedQueueItem::into_item).collect()))
+}
+
+#[cfg(test)]
+pub fn load_queue(dir: &Path) -> io::Result<Vec<QueueItem>> {
+    PlaybackStore::open(dir.to_path_buf())
+        .snapshot()
+        .map(|state| state.queue)
+        .map_err(persistence_io_error)
+}
+
 pub fn save_queue<T>(dir: &Path, queue: &VecDeque<T>) -> io::Result<()>
 where
     T: Clone + Into<QueueItem>,
 {
-    let paths: Vec<QueueItem> = queue.iter().cloned().map(Into::into).collect();
-    let json = serde_json::to_vec_pretty(&paths)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(QUEUE_FILE), json)
+    let queue = queue.iter().cloned().map(Into::into).collect();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.queue = queue;
+            Ok(())
+        })
+        .map_err(persistence_io_error)
 }
 
-/// Playback state restored across a restart: which tracks were already
-/// mid-flight (out of `pending` but not yet finished playing) and whether
-/// the transport was paused.
-///
-/// Deliberately does not include a position within `in_flight[0]` — a
-/// restart always resumes that track from the top. `session.json` is not in
-/// [`migrate_from`]'s file list: unlike `queue.json`/`library.json`/
-/// `flags.json`, it never existed at the old cache-dir location this app
-/// once used, so there is nothing to rescue.
+pub fn save_queue_and_session<T>(
+    dir: &Path,
+    queue: &VecDeque<T>,
+    session: &Session,
+) -> io::Result<()>
+where
+    T: Clone + Into<QueueItem>,
+{
+    let queue = queue.iter().cloned().map(Into::into).collect();
+    let session = session.clone();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.queue = queue;
+            state.session = session;
+            Ok(())
+        })
+        .map_err(persistence_io_error)
+}
+
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
-    /// Tracks `HostSource::next` (`src-tauri/src/queue.rs`) has already
-    /// popped from `pending` but that had not finished playing as of the
-    /// last save. Index `0` is the engine's active track; anything after it
-    /// is reserved ahead of it. These never appear in `queue.json` (that
-    /// file mirrors `pending` only), which is exactly why a plain restart
-    /// used to lose the first two tracks — see [`restored_pending`].
     #[serde(default)]
     #[serde(deserialize_with = "deserialize_queue_items")]
     pub in_flight: Vec<QueueItem>,
@@ -222,37 +194,37 @@ impl Session {
     }
 }
 
-/// Load the session previously saved under `dir`.
-///
-/// Missing or corrupt → [`Session::new`] (same policy as [`load_flags`] /
-/// [`load_dismissed`]): losing a restart's worth of "what was playing" is
-/// recoverable, refusing to launch is not.
-pub fn load_session(dir: &Path) -> Session {
+pub(crate) fn load_legacy_session_strict(dir: &Path) -> Result<Session, LoadState> {
     let bytes = match fs::read(dir.join(SESSION_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Session::new(),
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Session::new()),
+        Err(_) => return Err(LoadState::IoError),
     };
-    match serde_json::from_slice(&bytes) {
-        Ok(session) => session,
-        Err(e) => {
-            log::warn!("{SESSION_FILE} is unreadable, starting fresh: {e}");
+    serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)
+}
+
+#[cfg(test)]
+pub fn load_session(dir: &Path) -> Session {
+    match PlaybackStore::open(dir.to_path_buf()).snapshot() {
+        Ok(state) => state.session,
+        Err(error) => {
+            log::warn!("cannot load coherent playback state: {error:?}");
             Session::new()
         }
     }
 }
 
-/// Persist `session` under `dir`, overwriting any previous save.
 pub fn save_session(dir: &Path, session: &Session) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(session)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(SESSION_FILE), json)
+    let session = session.clone();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.session = session;
+            Ok(())
+        })
+        .map_err(persistence_io_error)
 }
 
-/// Logical inner size of the desktop window, remembered across launches.
-///
-/// Desktop only: Android is always full-screen. Missing, corrupt, or
-/// unusable numbers → [`None`], and the window keeps `tauri.conf.json`'s
-/// defaults. Losing this file only resets the size; it is not listener work.
+#[cfg(desktop)]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowFrame {
     pub width: f64,
@@ -261,20 +233,14 @@ pub struct WindowFrame {
     pub maximized: bool,
 }
 
-/// Smallest inner size we will restore. Below this the chrome is unusable
-/// (buttons clip); the listener can still shrink live, we just will not
-/// reopen that small.
+#[cfg(desktop)]
 pub const WINDOW_FRAME_MIN: f64 = 200.0;
 
-/// Sanity cap so a saved value from a disconnected 8K display cannot
-/// reopen larger than any monitor we expect to see. Restore also clamps
-/// to the current monitor when that information is available.
+#[cfg(desktop)]
 pub const WINDOW_FRAME_MAX: f64 = 8192.0;
 
+#[cfg(desktop)]
 impl WindowFrame {
-    /// Accept a live or saved size, or `None` if it must not be applied.
-    /// Oversized values are clamped; non-finite or below [`WINDOW_FRAME_MIN`]
-    /// are rejected so a corrupt file cannot open a 0×0 window.
     pub fn new(width: f64, height: f64, maximized: bool) -> Option<Self> {
         if !width.is_finite() || !height.is_finite() {
             return None;
@@ -289,8 +255,6 @@ impl WindowFrame {
         })
     }
 
-    /// Shrink to fit a monitor's logical size. Never grows, and never
-    /// drops below [`WINDOW_FRAME_MIN`] even if the monitor reports smaller.
     pub fn clamp_to(self, max_width: f64, max_height: f64) -> Self {
         let max_w = max_width.max(WINDOW_FRAME_MIN);
         let max_h = max_height.max(WINDOW_FRAME_MIN);
@@ -302,10 +266,7 @@ impl WindowFrame {
     }
 }
 
-/// Load the last desktop window size under `dir`.
-///
-/// Missing or unusable → [`None`] (same policy as a missing session: the
-/// next launch uses the config default rather than refusing to start).
+#[cfg(desktop)]
 pub fn load_window_frame(dir: &Path) -> Option<WindowFrame> {
     let bytes = match fs::read(dir.join(WINDOW_FILE)) {
         Ok(b) => b,
@@ -320,59 +281,38 @@ pub fn load_window_frame(dir: &Path) -> Option<WindowFrame> {
     }
 }
 
-/// Persist `frame` under `dir`, overwriting any previous save.
+#[cfg(desktop)]
 pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(frame)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_atomic(&dir.join(WINDOW_FILE), &json)
 }
 
-/// Make a restored queue the durable editable owner of all session entries.
-/// Queue is written first so a crash between writes duplicates at worst;
-/// [`restored_pending`] removes that overlap on the next launch.
+#[cfg(test)]
 pub fn save_restored_queue_and_clear_session(
     dir: &Path,
     queue: &VecDeque<QueueItem>,
 ) -> io::Result<()> {
-    save_queue(dir, queue)?;
-    save_session(dir, &Session::new())
+    let queue = queue.iter().cloned().collect();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.queue = queue;
+            state.session = Session::new();
+            Ok(())
+        })
+        .map_err(persistence_io_error)
 }
 
-/// User-configurable app settings (`settings.json`).
-///
-/// `music_dir`, when set, is the folder the listener picked via
-/// `set_music_dir` (desktop only); `None` means no folder has been chosen
-/// yet (`music_dir_needed`). An unreadable configured path is left in this
-/// file — `resolve_music_dir` reports it as needed/unavailable without
-/// clearing the setting.
-///
-/// `allow_non_funkot` is read/written on every platform (library enqueue and
-/// folder-drain gate).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub music_dir: Option<PathBuf>,
-    /// When `false`, analysed non-Funkot tracks cannot be enqueued and are
-    /// skipped by folder drain. Default is `true` (missing key / file / corrupt
-    /// → allow). Greying in the library is independent.
     #[serde(default = "default_allow_non_funkot")]
     pub allow_non_funkot: bool,
-    /// When `true`, prepare switches to a head-only (20s from first_downbeat)
-    /// stretch for every track so a labeler can move through the library
-    /// without waiting on a full-track stretch. See
-    /// `EngineOptions::head_only_secs`. Fixed at `Engine` construction — a
-    /// change here takes effect on the next Start, not the running session.
     #[serde(default)]
     pub labeling_mode: bool,
-    /// Whether the first (or post–music-dir-change) arrivals baseline has
-    /// finished a complete scan and index save. Missing key / [`Default`] =
-    /// `false`.
     #[serde(default)]
     pub arrivals_baseline_done: bool,
-    /// UI language the listener picked (`"en"` / `"ja"` / `"id"`). `None`
-    /// means nothing has been picked, and the UI follows the platform locale
-    /// instead — so this stays `None` on a fresh install rather than being
-    /// stamped with whatever the first launch happened to detect.
     #[serde(default)]
     pub locale: Option<String>,
 }
@@ -393,70 +333,54 @@ impl Default for Settings {
     }
 }
 
-/// Load settings previously saved under `dir`.
-///
-/// Missing or corrupt → [`Settings::default`] (same policy as
-/// [`load_session`] / [`load_flags`]): losing a folder choice is
-/// recoverable, refusing to launch is not. A missing file is expected on
-/// every first run and stays silent; a corrupt one logs a warning.
-pub fn load_settings(dir: &Path) -> Settings {
+pub(crate) fn load_legacy_settings_strict(dir: &Path) -> Result<Settings, LoadState> {
     let bytes = match fs::read(dir.join(SETTINGS_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Settings::default(),
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(_) => return Err(LoadState::IoError),
     };
-    match serde_json::from_slice(&bytes) {
+    serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)
+}
+
+pub fn load_settings(dir: &Path) -> Settings {
+    match PlaybackStore::open(dir.to_path_buf()).settings_snapshot() {
         Ok(settings) => settings,
-        Err(e) => {
-            log::warn!("{SETTINGS_FILE} is unreadable, using defaults: {e}");
+        Err(error) => {
+            log::warn!("cannot load coherent playback state: {error:?}");
             Settings::default()
         }
     }
 }
 
-/// Persist `settings` under `dir`, overwriting any previous save.
-///
-/// Writes through a uniquely named temp file in the same directory, then
-/// renames into place so lock-free readers never observe a torn JSON.
 pub fn save_settings(dir: &Path, settings: &Settings) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(settings)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(SETTINGS_FILE), &json)
+    let settings = settings.clone();
+    PlaybackStore::open(dir.to_path_buf())
+        .update(|state| {
+            state.settings = settings;
+            Ok(())
+        })
+        .map_err(persistence_io_error)
 }
 
-/// Build the pending queue to restore after a restart: `in_flight` first (the
-/// engine's active track, then anything already reserved ahead of it), then
-/// whatever `queue.json` still had. `exists` drops paths the library no
-/// longer has (moved/deleted while the app was closed).
-///
-/// Identical items repeated across the two inputs keep only their first
-/// occurrence. The same path with different origins remains distinct.
-/// That is not a defensive nicety: `HostSource::next` (`src-tauri/src/
-/// queue.rs`) pops from `pending`, then calls `on_pending_consumed` (which
-/// rewrites `queue.json` without that entry) and *then* `on_reserved` (which
-/// appends it to `in_flight`), in that order. A process death between those
-/// two calls leaves the same path in both `queue.json` and `in_flight` — or,
-/// symmetrically, in neither — and it is the double-listed case this
-/// dedupes. The dropped-from-both case is not something this function can
-/// fix; its window is microsecond-scale, and losing at most one track to it
-/// is accepted.
+fn persistence_io_error(error: crate::playlists::PlaylistError) -> io::Error {
+    io::Error::other(format!("{error:?}"))
+}
+
 pub fn restored_pending(
     in_flight: &[QueueItem],
     saved_queue: &[QueueItem],
-    exists: impl Fn(&Path) -> bool,
 ) -> Vec<QueueItem> {
-    let active = in_flight
-        .first()
-        .filter(|item| exists(&item.path))
-        .cloned();
+    let active = in_flight.first().cloned();
     let mut combined: Vec<QueueItem> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for item in in_flight.iter().chain(saved_queue.iter()) {
-        if exists(&item.path) && !combined.contains(item) {
+        if seen.insert(item.entry_id.as_str()) {
             combined.push(item.clone());
         }
     }
     let mut restored = Vec::new();
     if let Some(active) = active {
-        if let Some(pos) = combined.iter().position(|item| item == &active) {
+        if let Some(pos) = combined.iter().position(|item| item.entry_id == active.entry_id) {
             combined.remove(pos);
         }
         restored.push(active);
@@ -475,74 +399,12 @@ pub fn restored_pending(
     restored
 }
 
-/// Removes `revoked` from `in_flight` after `queue::edit_displayed`'s
-/// `revoke` closure pulled it back out of the engine (`reorder`/`dequeue` in
-/// `src-tauri/src/lib.rs`) and returned it to `pending`. `in_flight` no
-/// longer reflects reality for that entry once that happens, and leaving it
-/// there would resurrect a track the listener just reordered or removed the
-/// next time `restored_pending` runs.
-///
-/// Removes the *last* matching entry, not the first. `in_flight` can
-/// legitimately hold the same path twice — e.g. the same track queued twice
-/// gives `in_flight = [X (now playing), X (reserved)]` — and a revoke always
-/// undoes whichever instance was reserved *most recently*: the engine's
-/// active track (`in_flight[0]`) is never what a revoke hands back, only
-/// something reserved after it. Removing the first match instead could evict
-/// the still-playing entry and lose the session's record of what is actually
-/// on the speakers.
-///
-/// A no-op if `revoked` is not found in `in_flight` (should not happen if
-/// `in_flight` and the engine's reserved slot stay in sync, but this
-/// function is not the place to assert that).
 pub fn retire_revoked(in_flight: &mut Vec<QueueItem>, revoked: &QueueItem) {
-    if let Some(pos) = in_flight.iter().rposition(|item| item == revoked) {
+    if let Some(pos) = in_flight.iter().position(|item| item.entry_id == revoked.entry_id) {
         in_flight.remove(pos);
     }
 }
 
-/// Advance `in_flight` from the completed transition's outgoing occurrence
-/// to its incoming occurrence. Searching after `from` is essential when both
-/// occurrences have the same path but different origins.
-///
-/// Returns the position that was drained to, or `None` when either occurrence
-/// was not found and nothing moved. Callers use the `Some` case to read the
-/// incoming item -- now at index 0 -- while they still hold the session lock.
-pub fn retire_transition(
-    in_flight: &mut Vec<QueueItem>,
-    from: &Path,
-    to: &Path,
-) -> Option<usize> {
-    let from_pos = in_flight
-        .iter()
-        .position(|item| item.path.as_path() == from)?;
-    let to_pos = in_flight
-        .iter()
-        .enumerate()
-        .skip(from_pos + 1)
-        .find_map(|(index, item)| (item.path.as_path() == to).then_some(index))?;
-    in_flight.drain(..to_pos);
-    Some(to_pos)
-}
-
-/// Where to resume folder cycling (`DrainPolicy::ContinueFolder`,
-/// `src-tauri/src/queue.rs`) after a restart. `tracks` must be sorted the
-/// same way `start_impl` builds it.
-///
-/// Finds `last_reserved` in `tracks` and resumes right after it — wrapping to
-/// `0` if it was the last entry, exactly like `HostSource::next`'s own
-/// `(pos + 1) % tracks.len()` step, so a restart mid-cycle does not repeat or
-/// skip a track. Returns `0` if `last_reserved` is `None` (nothing was ever
-/// reserved) or not found in `tracks` (a library edit removed it since).
-///
-/// `last_reserved` is meant to be `in_flight`'s *last* entry, not its first
-/// (the active track): by the time this runs the folder-drain and pending
-/// origins of `in_flight`'s entries can no longer be told apart (both are
-/// recorded the same way, via `on_reserved`), so this cannot resume exactly
-/// where the folder cycle left off in every case. But "continue after
-/// whatever was reserved most recently" is still correct whenever the
-/// restart really was mid-folder-cycle, and even when it was not (the last
-/// reservation came from `pending`) it is strictly better than the old
-/// `pos: 0`, which silently rewound to the folder's start every single time.
 pub fn restored_folder_pos(tracks: &[PathBuf], last_reserved: Option<&Path>) -> usize {
     let Some(last_reserved) = last_reserved else {
         return 0;
@@ -553,43 +415,22 @@ pub fn restored_folder_pos(tracks: &[PathBuf], last_reserved: Option<&Path>) -> 
     }
 }
 
-/// Bar counts the user corrected by hand for one track.
-///
-/// A side left as `None` was never touched, and stays whatever the analyzer
-/// says — including after a reanalysis moves it. Only what the user actually
-/// changed is pinned.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BarOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro_bars: Option<u32>,
-    /// The *structural* outro boundary, not the mix trigger. The trigger is
-    /// derived from it by the engine (boundary + a fixed lead-in), so pinning
-    /// the trigger instead would fight that rule; see
-    /// `funkot_core::cache::set_manual_structure_bars`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outro_structure_bars: Option<u32>,
-    /// Manual Funkot / non-Funkot override. `None` follows analysis
-    /// `is_funkot`. One-way mirror of [`TrackLabel`] in `labels.json`
-    /// (label is source of truth); set by `set_label` / `set_folder_label`,
-    /// not by bar-edit UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub funkot: Option<bool>,
 }
 
-/// Effective Funkot flag: `override.funkot` when set, else analysis.
 pub fn effective_is_funkot(analysis_is_funkot: bool, override_funkot: Option<bool>) -> bool {
     override_funkot.unwrap_or(analysis_is_funkot)
 }
 
-/// Hand-corrected bars for the whole library, keyed by content hash.
 pub type Overrides = BTreeMap<String, BarOverride>;
 
-/// Load the hand-corrected bars saved under `dir`.
-///
-/// A missing file is an empty map, not an error (first run). A *corrupt* file
-/// is also an empty map: the alternative is refusing to scan the library at
-/// all, and these are corrections the user can redo — losing them is
-/// recoverable, a library that will not open is not.
 pub fn load_overrides(dir: &Path) -> Overrides {
     let bytes = match fs::read(dir.join(LIBRARY_FILE)) {
         Ok(b) => b,
@@ -604,21 +445,12 @@ pub fn load_overrides(dir: &Path) -> Overrides {
     }
 }
 
-/// Persist `overrides` under `dir`, overwriting any previous save.
 pub fn save_overrides(dir: &Path, overrides: &Overrides) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(overrides)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(LIBRARY_FILE), json)
+    write_atomic(&dir.join(LIBRARY_FILE), &json)
 }
 
-/// One file's content-hash cache entry, keyed by path in [`HashIndex`].
-///
-/// `mtime_ms` + `len` are a cheap fingerprint so a library rescan can skip
-/// re-reading file bytes when nothing has changed on disk.
-///
-/// When `tags_cached` is true, `title`/`artist` were probed (both `None` means
-/// the file has no usable tags). Older `hash-index.json` entries lack these
-/// fields and deserialize as `tags_cached: false`.
 pub const METADATA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -632,27 +464,20 @@ pub struct HashIndexEntry {
     pub mtime_ms: u64,
     pub len: u64,
     pub hash: String,
-    /// When true, `title`/`artist` were probed and may be stored (both None = no tags).
     #[serde(default)]
     pub tags_cached: bool,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
     pub artist: Option<String>,
-    /// RFC3339 UTC. `None` = present since baseline (legacy missing field → `None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_seen: Option<String>,
-    /// Stable library-addition batch. Unlike `first_seen`, play history never
-    /// clears it. Missing values are filled by [`stamp_missing_added_order`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_order: Option<u64>,
 }
 
-/// Path → content hash, with mtime/size so unchanged files skip re-hashing.
 pub type HashIndex = BTreeMap<String, HashIndexEntry>;
 
-/// How [`load_hash_index`] obtained its map. Distinguishes a legitimate empty
-/// index (`Loaded` of `{}`) from a missing or unreadable file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HashIndexProvenance {
     Loaded,
@@ -660,14 +485,12 @@ pub enum HashIndexProvenance {
     Corrupt,
 }
 
-/// Result of loading `hash-index.json` without taking any lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedHashIndex {
     pub index: HashIndex,
     pub provenance: HashIndexProvenance,
 }
 
-/// Hash + embedded tags for one library file after [`resolve_library_file`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLibraryFile {
     pub hash: String,
@@ -675,12 +498,6 @@ pub struct ResolvedLibraryFile {
     pub artist: Option<String>,
 }
 
-/// Load the content-hash index saved under `dir`.
-///
-/// Does not take any lock — callers that mutate and save must serialize at
-/// the orchestration layer. Missing file → empty + [`HashIndexProvenance::Missing`];
-/// other I/O / JSON errors → empty + [`HashIndexProvenance::Corrupt`];
-/// successful parse (including `{}`) → [`HashIndexProvenance::Loaded`].
 pub fn load_hash_index(dir: &Path) -> LoadedHashIndex {
     let bytes = match fs::read(dir.join(HASH_INDEX_FILE)) {
         Ok(b) => b,
@@ -713,16 +530,12 @@ pub fn load_hash_index(dir: &Path) -> LoadedHashIndex {
     }
 }
 
-/// Persist `index` under `dir`, overwriting any previous save.
-///
-/// Same atomic write policy as [`save_settings`].
 pub fn save_hash_index(dir: &Path, index: &HashIndex) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(index)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_atomic(&dir.join(HASH_INDEX_FILE), &json)
 }
 
-/// Arrivals handling mode derived from the baseline flag and index provenance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArrivalsKind {
     Baseline,
@@ -730,8 +543,6 @@ pub enum ArrivalsKind {
     Normal,
 }
 
-/// Decide arrivals mode: not done → Baseline; done + Loaded (incl. empty) →
-/// Normal; done + Missing/Corrupt → Recovery.
 pub fn arrivals_kind(baseline_done: bool, provenance: HashIndexProvenance) -> ArrivalsKind {
     if !baseline_done {
         ArrivalsKind::Baseline
@@ -742,8 +553,6 @@ pub fn arrivals_kind(baseline_done: bool, provenance: HashIndexProvenance) -> Ar
     }
 }
 
-/// Stamp `first_seen` on keys that were not in `original_keys` and still have
-/// `None`. Keys present in `original_keys` with `None` are never touched.
 pub fn stamp_new_paths(index: &mut HashIndex, original_keys: &BTreeSet<String>, now: &str) {
     for (key, entry) in index.iter_mut() {
         if !original_keys.contains(key) && entry.first_seen.is_none() {
@@ -752,16 +561,6 @@ pub fn stamp_new_paths(index: &mut HashIndex, original_keys: &BTreeSet<String>, 
     }
 }
 
-/// Fill every authoritative index entry that still lacks an addition order.
-///
-/// `first_seen is None` is the legacy baseline and gets `order`. Entries that
-/// already carry a first-seen stamp — new paths this scan, or arrivals a
-/// previous build recorded — get the next batch when both kinds are present.
-/// Recency is not inferred from mtime or play history. Call only when the
-/// refresh commit will save the index.
-///
-/// Returns `None` when a distinct recent batch is required but `order + 1`
-/// would overflow.
 pub fn stamp_missing_added_order(index: &mut HashIndex, order: u64) -> Option<()> {
     let mut has_legacy = false;
     let mut has_recent = false;
@@ -791,7 +590,6 @@ pub fn stamp_missing_added_order(index: &mut HashIndex, order: u64) -> Option<()
     Some(())
 }
 
-/// Next scan batch, strictly greater than every persisted batch.
 pub fn next_added_order(index: &HashIndex) -> Option<u64> {
     index
         .values()
@@ -801,7 +599,6 @@ pub fn next_added_order(index: &HashIndex) -> Option<u64> {
         .checked_add(1)
 }
 
-/// Clear `first_seen` on every entry whose key is in `scan_keys`.
 pub fn apply_baseline_markers(index: &mut HashIndex, scan_keys: &BTreeSet<String>) {
     for key in scan_keys {
         if let Some(entry) = index.get_mut(key) {
@@ -810,21 +607,12 @@ pub fn apply_baseline_markers(index: &mut HashIndex, scan_keys: &BTreeSet<String
     }
 }
 
-/// A new-arrival row: path plus its first-seen stamp (always `Some` in extract
-/// results — entries without a stamp are not arrivals).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NewArrival {
     pub path: String,
-    /// RFC3339. Only entries with `Some` first_seen are extracted.
     pub first_seen: String,
 }
 
-/// Extract new arrivals from a committed hash index.
-///
-/// Returns empty when baseline is not done or provenance is Missing/Corrupt
-/// (only a Loaded committed index is authoritative). Otherwise: entries with
-/// `first_seen.is_some()` whose content hash is absent from `history`.
-/// Order: first_seen ascending, then path ascending. No Music file I/O.
 pub fn extract_new_arrivals(
     index: &HashIndex,
     history: &History,
@@ -855,10 +643,6 @@ pub fn extract_new_arrivals(
     out
 }
 
-/// Clear `first_seen` on entries whose content hash is present in `history`.
-///
-/// Returns `true` if any entry changed (caller should persist). Does not fold
-/// stamps whose hash is absent from history.
 pub fn fold_played_arrivals(index: &mut HashIndex, history: &History) -> bool {
     let mut changed = false;
     for entry in index.values_mut() {
@@ -870,9 +654,6 @@ pub fn fold_played_arrivals(index: &mut HashIndex, history: &History) -> bool {
     changed
 }
 
-/// Clear `first_seen` on entries whose content hash matches `hash`.
-///
-/// Returns `true` if any entry changed (caller should persist).
 pub fn fold_played_arrival_for_hash(index: &mut HashIndex, hash: &str) -> bool {
     let mut changed = false;
     for entry in index.values_mut() {
@@ -884,18 +665,12 @@ pub fn fold_played_arrival_for_hash(index: &mut HashIndex, hash: &str) -> bool {
     changed
 }
 
-/// What a refresh commit should write after stamping / baseline markers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrivalsCommitPlan {
     pub save_index: bool,
-    /// After a successful index save, reload Settings and set
-    /// `arrivals_baseline_done = true`.
     pub mark_baseline_done: bool,
 }
 
-/// Commit plan for arrivals after a scan. Normal always saves the index and
-/// never touches the baseline flag. Baseline/Recovery save and mark done only
-/// when the scan was complete.
 pub fn arrivals_commit_plan(kind: ArrivalsKind, complete: bool) -> ArrivalsCommitPlan {
     match kind {
         ArrivalsKind::Normal => ArrivalsCommitPlan {
@@ -918,7 +693,6 @@ pub fn arrivals_commit_plan(kind: ArrivalsKind, complete: bool) -> ArrivalsCommi
     }
 }
 
-/// Unique temp path next to `dest` (`.<name>.<pid>.<nanos>.part`).
 fn unique_tmp_beside(dest: &Path) -> PathBuf {
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     let name = dest
@@ -932,11 +706,6 @@ fn unique_tmp_beside(dest: &Path) -> PathBuf {
     parent.join(format!(".{name}.{}.{nanos}.part", std::process::id()))
 }
 
-/// Write `bytes` to `dest` via a same-directory temp file + rename.
-///
-/// Injected ops mirror [`crate`]'s `copy_atomic_with`: failure paths must
-/// remove the temp file. On Windows, `rename` replaces by removing `dest`
-/// first (no extra crate); on Unix/Android, `rename` overwrites.
 pub fn write_atomic_with(
     dest: &Path,
     bytes: &[u8],
@@ -963,26 +732,13 @@ fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
         dest,
         bytes,
         |tmp, b| fs::write(tmp, b),
-        |from, to| {
-            #[cfg(windows)]
-            {
-                match fs::remove_file(to) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            fs::rename(from, to)
-        },
+        |from, to| fs::rename(from, to),
         |tmp| {
             let _ = fs::remove_file(tmp);
         },
     )
 }
 
-/// `metadata.modified()` as UNIX-epoch milliseconds, plus file length.
-///
-/// `None` when either side is unavailable — callers treat that as an index miss.
 fn file_mtime_ms_and_len(path: &Path) -> Option<(u64, u64)> {
     let meta = fs::metadata(path).ok()?;
     let len = meta.len();
@@ -995,22 +751,11 @@ fn file_mtime_ms_and_len(path: &Path) -> Option<(u64, u64)> {
     Some((mtime_ms, len))
 }
 
-/// Probe embedded title/artist via symphonia (open + metadata only).
-///
-/// Successful probes include "no tags" (`Ok((None, None))`). I/O / probe
-/// errors are `Err` so callers can avoid marking `tags_cached`.
 pub fn probe_audio_tags(path: &Path) -> Result<(Option<String>, Option<String>), String> {
     let metadata = crate::audio_metadata::probe(path)?;
     Ok((metadata.title, metadata.artist))
 }
 
-/// Return `path`'s content hash, reusing [`HashIndex`] when mtime+size match.
-///
-/// Does not probe or clear tags on a fingerprint hit. On miss:
-/// - no prior entry → insert with `first_seen: None` (stamping is refresh's job)
-/// - same hash → keep `first_seen` and tags fields
-/// - different hash → new identity: stamp `first_seen` now, tags cleared
-// ponytail: mtime+size fingerprint can disagree after same-mtime overwrite; re-verify content if needed.
 pub fn resolve_content_hash(path: &Path, index: &mut HashIndex) -> io::Result<String> {
     let key = path.to_string_lossy().into_owned();
     let fingerprint = file_mtime_ms_and_len(path);
@@ -1024,7 +769,7 @@ pub fn resolve_content_hash(path: &Path, index: &mut HashIndex) -> io::Result<St
     }
 
     let hash = funkot_core::cache::content_hash(path)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| io::Error::other(e.to_string()))?;
 
     if let Some((mtime_ms, len)) = fingerprint {
         let prior = index.get(&key).cloned();
@@ -1068,30 +813,12 @@ pub fn resolve_content_hash(path: &Path, index: &mut HashIndex) -> io::Result<St
     Ok(hash)
 }
 
-/// The hash [`resolve_content_hash`] would return without touching the file:
-/// `Some` when `path`'s mtime+size still match its `index` entry.
-///
-/// Split out so a caller holding the index behind a lock can answer from
-/// memory and drop the lock before hashing on a miss -- hashing reads the
-/// whole file, which is not something to do with a shared index locked. Must
-/// stay identical to the fingerprint test in [`resolve_content_hash`]; only
-/// what happens after a miss differs.
 pub fn fingerprint_hit(path: &Path, index: &HashIndex) -> Option<String> {
     let (mtime_ms, len) = file_mtime_ms_and_len(path)?;
     let entry = index.get(&*path.to_string_lossy())?;
     (entry.mtime_ms == mtime_ms && entry.len == len).then(|| entry.hash.clone())
 }
 
-/// Resolve content hash and embedded tags for a library scan, updating `index`
-/// in place. Does not persist to disk.
-///
-/// - Fingerprint miss → content-hash + tags probe → write full entry
-/// - Fingerprint hit + `tags_cached` → no file open; return stored hash/tags
-/// - Fingerprint hit + `!tags_cached` → skip content-hash; probe tags only;
-///   `first_seen` unchanged
-///
-/// Carry-forward on miss: no prior entry → `first_seen: None`; same hash →
-/// keep `first_seen`; different hash → stamp now and use probe results for tags.
 pub fn resolve_library_file(path: &Path, index: &mut HashIndex) -> io::Result<ResolvedLibraryFile> {
     resolve_library_file_with(path, index,
         |p| funkot_core::cache::content_hash(p).map_err(|e| e.to_string()),
@@ -1140,32 +867,22 @@ fn resolve_library_file_with(
     Ok(ResolvedLibraryFile { hash, title, artist })
 }
 
-/// Editing checks the existing lightweight identity fingerprint, never decodes
-/// or rehashes audio. Like the existing index it cannot detect same-size,
-/// same-mtime rewrites; the content hash's own partial-file limit also remains.
 pub fn fingerprint_matches(path: &Path, entry: &HashIndexEntry) -> bool {
     file_mtime_ms_and_len(path) == Some((entry.mtime_ms, entry.len))
 }
 
-/// One automatic transition pair the listener flagged as bad.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TransitionFlag {
     pub count: u32,
-    /// Unix epoch milliseconds of the most recent flag press for this pair.
     pub last_flagged_ms: u64,
 }
 
-/// Keyed by `"from_hash\tto_hash"` (content hashes joined by a single TAB).
 pub type Flags = BTreeMap<String, TransitionFlag>;
 
-/// Build the map key for a flagged transition pair.
 pub fn flag_key(from_hash: &str, to_hash: &str) -> String {
     format!("{from_hash}\t{to_hash}")
 }
 
-/// Load transition flags saved under `dir`.
-///
-/// Missing or corrupt → empty map (same policy as [`load_overrides`]).
 pub fn load_flags(dir: &Path) -> Flags {
     let bytes = match fs::read(dir.join(FLAGS_FILE)) {
         Ok(b) => b,
@@ -1180,30 +897,21 @@ pub fn load_flags(dir: &Path) -> Flags {
     }
 }
 
-/// Persist `flags` under `dir`, overwriting any previous save.
 pub fn save_flags(dir: &Path, flags: &Flags) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(flags)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(FLAGS_FILE), json)
+    write_atomic(&dir.join(FLAGS_FILE), &json)
 }
 
-/// Human Funkot / non-Funkot label for one track.
-///
-/// Keyed by content hash in [`Labels`]. Presence of a key means the listener
-/// has judged the track; `verdict == false` is distinct from "not yet labeled"
-/// (no key). [`BarOverride::funkot`] mirrors this one-way.
+/// Source of truth for the Funkot label; [`BarOverride::funkot`] mirrors this one-way.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrackLabel {
     pub verdict: bool,
     pub labeled_at_ms: u64,
 }
 
-/// Hand-assigned Funkot labels for the whole library, keyed by content hash.
 pub type Labels = BTreeMap<String, TrackLabel>;
 
-/// Load human labels saved under `dir`.
-///
-/// Missing or corrupt → empty map (same policy as [`load_flags`]).
 pub fn load_labels(dir: &Path) -> Labels {
     let bytes = match fs::read(dir.join(LABELS_FILE)) {
         Ok(b) => b,
@@ -1218,27 +926,20 @@ pub fn load_labels(dir: &Path) -> Labels {
     }
 }
 
-/// Persist `labels` under `dir`, overwriting any previous save.
 pub fn save_labels(dir: &Path, labels: &Labels) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(labels)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(LABELS_FILE), json)
+    write_atomic(&dir.join(LABELS_FILE), &json)
 }
 
-/// One play-history entry for a track (keyed by content hash in [`History`]).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PlayRecord {
     pub count: u32,
-    /// Unix epoch milliseconds of the most recent time this track became now.
     pub last_played_ms: u64,
 }
 
-/// Play counts / last-played times for the whole library, keyed by content hash.
 pub type History = BTreeMap<String, PlayRecord>;
 
-/// Load play history saved under `dir`.
-///
-/// Missing or corrupt → empty map (same policy as [`load_flags`]).
 pub fn load_history(dir: &Path) -> History {
     let bytes = match fs::read(dir.join(HISTORY_FILE)) {
         Ok(b) => b,
@@ -1253,14 +954,12 @@ pub fn load_history(dir: &Path) -> History {
     }
 }
 
-/// Persist `history` under `dir`, overwriting any previous save.
 pub fn save_history(dir: &Path, history: &History) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(history)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(HISTORY_FILE), json)
+    write_atomic(&dir.join(HISTORY_FILE), &json)
 }
 
-/// Increment play count and stamp `last_played_ms` for `hash`.
 pub fn record_play(history: &mut History, hash: &str, now_ms: u64) {
     let entry = history.entry(hash.to_string()).or_insert(PlayRecord {
         count: 0,
@@ -1270,44 +969,18 @@ pub fn record_play(history: &mut History, hash: &str, now_ms: u64) {
     entry.last_played_ms = now_ms;
 }
 
-/// One play, appended to `play-log.jsonl` when a track becomes `now`.
-///
-/// [`History`] answers "how often, and when last"; this answers "in what
-/// order". Replaying a track overwrites [`PlayRecord::last_played_ms`], so the
-/// aggregate cannot be turned back into a sequence -- the two files are not
-/// redundant.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PlayLogEntry {
-    /// Unix epoch milliseconds, the same clock `PlayRecord::last_played_ms`
-    /// stamps.
     pub at_ms: u64,
-    /// `funkot_core::cache::content_hash` -- the key every other file here
-    /// uses, so a rename or a move keeps the entry pointing at the track.
     pub hash: String,
-    /// How the track reached the queue. `None` when the in-flight list could
-    /// not answer (the first `TrackStarted` of a run races the reserve push).
-    /// Recorded from the start even though no UI shows it yet: once a play has
-    /// happened, how it was chosen is gone, so this is the one field that
-    /// cannot be backfilled later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<QueueOrigin>,
 }
 
-/// Newest entries kept by [`compact_play_log`]. At ~123 bytes a line that is
-/// roughly 615 KB, or about 330 hours of listening at four minutes a track.
 pub const PLAY_LOG_MAX_ENTRIES: usize = 5_000;
 
-/// Size that triggers compaction (~8,000 lines), so a compaction runs about
-/// once per 3,000 further plays and its rewrite amortises to nothing.
 pub const PLAY_LOG_COMPACT_BYTES: u64 = 1_000_000;
 
-/// Append one play. O(1) in the log's length: no read, no re-serialise.
-///
-/// Deliberately *not* [`write_atomic`]: this is the hot path (it runs on the
-/// events thread under `SAVE_LOCK` on every track change), and the failure
-/// mode it trades for is a single truncated line, which [`load_play_log`]
-/// already drops. A whole-file rewrite here would also make the log's size cap
-/// double as a per-track cost, which is exactly the coupling append avoids.
 pub fn append_play_log(dir: &Path, entry: &PlayLogEntry) -> io::Result<()> {
     let mut line = serde_json::to_vec(entry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -1319,13 +992,6 @@ pub fn append_play_log(dir: &Path, entry: &PlayLogEntry) -> io::Result<()> {
     file.write_all(&line)
 }
 
-/// Read the log oldest-first.
-///
-/// Missing file → empty (first run). A line that will not parse is warned
-/// about and skipped, so one bad byte costs one play rather than the whole
-/// record -- the reason this file is lines rather than one JSON document.
-/// A truncated final line is the crash-mid-append case and lands here too, so
-/// it is expected rather than exceptional.
 pub fn load_play_log(dir: &Path) -> Vec<PlayLogEntry> {
     let bytes = match fs::read(dir.join(PLAY_LOG_FILE)) {
         Ok(b) => b,
@@ -1334,8 +1000,6 @@ pub fn load_play_log(dir: &Path) -> Vec<PlayLogEntry> {
     parse_play_log(&bytes)
 }
 
-/// Pure body of [`load_play_log`], so the skip rules are testable without a
-/// temp dir.
 pub fn parse_play_log(bytes: &[u8]) -> Vec<PlayLogEntry> {
     let mut out = Vec::new();
     for (n, line) in bytes.split(|b| *b == b'\n').enumerate() {
@@ -1350,18 +1014,12 @@ pub fn parse_play_log(bytes: &[u8]) -> Vec<PlayLogEntry> {
     out
 }
 
-/// `true` when the log has grown past `max_bytes`. One `metadata` call, so
-/// this is cheap enough to run on every track change.
 pub fn play_log_needs_compaction(dir: &Path, max_bytes: u64) -> bool {
     fs::metadata(dir.join(PLAY_LOG_FILE))
         .map(|m| m.len() > max_bytes)
         .unwrap_or(false)
 }
 
-/// Rewrite the log keeping only its newest `keep` entries.
-///
-/// [`write_atomic`] here and not on append: losing the whole file is this
-/// operation's failure mode, which is the one `write_atomic` exists for.
 pub fn compact_play_log(dir: &Path, keep: usize) -> io::Result<()> {
     let entries = load_play_log(dir);
     let start = entries.len().saturating_sub(keep);
@@ -1374,8 +1032,6 @@ pub fn compact_play_log(dir: &Path, keep: usize) -> io::Result<()> {
     write_atomic(&dir.join(PLAY_LOG_FILE), &bytes)
 }
 
-/// Drop the whole log. Paired with wiping [`History`] -- clearing play history
-/// has to clear both, or "履歴を消す" would leave a timestamped record behind.
 pub fn clear_play_log(dir: &Path) -> io::Result<()> {
     match fs::remove_file(dir.join(PLAY_LOG_FILE)) {
         Ok(()) => Ok(()),
@@ -1384,7 +1040,6 @@ pub fn clear_play_log(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// Remove one entry matching `at_ms` from `play-log.jsonl`.
 pub fn remove_play_log_entry(dir: &Path, at_ms: u64) -> io::Result<bool> {
     let entries = load_play_log(dir);
     let matches = entries.iter().filter(|entry| entry.at_ms == at_ms).count();
@@ -1408,23 +1063,17 @@ pub fn remove_play_log_entry(dir: &Path, at_ms: u64) -> io::Result<bool> {
     Ok(true)
 }
 
-/// One chronological row: a single play, named.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PlayLogRow {
     pub at_ms: u64,
     pub track_hash: String,
     pub title: String,
     pub artist: String,
-    /// Absolute path when the track is still in the library.
     pub path: Option<String>,
     pub missing: bool,
-    /// `"manual"` / `"automatic"`, or `None` when it was not recorded. A
-    /// string rather than the enum for the same reason `FlaggedTrackRow.role`
-    /// is one: the frontend maps codes to text and need not track a Rust enum.
     pub origin: Option<String>,
 }
 
-/// One aggregate row: a track and how much of it has been heard.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PlayedTrackRow {
     pub track_hash: String,
@@ -1436,22 +1085,13 @@ pub struct PlayedTrackRow {
     pub last_played_ms: u64,
 }
 
-/// Both halves of the history tab.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PlayHistory {
-    /// Newest first, truncated to the caller's limit.
     pub log: Vec<PlayLogRow>,
-    /// `last_played_ms` descending, then title. Sourced from [`History`], so
-    /// plays from before the log existed still appear here -- only the
-    /// chronological half starts empty on upgrade.
     pub tracks: Vec<PlayedTrackRow>,
-    /// Entries in the file before the limit was applied.
     pub log_total: u32,
 }
 
-/// Trimmed tag value, or `None` when it is absent or blank. An empty tag is
-/// the same as no tag for display -- `session_metadata_for` treats it that way
-/// too, and a blank row would read as a bug.
 fn non_empty(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -1459,7 +1099,6 @@ fn non_empty(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Last path component, for a file with no usable title tag.
 fn file_name_of(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -1467,24 +1106,17 @@ fn file_name_of(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// Name resolved from the hash index for one content hash.
 struct HashName {
     path: String,
     title: String,
     artist: String,
 }
 
-/// hash → name, built by walking the index once.
-///
-/// Two files with identical content share a hash; the lowest path wins so the
-/// answer does not depend on map iteration order.
 fn names_by_hash(index: &HashIndex) -> BTreeMap<String, HashName> {
     let mut out: BTreeMap<String, HashName> = BTreeMap::new();
     for (path, entry) in index {
         let name = HashName {
             path: path.clone(),
-            // Same fallback as `TrackRow.title`: an untagged file is shown by
-            // its file name, never blank.
             title: non_empty(entry.title.as_deref()).unwrap_or_else(|| file_name_of(path)),
             artist: non_empty(entry.artist.as_deref()).unwrap_or_default(),
         };
@@ -1498,10 +1130,6 @@ fn names_by_hash(index: &HashIndex) -> BTreeMap<String, HashName> {
     out
 }
 
-/// Build both history views. Pure: no I/O, so the join rules are testable.
-///
-/// `limit` caps the chronological half only; the aggregate is the whole of
-/// `history`, which is already one row per track.
 pub fn build_play_history(
     log: &[PlayLogEntry],
     history: &History,
@@ -1544,9 +1172,6 @@ pub fn build_play_history(
             }
         })
         .collect();
-    // Most recently heard first; title then hash so equal stamps -- which the
-    // millisecond clock does produce for a same-millisecond restore -- do not
-    // reorder between calls.
     tracks.sort_by(|a, b| {
         b.last_played_ms
             .cmp(&a.last_played_ms)
@@ -1561,8 +1186,6 @@ pub fn build_play_history(
     }
 }
 
-/// Wire label for [`QueueOrigin`]. Kept next to the rows that carry it so the
-/// string the UI switches on has one definition.
 pub fn play_origin_label(origin: QueueOrigin) -> &'static str {
     match origin {
         QueueOrigin::Manual => "manual",
@@ -1572,7 +1195,6 @@ pub fn play_origin_label(origin: QueueOrigin) -> &'static str {
 
 const EMPTY_JSON_OBJECT: &[u8] = b"{}";
 
-/// Read a JSON file's raw bytes, or `{}` when missing / unreadable.
 fn read_json_or_empty_object(path: &Path) -> Vec<u8> {
     match fs::read(path) {
         Ok(bytes) => bytes,
@@ -1585,10 +1207,6 @@ fn stored_zip_options() -> zip::write::SimpleFileOptions {
         .compression_method(zip::CompressionMethod::Stored)
 }
 
-/// Write `library.json`, `flags.json`, and `meta.json` entries into `dest` (Stored).
-///
-/// Callers that need a consistent snapshot with concurrent saves should hold
-/// `SAVE_LOCK` around [`write_feedback_zip`].
 pub fn write_feedback_zip_bytes(
     library_json: &[u8],
     flags_json: &[u8],
@@ -1601,23 +1219,19 @@ pub fn write_feedback_zip_bytes(
     let file = fs::File::create(dest)?;
     let mut zip = zip::ZipWriter::new(file);
     zip.start_file(LIBRARY_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(library_json)?;
     zip.start_file(FLAGS_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(flags_json)?;
     zip.start_file(META_FILE, stored_zip_options())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     zip.write_all(meta_json)?;
     zip.finish()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     Ok(())
 }
 
-/// Snapshot `library.json` / `flags.json` from `data_dir` into a ZIP at `dest`.
-///
-/// Missing or unreadable sources become an `{}` entry. Does not touch
-/// `dismissed.json` / `queue.json`, and never moves or deletes the originals.
 pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> io::Result<()> {
     let library = read_json_or_empty_object(&data_dir.join(LIBRARY_FILE));
     let flags = read_json_or_empty_object(&data_dir.join(FLAGS_FILE));
@@ -1626,20 +1240,12 @@ pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> 
     write_feedback_zip_bytes(&library, &flags, &meta_json, dest)
 }
 
-/// Keys of track×role rows the listener dismissed from the edit list.
-///
-/// Does not remove the underlying flag pairs — only hides those rows from
-/// [`aggregate_flags`]. Keyed by [`dismiss_key`].
 pub type Dismissed = BTreeSet<String>;
 
-/// Build the map key for a dismissed track×role row.
 pub fn dismiss_key(track_hash: &str, role: &str) -> String {
     format!("{track_hash}\t{role}")
 }
 
-/// Load dismissed track×role keys saved under `dir`.
-///
-/// Missing or corrupt → empty set (same policy as [`load_flags`]).
 pub fn load_dismissed(dir: &Path) -> Dismissed {
     let bytes = match fs::read(dir.join(DISMISSED_FILE)) {
         Ok(b) => b,
@@ -1654,16 +1260,12 @@ pub fn load_dismissed(dir: &Path) -> Dismissed {
     }
 }
 
-/// Persist `dismissed` under `dir`, overwriting any previous save.
 pub fn save_dismissed(dir: &Path, dismissed: &Dismissed) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(dismissed)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(dir.join(DISMISSED_FILE), json)
+    write_atomic(&dir.join(DISMISSED_FILE), &json)
 }
 
-/// Display / confidence / bar metadata for one content hash, used by
-/// [`aggregate_flags`]. Built by the command from the music folder scan
-/// (same sources as `track_row` / `analyzed_cache_entry`).
 #[derive(Debug, Clone)]
 pub struct FlagTrackMeta {
     pub title: String,
@@ -1673,30 +1275,24 @@ pub struct FlagTrackMeta {
     pub path: Option<String>,
     pub intro_bars: Option<u32>,
     pub outro_structure_bars: Option<u32>,
-    /// Mix-trigger bars derived by the engine (read-only in the UI).
     pub outro_bars: Option<u32>,
     pub intro_manual: bool,
     pub outro_manual: bool,
     pub analyzed: bool,
 }
 
-/// One partner of a [`FlaggedTrackRow`] (the other side of a flagged pair).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct FlagPartner {
     pub track_hash: String,
     pub title: String,
     pub count: u32,
     pub missing: bool,
-    /// Absolute path when the partner is still in the library; API-only (not
-    /// persisted in `flags.json`).
     pub path: Option<String>,
 }
 
-/// One aggregated row: a track in one role (outgoing or incoming).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct FlaggedTrackRow {
     pub track_hash: String,
-    /// `"outgoing"` (出る側) or `"incoming"` (入る側).
     pub role: String,
     pub title: String,
     pub artist: String,
@@ -1707,28 +1303,16 @@ pub struct FlaggedTrackRow {
     pub path: Option<String>,
     pub intro_bars: Option<u32>,
     pub outro_structure_bars: Option<u32>,
-    /// Mix-trigger bars derived by the engine (read-only in the UI).
     pub outro_bars: Option<u32>,
     pub intro_manual: bool,
     pub outro_manual: bool,
     pub analyzed: bool,
 }
 
-/// Title for a flagged track that is no longer in the library. Left empty on
-/// purpose: `FlaggedTrackRow.missing` / `FlagPartner.missing` already tell the
-/// UI what this row is, and the stand-in wording belongs in the UI's message
-/// catalogue with everything else the listener reads, not in a Rust literal
-/// this layer could never translate.
 const MISSING_TITLE: &str = "";
 const ROLE_OUTGOING: &str = "outgoing";
 const ROLE_INCOMING: &str = "incoming";
 
-/// Aggregate raw `from\tto` flags into track×role rows for the edit tab.
-///
-/// Pure: no I/O. `meta_by_hash` is whatever the caller resolved from the
-/// library scan; hashes absent from it become `missing` rows.
-/// Rows whose `(track_hash, role)` is in `dismissed` are omitted; partner
-/// tallies still come from the full `flags` map.
 pub fn aggregate_flags(
     flags: &Flags,
     meta_by_hash: &BTreeMap<String, FlagTrackMeta>,
@@ -1736,8 +1320,8 @@ pub fn aggregate_flags(
 ) -> Vec<FlaggedTrackRow> {
     use std::collections::HashMap;
 
-    // (track_hash, role) → (total count, partner_hash → count)
-    let mut acc: HashMap<(String, &'static str), (u32, HashMap<String, u32>)> = HashMap::new();
+    type CountsByPartner = HashMap<String, u32>;
+    let mut acc: HashMap<(String, &'static str), (u32, CountsByPartner)> = HashMap::new();
 
     for (key, flag) in flags {
         let Some((from, to)) = key.split_once('\t') else {
@@ -1764,7 +1348,7 @@ pub fn aggregate_flags(
         }
     }
 
-    let resolve = |hash: &str| -> (
+    type ResolvedTrack = (
         String,
         String,
         bool,
@@ -1777,7 +1361,8 @@ pub fn aggregate_flags(
         bool,
         bool,
         bool,
-    ) {
+    );
+    let resolve = |hash: &str| -> ResolvedTrack {
         match meta_by_hash.get(hash) {
             Some(m) => (
                 m.title.clone(),
@@ -1883,7 +1468,6 @@ pub fn aggregate_flags(
         b.count
             .cmp(&a.count)
             .then_with(|| {
-                // outgoing before incoming
                 let ra = if a.role == ROLE_OUTGOING { 0 } else { 1 };
                 let rb = if b.role == ROLE_OUTGOING { 0 } else { 1 };
                 ra.cmp(&rb)
@@ -1924,13 +1508,12 @@ mod tests {
             br#"["/music/a.flac","/music/b.flac"]"#,
         )
         .unwrap();
-        assert_eq!(
-            load_queue(&dir.0).unwrap(),
-            vec![qi("/music/a.flac"), qi("/music/b.flac")]
-        );
+        let loaded = load_queue(&dir.0).unwrap();
+        assert_eq!(loaded, vec![PathBuf::from("/music/a.flac"), PathBuf::from("/music/b.flac")]);
+        assert!(loaded.iter().all(|item| item.origin == QueueOrigin::Manual && !item.entry_id.is_empty()));
+        assert_ne!(loaded[0].entry_id, loaded[1].entry_id);
     }
 
-    /// Fresh temp dir per test, cleaned up on drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -2024,13 +1607,164 @@ mod tests {
         assert_eq!(loaded["bbb"].intro_bars, None);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn save_non_regenerable_json_write_failure_preserves_existing_files() {
+        const CHILD_DIR: &str = "FUNKOT_OVERRIDE_WRITE_LIMIT_DIR";
+
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            let dir = PathBuf::from(dir);
+            let mut oversized = Overrides::new();
+            let mut flags = Flags::new();
+            let mut labels = Labels::new();
+            let mut history = History::new();
+            let mut dismissed = Dismissed::new();
+            for index in 0..16 {
+                let key = format!("track-{index}-{}", "x".repeat(128));
+                oversized.insert(
+                    key.clone(),
+                    BarOverride {
+                        intro_bars: Some(32),
+                        outro_structure_bars: Some(16),
+                        funkot: Some(true),
+                    },
+                );
+                flags.insert(
+                    key.clone(),
+                    TransitionFlag {
+                        count: index,
+                        last_flagged_ms: u64::from(index),
+                    },
+                );
+                labels.insert(
+                    key.clone(),
+                    TrackLabel {
+                        verdict: index % 2 == 0,
+                        labeled_at_ms: u64::from(index),
+                    },
+                );
+                history.insert(
+                    key.clone(),
+                    PlayRecord {
+                        count: index,
+                        last_played_ms: u64::from(index),
+                    },
+                );
+                dismissed.insert(key);
+            }
+            assert!(save_overrides(&dir, &oversized).is_err());
+            assert!(save_flags(&dir, &flags).is_err());
+            assert!(save_labels(&dir, &labels).is_err());
+            assert!(save_history(&dir, &history).is_err());
+            assert!(save_dismissed(&dir, &dismissed).is_err());
+            return;
+        }
+
+        let dir = TempDir::new("non-regenerable-write-limit");
+        let mut original_overrides = Overrides::new();
+        original_overrides.insert(
+            "saved-track".into(),
+            BarOverride {
+                intro_bars: Some(8),
+                ..Default::default()
+            },
+        );
+        let mut original_flags = Flags::new();
+        original_flags.insert(
+            "saved-track".into(),
+            TransitionFlag {
+                count: 1,
+                last_flagged_ms: 1,
+            },
+        );
+        let mut original_labels = Labels::new();
+        original_labels.insert(
+            "saved-track".into(),
+            TrackLabel {
+                verdict: true,
+                labeled_at_ms: 1,
+            },
+        );
+        let mut original_history = History::new();
+        original_history.insert(
+            "saved-track".into(),
+            PlayRecord {
+                count: 1,
+                last_played_ms: 1,
+            },
+        );
+        let original_dismissed = Dismissed::from(["saved-track".to_string()]);
+        save_overrides(&dir.0, &original_overrides).unwrap();
+        save_flags(&dir.0, &original_flags).unwrap();
+        save_labels(&dir.0, &original_labels).unwrap();
+        save_history(&dir.0, &original_history).unwrap();
+        save_dismissed(&dir.0, &original_dismissed).unwrap();
+        let before = [
+            (LIBRARY_FILE, fs::read(dir.0.join(LIBRARY_FILE)).unwrap()),
+            (FLAGS_FILE, fs::read(dir.0.join(FLAGS_FILE)).unwrap()),
+            (LABELS_FILE, fs::read(dir.0.join(LABELS_FILE)).unwrap()),
+            (HISTORY_FILE, fs::read(dir.0.join(HISTORY_FILE)).unwrap()),
+            (DISMISSED_FILE, fs::read(dir.0.join(DISMISSED_FILE)).unwrap()),
+        ];
+        assert!(before.iter().all(|(_, bytes)| bytes.len() < 512));
+
+        let _stores = crate::playback_state::process_spawn_guard();
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "trap '' XFSZ; ulimit -f 1; exec \"$@\"",
+                "overrides-write-limit",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::tests::save_non_regenerable_json_write_failure_preserves_existing_files",
+                "--nocapture",
+            ])
+            .env(CHILD_DIR, &dir.0)
+            // The file-size limit also applies to inherited output; a parent
+            // writing to a regular file would fail the child's own report.
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(
+            status.status.success(),
+            "child did not observe a write error: {}\n{}{}",
+            status.status,
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr),
+        );
+
+        let changed: Vec<_> = before
+            .iter()
+            .filter_map(|(file, expected)| {
+                (fs::read(dir.0.join(file)).unwrap() != *expected).then_some(*file)
+            })
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "files changed after a failed save: {changed:?}"
+        );
+        assert_eq!(load_overrides(&dir.0), original_overrides);
+        assert_eq!(load_flags(&dir.0), original_flags);
+        assert_eq!(load_labels(&dir.0), original_labels);
+        assert_eq!(load_history(&dir.0), original_history);
+        assert_eq!(load_dismissed(&dir.0), original_dismissed);
+        let leftovers: Vec<_> = fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "tmp left behind: {leftovers:?}");
+    }
+
     #[test]
     fn missing_overrides_file_is_empty() {
         let dir = TempDir::new("overrides-missing");
         assert!(load_overrides(&dir.0).is_empty());
     }
 
-    /// A corrupt file must not take the library down with it.
     #[test]
     fn corrupt_overrides_file_is_empty_not_a_panic() {
         let dir = TempDir::new("overrides-corrupt");
@@ -2107,7 +1841,6 @@ mod tests {
         assert_eq!(loaded.provenance, HashIndexProvenance::Loaded);
     }
 
-    /// Second resolve with unchanged mtime+len must not re-read file bytes.
     #[test]
     fn resolve_reuses_cached_hash_when_mtime_and_len_match() {
         let dir = TempDir::new("hash-index-hit");
@@ -2118,7 +1851,6 @@ mod tests {
         let first = resolve_content_hash(&path, &mut index).unwrap();
         assert_eq!(index.len(), 1);
 
-        // Same size, different bytes; restore mtime so the fingerprint still hits.
         let mtime = fs::metadata(&path).unwrap().modified().unwrap();
         fs::write(&path, vec![9u8; 256]).unwrap();
         fs::File::options()
@@ -2130,7 +1862,6 @@ mod tests {
 
         let second = resolve_content_hash(&path, &mut index).unwrap();
         assert_eq!(first, second);
-        // Fresh content_hash would see the new bytes — proves we skipped it.
         let fresh = funkot_core::cache::content_hash(&path).unwrap();
         assert_ne!(first, fresh);
     }
@@ -2161,8 +1892,6 @@ mod tests {
         let mut index = HashIndex::new();
         let first = resolve_content_hash(&path, &mut index).unwrap();
 
-        // Same bytes, bumped mtime → miss → rehash; hash value stays equal but
-        // the index entry's mtime_ms must update.
         let old_mtime_ms = index[&path.to_string_lossy().into_owned()].mtime_ms;
         let later = std::time::SystemTime::UNIX_EPOCH
             + std::time::Duration::from_millis(old_mtime_ms + 5_000);
@@ -2224,8 +1953,6 @@ mod tests {
         assert!(!loaded.contains_key("/music/gone.flac"));
     }
 
-    /// Fingerprint + tags_cached hit must not open the file: changed bytes with
-    /// restored mtime still return the stored hash and title.
     #[test]
     fn resolve_library_reuses_tags_when_fingerprint_and_tags_cached() {
         let dir = TempDir::new("hash-index-tags-hit");
@@ -2265,15 +1992,11 @@ mod tests {
         assert_eq!(resolved.hash, "stale-hash");
         assert_eq!(resolved.title.as_deref(), Some("Cached Title"));
         assert_eq!(resolved.artist.as_deref(), Some("Cached Artist"));
-        // Fresh content_hash would see the new bytes — proves we skipped open
-        // for hashing; stored title would be wiped by a real probe of this
-        // non-audio payload, so keeping it proves tags were not re-probed.
         let fresh = funkot_core::cache::content_hash(&path).unwrap();
         assert_ne!(resolved.hash, fresh);
         assert_eq!(index[&key].title.as_deref(), Some("Cached Title"));
     }
 
-    /// Tiny PCM WAV (no tags) so `probe_audio_tags` succeeds with both None.
     fn write_silent_wav(path: &Path, fill: u8) {
         let sample_rate = 8_000u32;
         let channels = 1u16;
@@ -2286,7 +2009,7 @@ mod tests {
         buf.extend_from_slice(b"WAVE");
         buf.extend_from_slice(b"fmt ");
         buf.extend_from_slice(&16u32.to_le_bytes());
-        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&1u16.to_le_bytes());
         buf.extend_from_slice(&channels.to_le_bytes());
         buf.extend_from_slice(&sample_rate.to_le_bytes());
         let byte_rate = sample_rate * u32::from(channels) * (u32::from(bits) / 8);
@@ -2296,12 +2019,10 @@ mod tests {
         buf.extend_from_slice(&bits.to_le_bytes());
         buf.extend_from_slice(b"data");
         buf.extend_from_slice(&data_size.to_le_bytes());
-        buf.extend(std::iter::repeat(fill).take(data_size as usize));
+        buf.extend(std::iter::repeat_n(fill, data_size as usize));
         fs::write(path, buf).unwrap();
     }
 
-    /// Pre-tags index entry: fingerprint hit still skips content_hash, probes
-    /// tags once, and upgrades the entry to `tags_cached`.
     #[test]
     fn resolve_library_upgrades_old_entry_tags_without_rehash() {
         let dir = TempDir::new("hash-index-tags-upgrade");
@@ -2345,14 +2066,10 @@ mod tests {
         let entry = &index[&key];
         assert!(entry.tags_cached);
         assert_eq!(entry.hash, "kept-hash");
-        // Tagless WAV: both None is still a successful probe.
         assert!(entry.title.is_none());
         assert!(entry.artist.is_none());
     }
 
-    /// `resolve_content_hash` miss must not wipe a prior tags-cached entry's
-    /// fields only when fingerprint still hits — and on miss inserts
-    /// tags_cached: false without inventing tags.
     #[test]
     fn resolve_content_hash_miss_inserts_without_tags() {
         let dir = TempDir::new("hash-index-hash-only-miss");
@@ -2369,7 +2086,6 @@ mod tests {
         assert!(entry.artist.is_none());
     }
 
-    /// Fingerprint hit on `resolve_content_hash` must leave tags fields alone.
     #[test]
     fn resolve_content_hash_hit_preserves_tags() {
         let dir = TempDir::new("hash-index-hash-preserves-tags");
@@ -2410,7 +2126,10 @@ mod tests {
 
         let mut queue: VecDeque<PathBuf> = VecDeque::new();
         queue.push_back(PathBuf::from("/music/a.flac"));
-        save_queue(&old.0, &queue).unwrap();
+        fs::write(
+            old.0.join(QUEUE_FILE),
+            serde_json::to_vec_pretty(&queue).unwrap(),
+        ).unwrap();
         let mut o = Overrides::new();
         o.insert(
             "aaa".into(),
@@ -2440,7 +2159,6 @@ mod tests {
         assert!(!old.0.join(FLAGS_FILE).exists());
     }
 
-    /// The whole point is that this runs on every launch.
     #[test]
     fn migrate_with_nothing_to_move_is_a_no_op() {
         let old = TempDir::new("migrate-empty-old");
@@ -2451,7 +2169,6 @@ mod tests {
         assert!(load_flags(&new.0).is_empty());
     }
 
-    /// A leftover in the old location must never clobber the live file.
     #[test]
     fn migrate_keeps_the_destination_when_both_exist() {
         let old = TempDir::new("migrate-both-old");
@@ -2469,7 +2186,6 @@ mod tests {
         assert_eq!(load_queue(&new.0).unwrap(), vec![PathBuf::from("/music/live.flac")]);
     }
 
-    /// `data_dir == cache_dir` would otherwise rename a file onto itself.
     #[test]
     fn migrate_from_the_same_directory_leaves_the_file_alone() {
         let dir = TempDir::new("migrate-same");
@@ -2683,8 +2399,6 @@ mod tests {
             log.iter().map(|e| e.at_ms).collect::<Vec<_>>(),
             vec![100, 200, 300],
         );
-        // The same track twice is two entries -- the thing `history.json`
-        // cannot express.
         assert_eq!(log[0].hash, "a");
         assert_eq!(log[2].hash, "a");
         assert_eq!(log[0].origin, Some(QueueOrigin::Manual));
@@ -2704,7 +2418,6 @@ mod tests {
 
     #[test]
     fn play_log_survives_a_truncated_final_line() {
-        // The crash-mid-append case: everything written before it stays.
         let log = parse_play_log(b"{\"at_ms\":1,\"hash\":\"a\"}\n{\"at_ms\":2,\"ha");
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].at_ms, 1);
@@ -2783,7 +2496,6 @@ mod tests {
         assert_eq!(view.log[0].origin.as_deref(), Some("automatic"));
         assert_eq!(view.log[1].origin, None);
         assert!(!view.log[0].missing);
-        // Aggregate: one row per track, most recently heard first.
         assert_eq!(
             view.tracks
                 .iter()
@@ -2809,7 +2521,6 @@ mod tests {
         let view = build_play_history(&log, &history, &HashIndex::new(), 2);
         assert_eq!(view.log.len(), 2);
         assert_eq!(view.log_total, 3);
-        // The aggregate is one row per track already, so the limit leaves it alone.
         assert_eq!(view.tracks.len(), 2);
     }
 
@@ -2843,8 +2554,6 @@ mod tests {
 
     #[test]
     fn build_play_history_picks_the_lowest_path_for_a_shared_hash() {
-        // Two identical files share a content hash; the answer must not depend
-        // on map iteration order.
         let log = vec![play(1, "same", None)];
         let mut index = HashIndex::new();
         let (path, entry) = indexed("/music/z.m4a", "same", Some("Z"));
@@ -2884,7 +2593,6 @@ mod tests {
         }
     }
 
-    /// Outgoing and incoming of the same pair are separate parent rows.
     #[test]
     fn aggregate_splits_outgoing_and_incoming() {
         let mut flags = Flags::new();
@@ -2898,7 +2606,7 @@ mod tests {
         assert_eq!(rows[0].role, ROLE_OUTGOING);
         assert_eq!(rows[0].track_hash, "aaa");
         assert_eq!(rows[0].title, "Alpha");
-        assert!(rows[0].low_confidence); // outro
+        assert!(rows[0].low_confidence);
         assert_eq!(rows[0].partners.len(), 1);
         assert_eq!(rows[0].partners[0].track_hash, "bbb");
         assert_eq!(
@@ -2914,12 +2622,11 @@ mod tests {
         assert_eq!(rows[1].role, ROLE_INCOMING);
         assert_eq!(rows[1].track_hash, "bbb");
         assert_eq!(rows[1].title, "Beta");
-        assert!(rows[1].low_confidence); // intro
+        assert!(rows[1].low_confidence);
         assert_eq!(rows[1].partners[0].track_hash, "aaa");
         assert!(rows[1].analyzed);
     }
 
-    /// Multiple partners for one track×role sum into one parent count.
     #[test]
     fn aggregate_sums_counts_across_partners() {
         let mut flags = Flags::new();
@@ -2943,8 +2650,6 @@ mod tests {
         assert_eq!(out.partners[1].count, 2);
     }
 
-    /// Parent sort: count desc → outgoing before incoming → title asc.
-    /// `last_flagged_ms` must not affect order.
     #[test]
     fn aggregate_sorts_by_count_role_title() {
         let mut flags = Flags::new();
@@ -2971,8 +2676,6 @@ mod tests {
         meta_map.insert("eee".into(), meta("Epsilon", "", false, false));
 
         let rows = aggregate_flags(&flags, &meta_map, &Dismissed::new());
-        // count=3: ccc outgoing, ddd incoming
-        // count=1: aaa outgoing, bbb outgoing (+incoming from aaa), eee incoming, …
         assert_eq!(rows[0].track_hash, "ccc");
         assert_eq!(rows[0].role, ROLE_OUTGOING);
         assert_eq!(rows[0].count, 3);
@@ -2980,7 +2683,6 @@ mod tests {
         assert_eq!(rows[1].role, ROLE_INCOMING);
         assert_eq!(rows[1].count, 3);
 
-        // Among count=1 outgoing: Alpha before Beta (title asc); outgoing before incoming.
         let count1: Vec<_> = rows.iter().filter(|r| r.count == 1).collect();
         let outgoings: Vec<_> = count1
             .iter()
@@ -3014,10 +2716,8 @@ mod tests {
             .find(|r| r.track_hash == "zzz")
             .expect("missing incoming");
         assert!(missing.missing);
-        // No title: `missing` is the signal, and the UI's catalogue owns the
-        // stand-in wording (see MISSING_TITLE).
         assert_eq!(missing.title, "");
-        assert!(!missing.low_confidence); // never ⚠ on missing
+        assert!(!missing.low_confidence);
         assert_eq!(missing.role, ROLE_INCOMING);
         assert!(!missing.analyzed);
         assert_eq!(missing.path, None);
@@ -3040,7 +2740,6 @@ mod tests {
         assert_eq!(out.partners[0].path, None);
     }
 
-    /// Dismissing one side of a pair hides only that row; flags stay intact.
     #[test]
     fn aggregate_hides_dismissed_row_only() {
         let mut flags = Flags::new();
@@ -3100,7 +2799,6 @@ mod tests {
         assert!(load_dismissed(&dir.0).is_empty());
     }
 
-    /// Partners: count desc, then title asc.
     #[test]
     fn aggregate_sorts_partners_by_count_then_title() {
         let mut flags = Flags::new();
@@ -3138,18 +2836,22 @@ mod tests {
         let file = fs::File::open(path).unwrap();
         let mut archive = zip::ZipArchive::new(file).unwrap();
         let mut entry = archive.by_name(name).unwrap();
+        assert_eq!(
+            entry.compression(),
+            zip::CompressionMethod::Stored,
+            "{name}"
+        );
         let mut buf = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut buf).unwrap();
         buf
     }
 
-    /// Present files are stored under exact entry names; missing ones become `{}`.
     #[test]
     fn feedback_zip_stores_files_and_empty_object_fallback() {
         let dir = TempDir::new("feedback-zip");
         let library = br#"{"aaa":{"intro_bars":16}}"#;
         fs::write(dir.0.join(LIBRARY_FILE), library).unwrap();
-        // flags.json deliberately absent → `{}`
+        fs::write(dir.0.join("playlists.json"), br#"{"name":"private set","path":"private/music.wav"}"#).unwrap();
 
         let meta = FeedbackMeta {
             version_name: "0.1.0".into(),
@@ -3164,8 +2866,9 @@ mod tests {
 
         {
             let file = fs::File::open(&dest).unwrap();
-            let archive = zip::ZipArchive::new(file).unwrap();
+            let mut archive = zip::ZipArchive::new(file).unwrap();
             assert_eq!(archive.len(), 3);
+            assert!(archive.by_name("playlists.json").is_err());
         }
         assert_eq!(read_zip_entry(&dest, LIBRARY_FILE), library);
         assert_eq!(read_zip_entry(&dest, FLAGS_FILE), b"{}");
@@ -3175,7 +2878,6 @@ mod tests {
         assert!(!read_zip_entry(&dest, META_FILE)
             .windows(b"nickname".len())
             .any(|w| w == b"nickname"));
-        // Originals stay put (flags was never created).
         assert_eq!(fs::read(dir.0.join(LIBRARY_FILE)).unwrap(), library);
         assert!(!dir.0.join(FLAGS_FILE).exists());
         assert!(!dir.0.join(QUEUE_FILE).exists());
@@ -3228,7 +2930,10 @@ mod tests {
             br#"{"in_flight":["/music/active.flac"],"paused":false}"#,
         )
         .unwrap();
-        assert_eq!(load_session(&dir.0).in_flight, vec![qi("/music/active.flac")]);
+        let loaded = load_session(&dir.0).in_flight;
+        assert_eq!(loaded, vec![PathBuf::from("/music/active.flac")]);
+        assert_eq!(loaded[0].origin, QueueOrigin::Manual);
+        assert!(!loaded[0].entry_id.is_empty());
     }
 
     #[test]
@@ -3239,16 +2944,14 @@ mod tests {
             paused: false,
         };
         save_session(&dir.0, &session).unwrap();
-        let restored = restored_pending(&session.in_flight, &[], |_| true);
+        let restored = restored_pending(&session.in_flight, &[]);
         save_restored_queue_and_clear_session(&dir.0, &VecDeque::from(restored)).unwrap();
 
-        // Listener clears the preloaded row before pressing Start.
         save_queue(&dir.0, &VecDeque::<QueueItem>::new()).unwrap();
 
         let at_start = restored_pending(
             &load_session(&dir.0).in_flight,
             &load_queue(&dir.0).unwrap(),
-            |_| true,
         );
         assert!(at_start.is_empty());
     }
@@ -3319,10 +3022,6 @@ mod tests {
         assert_eq!(load_settings(&dir.0).locale.as_deref(), Some("id"));
     }
 
-    /// A settings file written before this key existed must stay `None`, not
-    /// pick up a language: `None` is what makes the UI follow the platform
-    /// locale, and stamping one in would silently freeze the language for
-    /// every existing install.
     #[test]
     fn settings_old_json_without_locale_stays_unset() {
         let dir = TempDir::new("settings-legacy-locale");
@@ -3385,6 +3084,7 @@ mod tests {
         assert_eq!(load_settings(&dir.0), Settings::default());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_round_trip() {
         let dir = TempDir::new("window-roundtrip");
@@ -3393,6 +3093,7 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), Some(frame));
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_round_trip_maximized() {
         let dir = TempDir::new("window-maximized");
@@ -3401,12 +3102,14 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), Some(frame));
     }
 
+    #[cfg(desktop)]
     #[test]
     fn missing_window_file_is_none() {
         let dir = TempDir::new("window-missing");
         assert_eq!(load_window_frame(&dir.0), None);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn corrupt_window_file_is_none_not_a_panic() {
         let dir = TempDir::new("window-corrupt");
@@ -3414,6 +3117,7 @@ mod tests {
         assert_eq!(load_window_frame(&dir.0), None);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_json_without_maximized_defaults_false() {
         let dir = TempDir::new("window-legacy");
@@ -3428,6 +3132,7 @@ mod tests {
         assert!(!loaded.maximized);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_rejects_too_small() {
         assert!(WindowFrame::new(199.0, 760.0, false).is_none());
@@ -3435,12 +3140,14 @@ mod tests {
         assert!(WindowFrame::new(0.0, 760.0, false).is_none());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_rejects_non_finite() {
         assert!(WindowFrame::new(f64::NAN, 760.0, false).is_none());
         assert!(WindowFrame::new(1024.0, f64::INFINITY, false).is_none());
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_clamps_oversized_on_new() {
         let frame = WindowFrame::new(20_000.0, 760.0, false).unwrap();
@@ -3448,6 +3155,7 @@ mod tests {
         assert_eq!(frame.height, 760.0);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn window_frame_clamp_to_monitor() {
         let frame = WindowFrame::new(2000.0, 1200.0, true).unwrap();
@@ -3471,9 +3179,8 @@ mod tests {
         save_overrides(&dir.0, &o).unwrap();
         let loaded = load_overrides(&dir.0);
         assert_eq!(loaded["hash"].funkot, Some(false));
-        assert_eq!(
-            effective_is_funkot(true, loaded["hash"].funkot),
-            false
+        assert!(
+            !effective_is_funkot(true, loaded["hash"].funkot)
         );
         assert!(effective_is_funkot(true, None));
     }
@@ -3482,7 +3189,7 @@ mod tests {
     fn restored_pending_puts_in_flight_before_saved_queue() {
         let in_flight = vec![qi("/music/active.flac")];
         let saved = vec![qi("/music/next.flac")];
-        let restored = restored_pending(&in_flight, &saved, |_| true);
+        let restored = restored_pending(&in_flight, &saved);
         assert_eq!(
             restored,
             vec![
@@ -3492,17 +3199,11 @@ mod tests {
         );
     }
 
-    /// A path saved on both sides (the `on_pending_consumed` /
-    /// `on_reserved` ordering race) must only appear once, at the
-    /// `in_flight` position.
     #[test]
     fn restored_pending_dedupes_keeping_first_occurrence() {
         let in_flight = vec![qi("/music/a.flac")];
-        let saved = vec![
-            qi("/music/a.flac"),
-            qi("/music/b.flac"),
-        ];
-        let restored = restored_pending(&in_flight, &saved, |_| true);
+        let saved = vec![in_flight[0].clone(), qi("/music/b.flac")];
+        let restored = restored_pending(&in_flight, &saved);
         assert_eq!(
             restored,
             vec![
@@ -3513,21 +3214,16 @@ mod tests {
     }
 
     #[test]
-    fn restored_pending_drops_paths_that_no_longer_exist() {
-        let in_flight = vec![
-            qi("/music/gone.flac"),
-            qi("/music/still-here.flac"),
-        ];
+    fn restored_pending_keeps_missing_paths_until_user_deletes_them() {
+        let in_flight = vec![qi("/music/gone.flac"), qi("/music/still-here.flac")];
         let saved = vec![qi("/music/also-gone.flac")];
-        let restored = restored_pending(&in_flight, &saved, |p| {
-            p == Path::new("/music/still-here.flac")
-        });
-        assert_eq!(restored, vec![PathBuf::from("/music/still-here.flac")]);
+        assert_eq!(restored_pending(&in_flight, &saved),
+            vec![in_flight[0].clone(), in_flight[1].clone(), saved[0].clone()]);
     }
 
     #[test]
     fn restored_pending_both_empty_is_empty() {
-        assert!(restored_pending(&[], &[], |_| true).is_empty());
+        assert!(restored_pending(&[], &[]).is_empty());
     }
 
     #[test]
@@ -3535,13 +3231,13 @@ mod tests {
         let in_flight = vec![ai("active"), ai("reserved-auto")];
         let saved = vec![qi("manual-1"), ai("auto-2"), qi("manual-2")];
         assert_eq!(
-            restored_pending(&in_flight, &saved, |_| true),
+            restored_pending(&in_flight, &saved),
             vec![
-                ai("active"),
-                qi("manual-1"),
-                qi("manual-2"),
-                ai("reserved-auto"),
-                ai("auto-2"),
+                in_flight[0].clone(),
+                saved[0].clone(),
+                saved[2].clone(),
+                in_flight[1].clone(),
+                saved[1].clone(),
             ]
         );
     }
@@ -3550,18 +3246,60 @@ mod tests {
     fn restored_pending_without_active_partitions_all_saved_items() {
         let saved = vec![ai("auto-1"), qi("manual"), ai("auto-2")];
         assert_eq!(
-            restored_pending(&[], &saved, |_| true),
-            vec![qi("manual"), ai("auto-1"), ai("auto-2")]
+            restored_pending(&[], &saved),
+            vec![saved[1].clone(), saved[0].clone(), saved[2].clone()]
         );
     }
 
     #[test]
     fn restored_pending_preserves_same_path_with_different_origins() {
         let path = "/music/same.flac";
+        let automatic = ai(path);
+        let manual = qi(path);
         assert_eq!(
-            restored_pending(&[ai(path)], &[qi(path)], |_| true),
-            vec![ai(path), qi(path)]
+            restored_pending(std::slice::from_ref(&automatic), std::slice::from_ref(&manual)),
+            vec![automatic, manual]
         );
+    }
+
+    #[test]
+    fn restart_preserves_duplicate_occurrences_and_merges_same_id_overlap_once() {
+        let dir = TempDir::new("restart-occurrence-ids");
+        let first = qi("/music/same.flac");
+        let second = qi("/music/same.flac");
+        assert_ne!(first.entry_id, second.entry_id);
+        let session = Session { in_flight: vec![first.clone(), second.clone()], paused: false };
+        let pending = VecDeque::from([first.clone(), second.clone()]);
+        save_session(&dir.0, &session).unwrap();
+        save_queue(&dir.0, &pending).unwrap();
+        let restored = restored_pending(&load_session(&dir.0).in_flight, &load_queue(&dir.0).unwrap());
+        assert_eq!(restored, vec![first.clone(), second.clone()]);
+        save_restored_queue_and_clear_session(&dir.0, &VecDeque::from(restored)).unwrap();
+        assert!(load_session(&dir.0).in_flight.is_empty());
+        assert_eq!(load_queue(&dir.0).unwrap(), vec![first, second]);
+    }
+
+    #[test]
+    fn legacy_overlap_preserves_ambiguous_same_path_occurrences() {
+        let dir = TempDir::new("legacy-overlap");
+        fs::write(dir.0.join(QUEUE_FILE), br#"[{"path":"same","origin":"manual"},"same"]"#).unwrap();
+        fs::write(dir.0.join(SESSION_FILE), br#"{"in_flight":["same"],"paused":false}"#).unwrap();
+        let restored = restored_pending(&load_session(&dir.0).in_flight, &load_queue(&dir.0).unwrap());
+        assert_eq!(restored.len(), 3);
+        assert!(restored.iter().all(|item| item.path == Path::new("same") && item.origin == QueueOrigin::Manual));
+        assert_eq!(restored.iter().map(|item| &item.entry_id).collect::<std::collections::HashSet<_>>().len(), 3);
+    }
+
+    #[test]
+    fn restore_and_revoke_use_id_even_if_occurrence_metadata_changed() {
+        let active = qi("old-path");
+        let mut saved = active.clone();
+        saved.path = PathBuf::from("new-path");
+        saved.origin = QueueOrigin::Automatic;
+        assert_eq!(restored_pending(std::slice::from_ref(&active), std::slice::from_ref(&saved)), vec![active.clone()]);
+        let mut in_flight = vec![active];
+        retire_revoked(&mut in_flight, &saved);
+        assert!(in_flight.is_empty());
     }
 
     #[test]
@@ -3577,8 +3315,6 @@ mod tests {
         );
     }
 
-    /// Resuming after the last track in the folder wraps back to the start,
-    /// same as `HostSource::next`'s own wrap-around.
     #[test]
     fn restored_folder_pos_wraps_after_the_last_track() {
         let tracks = vec![
@@ -3610,16 +3346,16 @@ mod tests {
         assert_eq!(restored_folder_pos(&tracks, None), 0);
     }
 
-    /// The duplicate case `retire_revoked` exists for: the actively-playing
-    /// entry at index `0` must survive, only the later reservation goes.
     #[test]
-    fn retire_revoked_removes_the_last_match_not_the_first() {
+    fn retire_revoked_removes_exact_id_among_duplicate_paths() {
         let mut in_flight = vec![
             qi("/music/x.flac"),
             qi("/music/x.flac"),
         ];
-        retire_revoked(&mut in_flight, &qi("/music/x.flac"));
-        assert_eq!(in_flight, vec![PathBuf::from("/music/x.flac")]);
+        let active = in_flight[0].clone();
+        let revoked = in_flight[1].clone();
+        retire_revoked(&mut in_flight, &revoked);
+        assert_eq!(in_flight, vec![active]);
     }
 
     #[test]
@@ -3638,31 +3374,43 @@ mod tests {
     #[test]
     fn retire_revoked_on_empty_in_flight_is_a_noop() {
         let mut in_flight: Vec<QueueItem> = Vec::new();
-        retire_revoked(&mut in_flight, &qi("/music/a.flac"));
+        let revoked = qi("/music/a.flac");
+        retire_revoked(&mut in_flight, &revoked);
         assert!(in_flight.is_empty());
     }
 
     #[test]
     fn retire_revoked_with_one_matching_element_empties_it() {
         let mut in_flight = vec![qi("/music/a.flac")];
-        retire_revoked(&mut in_flight, &qi("/music/a.flac"));
+        let revoked = in_flight[0].clone();
+        retire_revoked(&mut in_flight, &revoked);
         assert!(in_flight.is_empty());
     }
 
 
     #[test]
-    fn retire_transition_advances_same_path_to_the_incoming_origin() {
-        let path = Path::new("/music/same.flac");
-        let mut in_flight = vec![ai("/music/same.flac"), qi("/music/same.flac")];
-        assert_eq!(retire_transition(&mut in_flight, path, path), Some(1));
-        assert_eq!(in_flight, vec![qi("/music/same.flac")]);
-        // The incoming item is at index 0, which is what the caller reads the
-        // play-log origin off while it still holds the session lock.
-        assert_eq!(in_flight[0].origin, QueueOrigin::Manual);
-        assert_eq!(
-            restored_pending(&in_flight, &[], |_| true),
-            vec![qi("/music/same.flac")]
+    fn played_duplicate_paths_do_not_return_from_session_after_restart() {
+        let dir = TempDir::new("session-played-duplicate-paths");
+        let first = qi("/music/a.flac");
+        let second = qi("/music/a.flac");
+        let later = qi("/music/b.flac");
+        let queue = crate::queue::new_shared_queue();
+        crate::queue::replace_pending(&queue, vec![first.clone(), second.clone(), later.clone()]);
+        let mut session = Session {
+            in_flight: vec![first.clone(), second.clone(), later.clone()],
+            paused: false,
+        };
+        for played in [&first, &second] {
+            assert!(crate::queue::mark_started(&queue, played));
+            retire_revoked(&mut session.in_flight, played);
+            save_queue(&dir.0, &VecDeque::from(crate::queue::pending_snapshot(&queue))).unwrap();
+            save_session(&dir.0, &session).unwrap();
+        }
+        let restored = restored_pending(
+            &load_session(&dir.0).in_flight,
+            &load_queue(&dir.0).unwrap(),
         );
+        assert_eq!(restored, vec![later]);
     }
 
     #[test]
@@ -3748,8 +3496,6 @@ mod tests {
         );
     }
 
-    /// Empty Loaded index + baseline done, then a later path is stamped; a
-    /// pre-existing None stays None.
     #[test]
     fn empty_baseline_then_new_path_is_stamped() {
         let dir = TempDir::new("arrivals-empty-baseline");
@@ -3804,8 +3550,6 @@ mod tests {
         );
     }
 
-    /// Incomplete recovery must not save; a later complete baseline must not
-    /// stamp paths that were already in the (unsaved) reconstructed index as NEW.
     #[test]
     fn incomplete_recovery_skips_save_and_complete_does_not_false_stamp() {
         let plan = arrivals_commit_plan(ArrivalsKind::Recovery, false);
@@ -3829,11 +3573,9 @@ mod tests {
                 added_order: None,
             },
         );
-        // Incomplete: do not save. Next complete recovery applies baseline markers.
         let scan_keys: BTreeSet<String> = ["/music/existing.flac".into()].into_iter().collect();
         apply_baseline_markers(&mut index, &scan_keys);
         let original_keys = scan_keys.clone();
-        // Normal would stamp only keys absent from original_keys — existing stays None.
         stamp_new_paths(&mut index, &original_keys, "2026-08-30T00:00:00Z");
         assert!(index["/music/existing.flac"].first_seen.is_none());
     }
@@ -3941,7 +3683,6 @@ mod tests {
                 added_order: Some(3),
             },
         );
-        // Bump mtime → miss → same content hash.
         let later = std::time::SystemTime::UNIX_EPOCH
             + std::time::Duration::from_millis(mtime_ms + 5_000);
         fs::File::options()
@@ -4036,7 +3777,7 @@ mod tests {
         let result = write_atomic_with(
             &dest,
             b"{}",
-            |_tmp, _b| Err(io::Error::new(io::ErrorKind::Other, "write fail")),
+            |_tmp, _b| Err(io::Error::other("write fail")),
             |_from, _to| Ok(()),
             |tmp| {
                 let _ = fs::remove_file(tmp);
@@ -4064,7 +3805,7 @@ mod tests {
             &dest,
             b"{}",
             |tmp, b| fs::write(tmp, b),
-            |_from, _to| Err(io::Error::new(io::ErrorKind::Other, "rename fail")),
+            |_from, _to| Err(io::Error::other("rename fail")),
             |tmp| {
                 let _ = fs::remove_file(tmp);
             },
@@ -4097,7 +3838,6 @@ mod tests {
             labeling_mode: true,
             ..Default::default()
         };
-        // Concurrent readers during rename must not fall to defaults via corrupt JSON.
         let dir_path = dir.0.clone();
         let old_r = old.clone();
         let new_r = new.clone();
@@ -4285,6 +4025,45 @@ mod metadata_migration_tests {
     use std::cell::Cell;
 
     #[test]
+    fn current_cached_release_metadata_resolves_without_reading_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.wav");
+        fs::write(&path, b"cached release metadata must not reopen this source").unwrap();
+        let mut index = HashIndex::new();
+        let hash = resolve_content_hash(&path, &mut index).unwrap();
+        let key = path.to_string_lossy().into_owned();
+        let entry = index.get_mut(&key).unwrap();
+        entry.metadata_version = METADATA_VERSION;
+        entry.tags_cached = true;
+        entry.title = Some("Cached title".into());
+        entry.artist = Some("Cached artist".into());
+        entry.first_seen = Some("2024-01-01T00:00:00Z".into());
+        entry.added_order = Some(7);
+        entry.embedded_metadata = Some(crate::audio_metadata::Metadata {
+            year_candidates: vec![crate::audio_metadata::YearCandidate {
+                raw_key: "TDRL".into(), raw_value: "2024".into(),
+                semantic: crate::audio_metadata::YearSemantic::Release, rank: 0,
+            }],
+            ..Default::default()
+        });
+        let identity = (entry.hash.clone(), entry.first_seen.clone(), entry.added_order);
+
+        let resolved = resolve_library_file_with(
+            &path,
+            &mut index,
+            |_| -> Result<String, String> { panic!("cached source was rehashed") },
+            |_| -> Result<crate::audio_metadata::Metadata, String> { panic!("cached source was reprobed") },
+        ).unwrap();
+
+        assert_eq!(resolved.hash, hash);
+        assert_eq!(resolved.title.as_deref(), Some("Cached title"));
+        assert_eq!((index[&key].hash.clone(), index[&key].first_seen.clone(), index[&key].added_order), identity);
+        let candidates = &index[&key].embedded_metadata.as_ref().unwrap().year_candidates;
+        assert!(matches!(crate::audio_metadata::resolve_year(candidates, 2026),
+            crate::audio_metadata::YearResolution::Ready { year: 2024, .. }));
+    }
+
+    #[test]
     fn legacy_cached_tags_probe_once_without_rehash_or_new_arrival() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("synthetic.wav");
@@ -4295,7 +4074,7 @@ mod metadata_migration_tests {
         let hash = resolve_content_hash(&path, &mut index).unwrap();
         let key = path.to_string_lossy().into_owned();
         let entry = index.get_mut(&key).unwrap();
-        entry.tags_cached = true; // Old title/artist cache must still migrate.
+        entry.tags_cached = true;
         entry.first_seen = Some("2024-01-01T00:00:00Z".into());
         entry.added_order = Some(7);
         let hashes = Cell::new(0); let probes = Cell::new(0);

@@ -1,26 +1,33 @@
 {
   "name": "funkot-player",
-  "version": "0.7.2",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:ui": "vite --open /tests/ui/",
+    "dev:usb": "node scripts/android-usb.mjs",
+    "build:android:usb": "sh scripts/build-android-usb.sh",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --test src/lib/arrivals.test.mjs src/lib/library-empty.test.mjs src/lib/library-sort.test.mjs src/lib/locale.test.mjs src/lib/play-history.test.mjs src/lib/selection.test.mjs src/lib/track-menu.test.mjs src/lib/tauri.test.mjs src/lib/history-confirm.test.mjs src/lib/track-tags-client.test.mjs src/lib/tag-edit.test.mjs src/lib/tag-filter.test.mjs",
+    "test": "node --test src/lib/up-next.test.mjs src/lib/list-window.test.mjs src/lib/theme.test.mjs src/lib/density.test.mjs src/lib/arrivals.test.mjs src/lib/library-empty.test.mjs src/lib/library-sort.test.mjs src/lib/observation-policy.test.mjs src/lib/row-marks.test.mjs src/lib/locale.test.mjs src/lib/play-history.test.mjs src/lib/selection.test.mjs src/lib/track-menu.test.mjs src/lib/tauri.test.mjs src/lib/history-confirm.test.mjs src/lib/track-tags-client.test.mjs src/lib/tag-edit.test.mjs src/lib/tag-filter.test.mjs src/lib/search-query.test.mjs src/lib/transportMode.test.mjs scripts/audio-anomaly-comparison.test.cjs scripts/audio-anomaly-detector.test.cjs scripts/verified-capture.test.cjs scripts/verified-navigation-control.test.cjs scripts/verified-player-build.test.cjs scripts/verified-replay.test.cjs scripts/verified-recorder.test.cjs scripts/verified-live-comparison.test.cjs scripts/verified-cycle-control.test.cjs scripts/verified-cycle-replay.test.cjs scripts/verified-cycle-state.test.cjs scripts/windows-route-observer.test.cjs",
     "tauri": "tauri",
     "ui:capture": "playwright test"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2"
+    "@fontsource/dela-gothic-one": "5.3.1",
+    "@fontsource/zen-kaku-gothic-new": "5.3.2",
+    "@tauri-apps/api": "~2.13.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "@sveltejs/vite-plugin-svelte": "^5",
-    "@tauri-apps/cli": "^2",
+    "@axe-core/playwright": "4.13.0",
+    "@playwright/test": "1.66.0",
+    "@sveltejs/vite-plugin-svelte": "^7",
+    "@tauri-apps/cli": "~2.13.1",
+    "esbuild": "^0.28.2",
     "svelte": "^5",
     "svelte-check": "^4",
     "typescript": "^5",
-    "vite": "^6"
+    "vite": "^8"
   }
 }

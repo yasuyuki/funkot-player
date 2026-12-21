@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Funkot",
-  "version": "0.7.2",
+  "version": "1.0.0",
   "identifier": "jp.hatsuboshi.funkotplayer",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -15,7 +15,8 @@
       {
         "title": "Funkot",
         "width": 1024,
-        "height": 760
+        "height": 760,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SkiaGraphite"
       }
     ],
     "security": {
@@ -25,6 +26,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "iOS": {
+      "frameworks": ["AVFoundation", "AudioToolbox"]
+    },
     "android": {
       "minSdkVersion": 26
     }

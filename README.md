@@ -14,9 +14,10 @@ actively supported but is not deliberately broken either.
 - Keeps playing with the screen off; transport controls appear in the
   notification shade and on the lock screen
 - Scans new tracks in the background and shows progress
-- Reads embedded year/genre metadata and lets you edit and filter player-only
+- Reads the embedded year and genres, and lets you edit and filter player-only
   tags without changing music files: [track tag guide](docs/track-tags.md)
-- Lets you queue, reorder, and drop tracks; the queue survives a restart
+- Saves named playlists with reusable track order and a separate playback
+  position; the normal queue remains available when you switch back
 - Lets you correct intro / outro bar counts; corrections stick across
   re-analysis
 - Lets you share feedback (`library.json` / `flags.json` / `meta.json`) via
@@ -133,8 +134,9 @@ Some devices hide `Android/data` from MTP entirely; on those, sharing is the
 only route. Only the music shows up over MTP either way — queue, analysis
 cache, and your bar-count corrections stay on the phone.
 
-Bulk / resume-safe push from WSL over wireless adb (hundreds of tracks): see
-[docs/adb-music-transfer.md](docs/adb-music-transfer.md).
+To copy the tracks the PC app recognizes as Funkot to an Android player,
+over adb or USB file transfer, use
+[funkot-sync](https://github.com/yasuyuki/funkot-sync).
 
 ## Local companion integration (Windows)
 
@@ -158,6 +160,18 @@ control playback or automatically display anything in the companion app.
 - **次に再生** — the playback order, restored from the previous run at launch.
   Reorder with ↑↓, drop with ✕, and set the next track. Near a transition,
   some edits lock for a short window.
+  Choose a named playlist here to make every Library / History add button
+  append to that list; the destination stays visible on narrow screens too.
+  Playing a track removes it from the remaining view while keeping its saved
+  place. The list menu opens the full order, rename, duplicate, restart and
+  delete actions. Restart uses the saved order after the current track.
+  A finished playlist stops; adding more tracks waits for Play. Switching back
+  to the normal queue restores its pending tracks and automatic selection.
+  After reopening the app, Play resumes the previous current track from its
+  beginning. A save or busy error leaves the rejected edit unapplied.
+  **Save queue as playlist** copies the pending tracks, including prepared and
+  automatic tracks, without the current track or future automatic choices;
+  it leaves the normal queue and selected source in place.
 - **編集** — fix intro / outro bar counts on a transition that sounded wrong.
   Corrections are kept and re-applied after a fresh analysis.
 - **⋮ → 再スキャン** — pick up tracks added since the last scan.
@@ -177,6 +191,7 @@ control playback or automatically display anything in the companion app.
 ## For developers
 
 Setup: [docs/development-setup.md](docs/development-setup.md)
+Follow the [compatibility and data migration policy](docs/development-setup.md#compatibility-and-data-migration) when revising product contracts.
 
 Analysis and mixing come from
 [funkot-autodj](https://github.com/yasuyuki/funkot-autodj)'s `funkot-core`.
@@ -185,7 +200,7 @@ This repo is the player around it.
 ### Layout
 
 ```
-src-tauri/src/lib.rs   audio thread (cpal) + Tauri commands + JNI_OnLoad
+src-tauri/src/lib.rs   audio thread (cpal) + Tauri commands + Android JNI
 src-tauri/build.rs     16 KB page-alignment link flag for Android
 dist/index.html        the whole UI
 Dockerfile             Rust + Android NDK/SDK + Node
@@ -220,12 +235,44 @@ Everything runs in the container, so the host needs only Docker.
 ./dev.sh npx tauri android build --debug --target aarch64
 ```
 
+### USB hot reload on Android (arm64)
+
+Build once in the development container after installing npm dependencies.
+
+```sh
+./dev.sh npm run build:android:usb
+```
+
+Install the verified `Funkot-Dev.apk` from
+`src-tauri/gen/android/app/build/outputs/apk/universal/debug/` on one USB-connected
+device with debugging enabled. The build checks for application ID
+`jp.hatsuboshi.funkotplayer.dev` before naming the APK. The regular debug build
+uses the production ID.
+
+On the computer connected to the phone, run these commands from the player
+checkout with host npm dependencies and Android platform-tools installed.
+
+```sh
+adb -d install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/Funkot-Dev.apk
+npm run dev:usb
+```
+
+Funkot Dev has its own library, permissions and settings. The command starts
+Vite on 127.0.0.1, forwards port 1420 over USB for both HTTP and hot updates,
+and launches only Funkot Dev. Stop any other Vite server on that port first.
+Save CSS or Svelte edits to update the WebView. Rebuild and reinstall for
+native changes. Press Enter before unplugging to stop the development app
+and remove the forwarding rule. Use this APK only with a trusted development
+server. It expects a live server and has no offline UI.
+
+### Release
+
 Release (signed; needs `src-tauri/gen/android/keystore.properties` +
 `.secrets/upload-keystore.jks`, both gitignored):
 
 ```sh
 ./scripts/check-release-invariants.sh                 # see Invariant checks
-./dev.sh npx tauri android build --target aarch64
+./dev.sh npx tauri android build --apk --target aarch64
 # → src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
 
@@ -234,13 +281,24 @@ do not copy the keystore here. From this tree, write a Windows-side bundle;
 the owner builds and the APK comes back through a drop directory:
 
 ```sh
-./scripts/android-signed-release.sh prepare    # this tree
-# then the one-liner it prints, as the owner (sync + signed build + install)
-./scripts/android-signed-release.sh install    # if the phone was not on adb yet
+./scripts/android-signed-release.sh plan       # next=prepare|build|reuse
+./scripts/android-signed-release.sh prepare    # this tree, when plan says prepare
+# then the one-liner it prints, as the owner (sync + signed build + handoff)
+./scripts/android-signed-release.sh install [role]  # this tree, after the build: explicit, separately authorized update over USB
 ```
 
-Pairing is still a phone-in-hand step (`pair` / `connect` subcommands). The
-release key fingerprint is checked before `adb install -r`.
+The install runs from this tree, not as the owner: the owner only builds.
+This tree reaches the host adb, and the owner's user may be unable to
+start Windows programs from WSL.
+
+`plan` reads `FUNKOT_OWNER_PLAYER` or `owner.path` in the handoff directory.
+It does not fall back to `$HOME/Projects/funkot-player`. A drop whose
+`.identity` matches `p.meta` is `next=reuse`. Pairing is `apk.sh pair` as the
+owner, and only wireless debugging needs it.
+
+`install` reaches the device over USB through the host adb, as
+`install-apk.sh` does. The release key fingerprint is checked before
+`adb install -r`.
 
 ### Invariant checks
 
@@ -274,7 +332,7 @@ Release for the tag before publishing:
 
 1. Check out the `funkot-autodj-for-ui` commit in `funkot-core.commit` and run
    `./scripts/check-funkot-core-commit.sh`.
-2. `./dev.sh npx tauri android build --target aarch64`
+2. `./dev.sh npx tauri android build --apk --target aarch64`
 3. Upload `app-universal-release.apk` to the draft release for the tag.
    **Release notes (the GitHub Release body) are English**, even if the chat is
    Japanese. Partner Center listing copy stays Japanese.
@@ -283,39 +341,42 @@ Release for the tag before publishing:
 [docs/store-submission.md](docs/store-submission.md). First-time Partner Center
 setup (account, name reservation, Identity):
 [docs/store-first-submission.md](docs/store-first-submission.md). Packing details:
-[packaging/msix/README.md](packaging/msix/README.md). CI:
-[Windows MSIX](.github/workflows/windows-msix.yml) (`workflow_dispatch`) uploads
-an **unsigned** `.msix` artifact for Partner Center.
+[packaging/msix/README.md](packaging/msix/README.md). Pushing a `v*` tag runs
+[Windows Release](.github/workflows/windows-release.yml), which produces both
+the draft Release NSIS installer and the **unsigned** `funkot-player-windows-msix`
+artifact from a single build; [Windows MSIX](.github/workflows/windows-msix.yml)
+(`workflow_dispatch`) remains available for ad-hoc branch MSIX builds.
 
-**Windows NSIS (optional / not recommended for end users).** Tag push still
-runs [Windows Release](.github/workflows/windows-release.yml) and can attach an
+**Windows NSIS (optional / not recommended for end users).** Tag push runs
+[Windows Release](.github/workflows/windows-release.yml) and attaches the
 NSIS installer to a draft Release. It checks out the immutable SHA in
-`funkot-core.commit`. Unsigned NSIS is often blocked by Smart App Control.
+`funkot-core.commit` and enforces `toolchain.versions`. Unsigned NSIS is often
+blocked by Smart App Control.
 
 Review assets on the draft, then **Publish release** (Android). Submit MSIX via
 Partner Center separately.
 
-Install and run on a device over wireless debugging. Development uses two
-phones, one per role: `debug` and `release` are signed with different keys, so
-installing one over the other fails and forces a data-wiping `adb uninstall`.
+Install and run on a device over a USB cable. `debug` and `release` APKs are
+signed with different keys, so installing one over the other fails and forces a
+data-wiping `adb uninstall`. Each device therefore has a role, and a role takes
+one kind of APK.
 
-Devices are addressed by role, never by address. Which phone fills which role
+Devices are addressed by role, never by address. Which device fills which role
 is a property of your machine, so it is configured there rather than in this
-repository — see `adb-device`, which finds whatever IP and port wireless
-debugging is using today and verifies the device's serial before handing it
-back:
+repository — see `adb-device`. `install-apk.sh` takes the APK kind and, when
+the device's role is not named the same, the role; it finds the role's serial
+on the host adb's USB list (`adb.exe` under WSL, else `adb`;
+`$FUNKOT_HOST_ADB` overrides) and reads the serial back before installing:
 
 ```sh
-adb-device                                            # roles, and where they are
-ADDR=$(adb-device debug)
-ADB=1 ./dev.sh adb -s "$ADDR" logcat -s funkot
-./scripts/install-apk.sh debug                        # finds the phone itself
-./scripts/install-apk.sh release
+./scripts/install-apk.sh debug                        # debug APK on the debug device
+./scripts/install-apk.sh release                      # release APK on the release device
+./scripts/install-apk.sh release r4                   # release APK on another release-signed role
 ```
 
-`install-apk.sh` refuses to install unless the serial it finds matches the role
-you asked for. Pass an address only to override the search
-(`./scripts/install-apk.sh debug <ip>:<port>`, or `$FUNKOT_ADB_ADDR`).
+It refuses to install unless the serial it reads matches the role you asked
+for. Wireless debugging is used only when you name an address:
+`FUNKOT_ADB_ADDR=<ip:port> ./scripts/install-apk.sh debug`.
 
 Pairing is the one step that still needs the phone in your hand — the code and
 the pairing port are only on its Wireless debugging screen, and the pairing
@@ -339,8 +400,14 @@ phone. On WSL, `GUI=1` hands the container WSLg's X11 and PulseAudio sockets:
 ```sh
 ./dev.sh cargo build --manifest-path src-tauri/Cargo.toml --release
 cp <tracks> .desktop-data/Music/                      # created on first run
-GUI=1 ./dev.sh ./src-tauri/target/release/funkot-player
+GUI=1 ./dev.sh /cargo-target/release/funkot-player
 ```
+
+`./dev.sh` sets `CARGO_TARGET_DIR` to the shared Docker volume
+`funkot-player-cargo-target` (override with `FUNKOT_CARGO_TARGET`). The Linux
+binary lives at `/cargo-target/release/funkot-player` inside the container, not
+under `src-tauri/target`. Windows native builds still use
+`src-tauri\target\release`.
 
 - **Audio goes out through ALSA's pulse plugin**, not a sound card. cpal's Linux
   host is ALSA, the container has no device, and `/etc/asound.conf` in the image
@@ -365,14 +432,44 @@ GUI=1 ./dev.sh ./src-tauri/target/release/funkot-player
 - This is the Linux path. **Windows installers are built in CI** (see Shipping a
   GitHub Release). **macOS builds are still untried.**
 
-### Windows host smoke (WSL → native exe)
+### Windows host smoke (native checkout)
 
-Build/deploy to `C:\funkot-player-test`, then run with an AppData guard so the
-live profile is restored when the window closes:
+Use the Windows-native `funkot-player` checkout of the task (a `wl` slot), with
+the `funkot-autodj-for-ui` sibling at the revision in `funkot-core.commit`.
+Every slot shares one sibling in the slots directory. Create it once as a
+plain clone, not a worktree, so the engine's checkouts are unaffected:
 
-```sh
-./scripts/win-run.sh                         # build if needed, deploy
-./scripts/win-profile-guard.sh -Run -ReplaceBackup
+```powershell
+git clone --no-checkout https://github.com/yasuyuki/funkot-autodj.git ..\funkot-autodj-for-ui
+git -C ..\funkot-autodj-for-ui checkout --detach (Get-Content funkot-core.commit)
+```
+
+After a task changes `funkot-core.commit`, fetch in the sibling and check out
+the new SHA the same way. This product does not create or synchronize a
+Windows source mirror.
+
+Open PowerShell in that player checkout and build/deploy to
+`C:\funkot-player-test`:
+
+```powershell
+.\scripts\win-build.ps1
+```
+
+The build stays in this checkout's `src-tauri\target`. `-BuildOnly` stops
+there, and `-DeployOnly` deploys the last successful build only while its
+inputs and files are unchanged. The deploy refuses a destination whose
+executables it did not write, or that changed since it wrote them.
+
+The former `win-run.sh` synchronization entry has been removed: its fixed
+`C:\src` copies were outside the managed working set and could overwrite native
+Git metadata with a Linux worktree's `.git` file. Do not recreate those mirrors
+or rsync a source checkout onto a native Git checkout.
+
+In the same PowerShell and native checkout, the profile guard restores the live
+profile when the window closes:
+
+```powershell
+.\scripts\win-profile-guard.ps1 -Run -ReplaceBackup
 ```
 
 `-Run` backs up settings JSON + `Music\` + `funkot-cache\` to
@@ -421,10 +518,11 @@ the next `adb install -r` into `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
   positions can be read directly rather than eyeballed. Re-dump before each tap:
   rows shift when the progress line appears or disappears.
 - **Checking whether playback is paused: read the media session, not the audio
-  stream.** `toggle_pause` only flips a flag; the callback keeps handing AAudio
-  silence, so `dumpsys audio` reports the app's player as `state:started`
-  either way. `dumpsys media_session` is the one that moves —
-  `state=PLAYING(3)` vs `state=PAUSED(2)`.
+  stream.** Once the pause fade reaches silence, `audio_thread` calls
+  `stream.pause()` until resume or audition, though brief fade tails or
+  error-recovery opens may keep the stream started. `dumpsys media_session` is
+  the direct indicator that moves between `state=PLAYING(3)` and
+  `state=PAUSED(2)`.
 - **UI automation only works while the screen is awake.** Once it times out the
   fingerprint lock takes over and adb cannot clear it (`wm dismiss-keyguard` and
   `KEYCODE_WAKEUP` both fail, `dumpsys trust` stays `deviceLocked=1`). For
@@ -447,22 +545,14 @@ the next `adb install -r` into `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
 ### Android notes
 
-These were all found the hard way on a real device. Each one is commented at the
-place it matters, but they are easy to undo by accident:
+These were all found the hard way on a real device. Build/JNI/Proguard/import
+invariants (`minSdk >= 26`, no app-side ndk-context init, 16 KB alignment in `build.rs`,
+dev-profile `opt-level`, `-keep` rules, `LoaderContext` vs `find_class`,
+`MainActivity.onCreate` `savedInstanceState == null` guard, and
+`Import.hasInFlight()` ordering) are enforced by
+`./scripts/check-release-invariants.sh`; the remaining OS behavior notes below
+cannot be checked mechanically:
 
-- **minSdk is 26**, set in `src-tauri/tauri.conf.json`. `libaaudio.so`, which
-  cpal's Android backend links, first appears in the NDK sysroot at API 26.
-  Editing `gen/android/app/build.gradle.kts` instead does *not* work — the Tauri
-  CLI picks the linker from its own config value.
-- **`JNI_OnLoad` in `src/lib.rs` is load-bearing.** Tauri ships its own Kotlin
-  Activity rather than using `android-activity`, so nothing initialises
-  `ndk-context`; cpal calls `ndk_context::android_context()` while building a
-  stream and that *panics* rather than returning an error. Deleting `JNI_OnLoad`
-  makes playback die with "android context was not initialized".
-- **The 16 KB alignment flag comes from `build.rs`**, not from
-  `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS`, because the Tauri CLI fills
-  that variable and cargo lets an env var replace config rustflags instead of
-  merging. Without it Android 15+ shows a compatibility dialog at launch.
 - **The UI must respect safe-area insets.** Tauri draws edge-to-edge; a control
   at the top of the page ends up under the status bar and the system swallows
   the touch, so the app looks unresponsive rather than misdrawn.
@@ -493,23 +583,6 @@ place it matters, but they are easy to undo by accident:
   looked simply absent. Backing the notification with a `MediaSession` and
   `Notification.MediaStyle` is what moves it to the media area and the lock
   screen. Both use framework APIs, so neither costs a dependency.
-- **Never resolve an app class with `find_class` off the UI thread.** Commands
-  marked `#[tauri::command(async)]` run on Tauri's blocking thread pool, and a
-  thread JNI attaches on the fly gets the *system* classloader, which cannot see
-  `jp.hatsuboshi.funkotplayer.*`. `service_call` goes through
-  `Context.getClassLoader()` for this reason — and it has to be that instance
-  method, not the loader of the context object's class, which is
-  `android.app.Application`'s and therefore the boot loader. Getting this wrong
-  costs the notification, the foreground service and the MediaSession, while
-  leaving playback itself working, so it is easy to miss.
-- **A class Rust reaches over JNI needs a `-keep` rule in
-  `gen/android/app/proguard-rules.pro`,** with `{ *; }` rather than a narrower
-  member list. `load_class` and `call_static_method` take strings, so R8 sees no
-  reference and shrinks or renames the class away in release, where
-  `isMinifyEnabled` is true — while debug, where it is false, goes on working.
-  A missing rule for `Import` is what left share-sheet import dead in every
-  release build. `./scripts/check-release-invariants.sh` diffs the two lists;
-  see [Invariant checks](#invariant-checks).
 - The Tauri CLI must be a **project-local** npm install. A global one makes the
   generated Gradle task run `node tauri` and fail to resolve it.
 - **Share-sheet import keeps no in-process queue.** `Import.kt` stages a file
@@ -519,14 +592,6 @@ place it matters, but they are easy to undo by accident:
   file that finishes copying between a status check and the read, and it
   strands one permanently if the process dies before the read — the list does
   not survive a restart, but the file on disk does.
-- **`Import.hasInFlight()` must be read *before* that walk, never after.**
-  Read after, a copy that lands between the walk and the read reports
-  `in_flight: false`, so the frontend never looks again — and post-cold-start
-  the `visibilitychange` path does not fire either, so the share is lost.
-- **`MainActivity.onCreate` guards on `savedInstanceState == null`.** A
-  configuration change this Activity does not declare in `android:configChanges`
-  (a system font-size change is enough) re-runs `onCreate` with the same
-  `ACTION_SEND` intent, and without the guard the file is imported twice.
 - **A hand-fired `ACTION_SEND` needs the URI in `-d` as well as in the extra.**
   `ActivityManager` only grants read access to URIs it finds in the intent's
   data and `ClipData`; one that exists solely in `EXTRA_STREAM` gets no grant,

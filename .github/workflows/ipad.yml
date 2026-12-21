@@ -1,0 +1,65 @@
+name: iPad Simulator
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/ipad.yml
+      - tests/ios/**
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-sim, aarch64]
+    defaults:
+      run:
+        working-directory: funkot-player
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: funkot-player
+          persist-credentials: false
+      - id: versions
+        run: |
+          cat toolchain.versions >> "$GITHUB_OUTPUT"
+          echo "core=$(cat funkot-core.commit)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: yasuyuki/funkot-autodj
+          ref: ${{ steps.versions.outputs.core }}
+          path: funkot-autodj-for-ui
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+      - name: Prepare iOS project
+        run: |
+          rustup toolchain install "${{ steps.versions.outputs.rust }}" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup override set "${{ steps.versions.outputs.rust }}"
+          command -v xcodegen || brew install xcodegen
+          # Xcode launches Cargo outside src-tauri. Give bindgen Clang's simulator triple.
+          cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
+          mkdir -p "$cargo_home"
+          cat >> "$cargo_home/config.toml" <<'EOF'
+          [env]
+          BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim = "--target=arm64-apple-ios-simulator"
+          EOF
+          npm ci
+          npm run tauri -- ios init --ci
+      - name: Build unsigned app
+        run: npm run tauri -- ios build --debug --no-sign --target ${{ matrix.target }}
+      - name: Install and exercise the app on an iPad
+        if: matrix.target == 'aarch64-sim'
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -er '[.devices[] | .[] | select(.name | startswith("iPad"))][0].udid')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" src-tauri/gen/apple/build/arm64-sim/Funkot.app
+          cd tests/ios
+          xcodegen generate
+          xcodebuild test -project Smoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO

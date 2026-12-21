@@ -1,6 +1,12 @@
 import type { EffectiveTag, TrackRow, TrackTagState, TrackTagsSnapshot } from "./tauri";
 export type TagChoice = Pick<EffectiveTag, "key" | "kind" | "value">;
 
+/**
+ * The tag part of a library search (#199, decided 2026-12-13).
+ * A track has at most one production year, so the selected years always join with OR.
+ * `all`: (any selected year) AND every selected tag. `any`: any selected year OR any selected tag.
+ * `yearUnset` is an extra AND in both modes. Paused conditions are removed before a filter is built.
+ */
 export type TagFilter = {
   keys: readonly string[];
   mode: "all" | "any";
@@ -12,11 +18,8 @@ export type TagIndex = {
   candidates: Array<TagChoice & { count: number }>;
 };
 
-const kindOrder: Record<string, number> = { year: 0, genre: 1, custom: 2 };
+const kindOrder: Record<string, number> = { year: 0, tag: 1 };
 
-/** Build only from current library membership. A stale snapshot is never a
- * candidate source, and a path whose UI hash disagrees with the snapshot is
- * pending rather than assigned a potentially wrong tag set. */
 export function buildTagIndex(rows: readonly TrackRow[], snapshot: TrackTagsSnapshot | null): TagIndex {
   const tracks = new Map<string, { keys: ReadonlySet<string>; state: TrackTagState | null }>();
   const candidates = new Map<string, TagChoice & { count: number }>();
@@ -53,17 +56,19 @@ export function buildTagIndex(rows: readonly TrackRow[], snapshot: TrackTagsSnap
 export function matchesTagFilter(index: TagIndex, path: string, filter: TagFilter): boolean {
   const entry = index.tracks.get(path);
   if (!entry) return false;
-  // Duplicated selection keys do not alter every/some semantics. Avoid
-  // rebuilding a set for every row on every text keystroke.
-  const selected = filter.keys;
-  const tagMatch = selected.length === 0 || (filter.mode === "all"
-    ? selected.every((key) => entry.keys.has(key))
-    : selected.some((key) => entry.keys.has(key)));
-  if (!tagMatch) return false;
+  if (filter.keys.length && !keysMatch(entry.keys, filter)) return false;
   if (!filter.yearUnset) return true;
   const state = entry.state;
   if (!state || state.effective.some((tag) => tag.kind === "year")) return false;
-  // A deliberate manual unset is known even while metadata is pending. Other
-  // pending rows are not silently classified as missing; metadata errors are.
   return state.manual.year.mode === "unset" || state.metadata_status !== "pending";
+}
+
+function keysMatch(keys: ReadonlySet<string>, filter: TagFilter): boolean {
+  let years = 0, yearHit = false, tagHit = false, tagMiss = false;
+  for (const key of filter.keys) {
+    const has = keys.has(key);
+    if (key.startsWith("year:")) { years += 1; yearHit ||= has; }
+    else if (has) tagHit = true; else tagMiss = true;
+  }
+  return filter.mode === "all" ? (years === 0 || yearHit) && !tagMiss : yearHit || tagHit;
 }

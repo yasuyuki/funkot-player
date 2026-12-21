@@ -5,7 +5,7 @@ buildscript {
     }
     dependencies {
         classpath("com.android.tools.build:gradle:8.11.0")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.25")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.21")
     }
 }
 
@@ -33,6 +33,27 @@ subprojects {
     }
     pluginManager.withPlugin("com.android.application") { pinBuildTools() }
     pluginManager.withPlugin("com.android.library") { pinBuildTools() }
+}
+
+// `:tauri-android` comes from the tauri crate. It targets Java 8, which JDK 21
+// reports as obsolete, and its Kotlin sources call Android APIs that are
+// deprecated. Compile it for 17 like the app, and keep the crate's own compiler
+// warnings out of the build log as Cargo does for registry crates.
+project(":tauri-android") {
+    afterEvaluate {
+        extensions.configure<com.android.build.gradle.BaseExtension>("android") {
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+        }
+    }
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            suppressWarnings.set(true)
+        }
+    }
 }
 
 tasks.register("clean").configure {
