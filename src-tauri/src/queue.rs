@@ -8,6 +8,7 @@ use crate::queue_progress::{transition, Event};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use funkot_core::decode::AudioBuffer;
 use funkot_core::engine::TrackSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -342,7 +343,7 @@ pub type ReservedObserver = Box<dyn FnMut(&QueueItem) + Send>;
 
 pub type FolderPosObserver = Box<dyn FnMut(usize) + Send>;
 
-pub type FolderSkip = Box<dyn FnMut(&Path) -> bool + Send>;
+pub type FolderSkip = Box<dyn FnMut(&Path) -> (bool, Option<AudioBuffer>) + Send>;
 
 pub struct HostSource {
     queue: SharedQueue,
@@ -383,6 +384,10 @@ impl HostSource {
 
 impl TrackSource for HostSource {
     fn next(&mut self) -> Option<(usize, PathBuf)> {
+        self.next_with_audio().map(|(index, path, _)| (index, path))
+    }
+
+    fn next_with_audio(&mut self) -> Option<(usize, PathBuf, Option<AudioBuffer>)> {
         let mut folder_skip = self.folder_skip.take();
         let result = self.next_with_skip(&mut folder_skip);
         self.folder_skip = folder_skip;
@@ -394,23 +399,23 @@ impl HostSource {
     fn next_with_skip(
         &mut self,
         folder_skip: &mut Option<FolderSkip>,
-    ) -> Option<(usize, PathBuf)> {
-        let item = loop {
+    ) -> Option<(usize, PathBuf, Option<AudioBuffer>)> {
+        let (item, audio) = loop {
             let mut q = self.queue.lock().unwrap();
             if let Some(item) = q.usable().cloned() {
                 q.reservations.insert(item.entry_id.clone());
                 q.reserved = Some(item.clone());
-                break item;
+                break (item, None);
             }
             let blocked_paths: HashSet<_> = q.pending.iter().filter(|item| q.blocked.contains(&item.entry_id)).map(|item| item.path.clone()).collect();
             drop(q);
             let mut candidate = None;
             let DrainPolicy::ContinueFolder { tracks, .. } = &self.policy;
             for _ in 0..tracks.len() {
-                let Some(path) = Self::pick_folder_track(&mut self.policy, folder_skip) else { break; };
-                if !blocked_paths.contains(&path) { candidate = Some(path); break; }
+                let Some((path, audio)) = Self::pick_folder_track(&mut self.policy, folder_skip) else { break; };
+                if !blocked_paths.contains(&path) { candidate = Some((path, audio)); break; }
             }
-            let path = candidate?;
+            let (path, audio) = candidate?;
             if let Some(observer) = self.on_folder_pos.as_mut() {
                 let DrainPolicy::ContinueFolder { pos, .. } = &self.policy;
                 observer(*pos);
@@ -426,20 +431,20 @@ impl HostSource {
             q.pending.push_back(item.clone());
             q.reservations.insert(item.entry_id.clone());
             q.reserved = Some(item.clone());
-            break item;
+            break (item, audio);
         };
         if let Some(observer) = self.on_reserved.as_mut() {
             observer(&item);
         }
         let index = self.calls;
         self.calls += 1;
-        Some((index, item.path))
+        Some((index, item.path, audio))
     }
 
     fn pick_folder_track(
         policy: &mut DrainPolicy,
         folder_skip: &mut Option<FolderSkip>,
-    ) -> Option<PathBuf> {
+    ) -> Option<(PathBuf, Option<AudioBuffer>)> {
         let DrainPolicy::ContinueFolder { tracks, pos } = policy;
         if tracks.is_empty() {
             return None;
@@ -451,12 +456,12 @@ impl HostSource {
         loop {
             let path = tracks[*pos].clone();
             *pos = (*pos + 1) % tracks.len();
-            let skip = folder_skip
+            let (skip, audio) = folder_skip
                 .as_mut()
                 .map(|f| f(path.as_path()))
-                .unwrap_or(false);
+                .unwrap_or_default();
             if !skip {
-                return Some(path);
+                return Some((path, audio));
             }
             if *pos == start {
                 return None;
@@ -512,7 +517,7 @@ mod tests {
     fn host_source_skips_folder_entries_matching_predicate() {
         let q = new_shared_queue();
         let mut source = HostSource::new(q, folder_policy(&["f1", "skip", "f3"])).skip_folder_entry(
-            Box::new(|path| path.file_name().and_then(|n| n.to_str()) == Some("skip")),
+            Box::new(|path| (path.file_name().and_then(|n| n.to_str()) == Some("skip"), None)),
         );
         assert_eq!(source.next(), Some((0, p("f1"))));
         assert_eq!(source.next(), Some((1, p("f3"))));
@@ -524,7 +529,7 @@ mod tests {
         let q = new_shared_queue();
         enqueue(&q, p("pending-non-funkot"));
         let mut source = HostSource::new(Arc::clone(&q), folder_policy(&["f1"]))
-            .skip_folder_entry(Box::new(|_| true));
+            .skip_folder_entry(Box::new(|_| (true, None)));
         assert_eq!(source.next(), Some((0, p("pending-non-funkot"))));
         assert_eq!(source.next(), None);
     }

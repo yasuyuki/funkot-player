@@ -501,6 +501,10 @@ fn restored_playback_from_state(
 pub struct ManagedSource { service: Shared, epoch: u64 }
 impl TrackSource for ManagedSource {
     fn next(&mut self) -> Option<(usize, PathBuf)> {
+        self.next_with_audio().map(|(index, path, _)| (index, path))
+    }
+
+    fn next_with_audio(&mut self) -> Option<(usize, PathBuf, Option<funkot_core::decode::AudioBuffer>)> {
         let mut unavailable_this_call = BTreeSet::new();
         {
             let owner = self.service.lock().unwrap_or_else(|e| e.into_inner());
@@ -517,8 +521,9 @@ impl TrackSource for ManagedSource {
             };
             let normal_selected = normal_source.map(|source| {
                 let mut source = source.lock().unwrap_or_else(|e| e.into_inner());
-                (source.epoch == self.epoch).then(|| source.source.next()).flatten()
+                (source.epoch == self.epoch).then(|| source.source.next_with_audio()).flatten()
             });
+            let mut decoded = None;
             let (index, claim, cache, data, queue, restore) = {
                 let mut owner = self.service.lock().unwrap_or_else(|e| e.into_inner());
                 if owner.epoch != self.epoch {
@@ -615,10 +620,11 @@ impl TrackSource for ManagedSource {
                             owner.exhausted = true;
                             return None;
                         };
-                        let Some((_, path)) = selection else {
+                        let Some((_, path, audio)) = selection else {
                             owner.exhausted = true;
                             return None;
                         };
+                        decoded = audio;
                         let Some(item) = queue::reserved_item(&owner.queue)
                             .filter(|item| item.path == path) else { continue; };
                         Some(Claim {
@@ -654,7 +660,7 @@ impl TrackSource for ManagedSource {
                 hook(&claim.item);
             }
             let allow_non_funkot = crate::ALLOW_NON_FUNKOT.load(Ordering::Relaxed);
-            let admission = crate::admit_playback_path(&claim.item.path, &cache, &data, allow_non_funkot);
+            let admission = crate::admit_playback_path(&claim.item.path, &cache, &data, allow_non_funkot, &mut decoded);
             log::info!("playback admission: {} allow_non_funkot={} result={:?}",
                 claim.item.path.display(), allow_non_funkot, admission);
             if admission != crate::PlaybackAdmission::Accepted {
@@ -716,7 +722,7 @@ impl TrackSource for ManagedSource {
             let path = claim.item.path.clone();
             owner.claims.get_mut(&index).unwrap().admitted = true;
             owner.save_progress();
-            return Some((index, path));
+            return Some((index, path, decoded));
         }
     }
 }

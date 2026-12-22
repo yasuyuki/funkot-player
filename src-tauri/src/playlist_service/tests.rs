@@ -1747,8 +1747,8 @@ fn final_source_skips_cached_non_funkot_before_returning_playlist_candidate() {
     let rejected = fixture.file("non-funkot.wav");
     fixture.store_analysis(&rejected, false);
     let accepted = fixture.file("funkot.wav");
-    assert_eq!(crate::admit_playback_path(&rejected, fixture.cache.path(), fixture.data.path(), false), crate::PlaybackAdmission::Rejected);
-    assert_eq!(crate::admit_playback_path(&accepted, fixture.cache.path(), fixture.data.path(), false), crate::PlaybackAdmission::Accepted);
+    assert_eq!(crate::admit_playback_path(&rejected, fixture.cache.path(), fixture.data.path(), false, &mut None), crate::PlaybackAdmission::Rejected);
+    assert_eq!(crate::admit_playback_path(&accepted, fixture.cache.path(), fixture.data.path(), false, &mut None), crate::PlaybackAdmission::Accepted);
     let id = fixture.install("gate", vec![Fixture::track(&rejected), Fixture::track(&accepted)]);
     fixture.command("select-gate", Action::Select { id: Some(id.clone()) }).unwrap();
     let mut source = ManagedSource { service: fixture.service.clone(), epoch: 0 };
@@ -1891,8 +1891,9 @@ fn uncached_non_funkot_first_candidate_is_analysed_before_source_returns() {
     queue::replace_pending(&fixture.queue, vec![bad.clone(), good.clone()]);
     let normal = HostSource::new(fixture.queue.clone(), queue::DrainPolicy::ContinueFolder { tracks: vec![], pos: 0 });
     let mut source = configure(&fixture.service, normal);
-    let first = source.next();
-    assert_eq!(first.map(|(_, path)| path), Some(accepted.clone()));
+    let (_, selected, audio) = source.next_with_audio().unwrap();
+    assert_eq!(selected, accepted);
+    assert!(audio.is_none(), "a rejected candidate must not supply PCM to a cache hit");
     let analysis = crate::analyzed_cache_entry(fixture.cache.path(), &funkot_core::cache::content_hash(&rejected).unwrap())
         .expect("the uncached candidate must be fully analysed");
     assert!(!analysis.is_funkot);
@@ -1938,8 +1939,9 @@ fn uncached_non_funkot_first_candidate_is_analysed_before_source_returns() {
     let auto_normal = HostSource::new(auto_queue.clone(), queue::DrainPolicy::ContinueFolder {
         tracks: vec![auto_rejected.clone(), accepted.clone()], pos: 0,
     }).skip_folder_entry(Box::new(move |path| {
-        crate::admit_playback_path(path, &gate_cache, &gate_data, false)
-            == crate::PlaybackAdmission::Rejected
+        let mut audio = None;
+        let result = crate::admit_playback_path(path, &gate_cache, &gate_data, false, &mut audio);
+        (result == crate::PlaybackAdmission::Rejected, audio)
     }));
     let mut auto_source = configure(&auto_service, auto_normal);
     assert_eq!(auto_source.next().map(|(_, path)| path), Some(accepted.clone()));
@@ -1948,6 +1950,18 @@ fn uncached_non_funkot_first_candidate_is_analysed_before_source_returns() {
     assert_eq!(pending[0].path, accepted);
     assert_eq!(pending[0].origin, QueueOrigin::Automatic);
     assert!(!crate::analyzed_cache_entry(fixture.cache.path(), &auto_hash).unwrap().is_funkot);
+    let fresh = fixture.data.path().join("admitted-on-first-decode.wav");
+    let mut wav = fs::read(&accepted).unwrap();
+    wav[48] ^= 1;
+    fs::write(&fresh, wav).unwrap();
+    let hash = funkot_core::cache::content_hash(&fresh).unwrap();
+    let mut overrides = store::load_overrides(fixture.data.path());
+    overrides.insert(hash, store::BarOverride { funkot: Some(true), ..Default::default() });
+    store::save_overrides(fixture.data.path(), &overrides).unwrap();
+    let mut audio = None;
+    assert_eq!(crate::admit_playback_path(&fresh, fixture.cache.path(), fixture.data.path(), false, &mut audio),
+        crate::PlaybackAdmission::Accepted);
+    assert_eq!(audio.unwrap().samples, funkot_core::decode::decode_file(&fresh).unwrap().samples);
     crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -2394,7 +2408,7 @@ fn final_admission_blocks_decodable_track_when_cache_write_is_unavailable() {
     fs::remove_dir_all(fixture.cache.path()).unwrap();
     fs::write(fixture.cache.path(), b"not a cache directory").unwrap();
     assert_eq!(
-        crate::admit_playback_path(&decodable, fixture.cache.path(), fixture.data.path(), false),
+        crate::admit_playback_path(&decodable, fixture.cache.path(), fixture.data.path(), false, &mut None),
         crate::PlaybackAdmission::Unavailable,
     );
     let normal = HostSource::new(

@@ -2675,12 +2675,15 @@ fn audio_thread(
         },
     )
         .skip_folder_entry(Box::new(move |path| {
-            admit_playback_path(
+            let mut audio = None;
+            let admission = admit_playback_path(
                 path,
                 &folder_gate_cache,
                 &folder_gate_data,
                 ALLOW_NON_FUNKOT.load(Ordering::Relaxed),
-            ) == PlaybackAdmission::Rejected
+                &mut audio,
+            );
+            (admission == PlaybackAdmission::Rejected, audio)
         }))
         .on_reserved(Box::new(move |item| {
             let analysis = store_cache::content_hash(&reserved_dir, &item.path)
@@ -4371,6 +4374,7 @@ pub(crate) fn admit_playback_path(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
     allow_non_funkot: bool,
+    decoded: &mut Option<funkot_core::decode::AudioBuffer>,
 ) -> PlaybackAdmission {
     if allow_non_funkot {
         return PlaybackAdmission::Accepted;
@@ -4386,6 +4390,7 @@ pub(crate) fn admit_playback_path(
             return PlaybackAdmission::Unavailable;
         }
         reapply_overrides(path, cache_dir, data_dir);
+        *decoded = Some(buffer);
     }
     let Some(analysis) = analyzed_cache_entry(cache_dir, &hash) else {
         return PlaybackAdmission::Unavailable;
