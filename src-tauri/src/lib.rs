@@ -1816,7 +1816,7 @@ fn manual_next_completed(expected: usize, current: Option<usize>, finished: bool
 
 fn next_dispatch_ready() -> bool {
     NEXT_PREPARED.load(Ordering::Acquire)
-        && !LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire)
+        && LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) == 0
 }
 
 fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
@@ -1828,7 +1828,7 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
     if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) { return Ok(false); }
     // The caller's readiness check may belong to an earlier press; the
     // analysis may have started decoding since.
-    if LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire) { return Ok(false); }
+    if LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) != 0 { return Ok(false); }
     if render.engine.next_track_path().is_none() { return Ok(false); }
     let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
     if render.engine.current_index() != Some(expected) || render.engine.is_finished() {
@@ -4032,11 +4032,84 @@ mod manual_next_discard_tests {
     fn reset() -> std::sync::MutexGuard<'static, ()> {
         static SERIAL: Mutex<()> = Mutex::new(());
         let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        reset_flags();
+        guard
+    }
+
+    fn reset_flags() {
         MANUAL_NEXT_PENDING.store(false, Ordering::SeqCst);
         MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
         NEXT_PREPARED.store(false, Ordering::SeqCst);
-        LIBRARY_ANALYSIS_BUSY.store(false, Ordering::SeqCst);
-        guard
+        LIBRARY_ANALYSIS_BUSY.store(0, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn next_waits_for_every_analysis_claim() {
+        let _serial = reset();
+        NEXT_PREPARED.store(true, Ordering::SeqCst);
+        let first = claim_analysis().expect("no Next is waiting");
+        let second = claim_analysis().expect("no Next is waiting");
+        drop(first);
+        assert!(!next_dispatch_ready(), "one worker is still decoding");
+        drop(second);
+        assert!(next_dispatch_ready());
+
+        MANUAL_NEXT_PENDING.store(true, Ordering::SeqCst);
+        assert!(claim_analysis().is_none());
+        assert!(next_dispatch_ready(), "a refused claim is released");
+        reset_flags();
+    }
+
+    #[test]
+    fn next_interrupts_a_running_analysis_decode_which_then_starts_over() {
+        let _serial = reset();
+        const FRAMES: u32 = 44_100 * 180;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.wav");
+        let bytes = FRAMES * 4;
+        let mut wav = Vec::with_capacity(bytes as usize + 44);
+        wav.extend(b"RIFF");
+        wav.extend((bytes + 36).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        for v in [1u16, 2] { wav.extend(v.to_le_bytes()); }
+        for v in [44_100u32, 44_100 * 4] { wav.extend(v.to_le_bytes()); }
+        for v in [4u16, 16] { wav.extend(v.to_le_bytes()); }
+        wav.extend(b"data");
+        wav.extend(bytes.to_le_bytes());
+        wav.resize(bytes as usize + 44, 0);
+        std::fs::write(&path, wav).unwrap();
+
+        let until = |what: &str, met: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !met() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::yield_now();
+            }
+        };
+        let busy = || LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| decode_for_analysis(&path));
+            until("the decode starts", &|| busy() == 1);
+            MANUAL_NEXT_PENDING.store(true, Ordering::SeqCst);
+            // A decode that ran to its end would keep its claim.
+            until("the decode gives up", &|| busy() == 0);
+            assert!(!worker.is_finished());
+            MANUAL_NEXT_PENDING.store(false, Ordering::SeqCst);
+            let (_claim, decoded) = worker.join().unwrap();
+            assert_eq!(decoded.unwrap().frames, u64::from(FRAMES));
+        });
+        reset_flags();
+    }
+
+    #[test]
+    fn analysis_leaves_most_of_the_cpu_free() {
+        let counts = [1, 2, 4, 8, 12, 16, 32, 128].map(analysis_worker_count);
+        if cfg!(any(windows, target_os = "linux")) {
+            assert_eq!(counts, [1, 1, 1, 2, 3, 4, 8, 8]);
+        } else {
+            assert_eq!(counts, [1; 8]);
+        }
     }
 
     #[test]
@@ -4272,7 +4345,8 @@ struct LabelStats {
 }
 
 static ANALYZING: AtomicBool = AtomicBool::new(false);
-static LIBRARY_ANALYSIS_BUSY: AtomicBool = AtomicBool::new(false);
+/// Files the analysis workers hold; see [`AnalysisClaim`].
+static LIBRARY_ANALYSIS_BUSY: AtomicUsize = AtomicUsize::new(0);
 static MANUAL_NEXT_PENDING: AtomicBool = AtomicBool::new(false);
 static MANUAL_NEXT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static MANUAL_NEXT_EXPECTED_INDEX: AtomicUsize = AtomicUsize::new(0);
@@ -7757,21 +7831,133 @@ fn reapply_overrides(
 
 const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn wait_out_startup() {
+/// The engine is getting a track ready, or the output has run dry.
+fn loader_needs_cpu() -> bool {
+    let phase = get_phase();
+    matches!(phase, Phase::Starting | Phase::Stalled)
+        || (phase == Phase::Playing && YIELD_FOR_LOADER.load(Ordering::Relaxed))
+}
+
+fn manual_next_waiting() -> bool {
+    manual_next_owns_analysis(
+        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire))
+}
+
+/// Hold the analysis back while playback needs the CPU, for at most
+/// [`STARTUP_WAIT`]. Returns whether playback still needed it at that point.
+fn wait_out_startup() -> bool {
     let until = std::time::Instant::now() + STARTUP_WAIT;
     while std::time::Instant::now() < until {
-        let phase = get_phase();
-        let manual_plan_pending = manual_next_owns_analysis(
-            MANUAL_NEXT_PENDING.load(Ordering::Acquire),
-            MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire));
-        let hold = matches!(phase, Phase::Starting | Phase::Stalled)
-            || (phase == Phase::Playing && YIELD_FOR_LOADER.load(Ordering::Relaxed))
-            || (matches!(phase, Phase::Playing | Phase::Paused) && manual_plan_pending);
+        let hold = loader_needs_cpu()
+            || (matches!(get_phase(), Phase::Playing | Phase::Paused) && manual_next_waiting());
         if !hold {
-            break;
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
+    true
+}
+
+/// How many files to analyze at once.
+///
+/// A quarter of the logical processors is half the cores of a CPU with two
+/// threads per core, so a program that is busy on a few cores keeps its speed.
+/// Each file holds its whole PCM, about 200 MB, and the gain flattens out, so
+/// eight is the limit. Phones, and systems where [`lower_analysis_priority`]
+/// does nothing, analyze one file at a time.
+fn analysis_worker_count(logical_processors: usize) -> usize {
+    if cfg!(any(windows, target_os = "linux")) {
+        (logical_processors / 4).clamp(1, 8)
+    } else {
+        1
+    }
+}
+
+/// Let every thread of normal priority go before the calling thread.
+fn lower_analysis_priority() {
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    {
+        // SAFETY: PRIO_PROCESS with pid 0 lowers scheduling priority of the calling analysis thread only.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10); }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+        };
+        // SAFETY: the pseudo handle always names the calling thread and needs no closing.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); }
+    }
+}
+
+/// One file in the hands of an analysis worker. A manual Next is not sent
+/// while any claim exists.
+struct AnalysisClaim;
+
+impl Drop for AnalysisClaim {
+    fn drop(&mut self) {
+        LIBRARY_ANALYSIS_BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `None` while a manual Next owns the CPU.
+fn claim_analysis() -> Option<AnalysisClaim> {
+    // Claim first, look second: a press looks in the opposite order.
+    LIBRARY_ANALYSIS_BUSY.fetch_add(1, Ordering::SeqCst);
+    let claim = AnalysisClaim;
+    (!manual_next_waiting()).then_some(claim)
+}
+
+/// Decode a file for the analysis, starting over whenever playback needed the
+/// CPU meanwhile. The claim covers the analysis that follows.
+fn decode_for_analysis(
+    path: &Path,
+) -> (AnalysisClaim, funkot_core::Result<funkot_core::decode::AudioBuffer>) {
+    loop {
+        // After a full wait only a manual Next interrupts, so a loader that
+        // never reports ready cannot stop the analysis for good.
+        let overdue = wait_out_startup();
+        let Some(claim) = claim_analysis() else { continue };
+        let interrupted = || manual_next_waiting() || (!overdue && loader_needs_cpu());
+        match funkot_core::decode::decode_file_unless(path, &interrupted) {
+            Ok(None) => drop(claim),
+            Ok(Some(buffer)) => return (claim, Ok(buffer)),
+            Err(e) => return (claim, Err(e)),
+        }
+    }
+}
+
+/// Returns the content hash when the file could be read.
+fn analyze_library_file(path: &Path, cache_dir: &Path, data_dir: &Path) -> Option<String> {
+    let hash = store_cache::content_hash(data_dir, path).ok();
+    if hash
+        .as_deref()
+        .and_then(|h| analyzed_cache_entry(cache_dir, h))
+        .is_some()
+    {
+        log::info!("analysis: {} was done elsewhere, skipping", path.display());
+        return hash;
+    }
+    let (claim, decoded) = decode_for_analysis(path);
+    match decoded {
+        Ok(buffer) => {
+            if let Err(e) = funkot_core::cache::fill_missing(path, cache_dir, &buffer) {
+                log::warn!("analysis failed for {}: {e}", path.display());
+            } else {
+                reapply_overrides(path, cache_dir, data_dir);
+            }
+        }
+        Err(e) => {
+            log::warn!("decode failed for {}: {e}", path.display());
+        }
+    }
+    drop(claim);
+
+    #[cfg(target_os = "android")]
+    std::thread::sleep(Duration::from_millis(50));
+
+    hash
 }
 
 fn spawn_analysis_worker(
@@ -7791,106 +7977,57 @@ fn spawn_analysis_worker(
         .spawn(move || {
             use tauri::Emitter;
 
-            #[cfg(target_os = "android")]
-            {
-                // SAFETY: PRIO_PROCESS with pid 0 lowers scheduling priority of the calling analysis thread only.
-                unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10); }
-            }
-
             let total = paths.len();
-            for (i, path) in paths.iter().enumerate() {
-                wait_out_startup();
-
-                let name = file_name_str(path);
-
-                let hash = store_cache::content_hash(&data_dir, path).ok();
-                if hash
-                    .as_deref()
-                    .and_then(|h| analyzed_cache_entry(&cache_dir, h))
-                    .is_some()
-                {
-                    log::info!(
-                        "analysis: {} was done elsewhere, skipping",
-                        path.display()
-                    );
+            let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let workers = analysis_worker_count(processors).min(total);
+            let started = Instant::now();
+            let next = AtomicUsize::new(0);
+            let done = Mutex::new(0usize);
+            let work = || {
+                lower_analysis_priority();
+                while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let hash = analyze_library_file(path, &cache_dir, &data_dir);
+                    let row = {
+                        let _saving = SAVE_LOCK
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let overrides = store::load_overrides(&data_dir);
+                        track_row(
+                            path,
+                            &cache_dir,
+                            &overrides,
+                            &labels,
+                            &history,
+                            hash.as_deref(),
+                            None,
+                        )
+                    };
+                    // Emit under the lock: the count must not arrive out of order.
+                    let mut done = done.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *done += 1;
                     let _ = app.emit(
                         "analysis-progress",
                         AnalysisProgress {
-                            done: i + 1,
+                            done: *done,
                             total,
-                            name,
-                            row: {
-                                let _saving = SAVE_LOCK
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                let overrides = store::load_overrides(&data_dir);
-                                track_row(
-                                    path,
-                                    &cache_dir,
-                                    &overrides,
-                                    &labels,
-                                    &history,
-                                    hash.as_deref(),
-                                    None,
-                                )
-                            },
+                            name: file_name_str(path),
+                            row,
                         },
                     );
-                    continue;
                 }
-
-                loop {
-                    LIBRARY_ANALYSIS_BUSY.store(true, Ordering::Release);
-                    let manual_plan = manual_next_owns_analysis(
-                        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
-                        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire));
-                    if !manual_plan { break; }
-                    LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
-                    wait_out_startup();
+            };
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    std::thread::Builder::new()
+                        .name("funkot-analysis-worker".into())
+                        .spawn_scoped(scope, work)
+                        .expect("spawn analysis worker");
                 }
-                match funkot_core::decode::decode_file(path) {
-                    Ok(buffer) => {
-                        if let Err(e) = funkot_core::cache::fill_missing(path, &cache_dir, &buffer) {
-                            log::warn!("analysis failed for {}: {e}", path.display());
-                        } else {
-                            reapply_overrides(path, &cache_dir, &data_dir);
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("decode failed for {}: {e}", path.display());
-                    }
-                }
-
-                LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
-
-                #[cfg(target_os = "android")]
-                std::thread::sleep(Duration::from_millis(50));
-
-                let row = {
-                    let _saving = SAVE_LOCK
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let overrides = store::load_overrides(&data_dir);
-                    track_row(
-                        path,
-                        &cache_dir,
-                        &overrides,
-                        &labels,
-                        &history,
-                        hash.as_deref(),
-                        None,
-                    )
-                };
-                let _ = app.emit(
-                    "analysis-progress",
-                    AnalysisProgress {
-                        done: i + 1,
-                        total,
-                        name,
-                        row,
-                    },
-                );
-            }
+            });
+            log::info!(
+                "analyzed {total} track(s) with {workers} worker(s) in {:.1}s",
+                started.elapsed().as_secs_f64()
+            );
 
             ANALYZING.store(false, Ordering::SeqCst);
             let _ = app.emit("analysis-done", ());

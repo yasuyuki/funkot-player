@@ -5,8 +5,8 @@
    dispatch_manual_next; the audio callback's publish_next_state resolves it;
    commit_future_update_on (a saved list or queue change, including a manual
    track taking the next slot) reports a discard through
-   forget_discarded_manual_next; spawn_analysis_worker yields to it
-   through LIBRARY_ANALYSIS_BUSY.
+   forget_discarded_manual_next; the workers of spawn_analysis_worker yield
+   to it through LIBRARY_ANALYSIS_BUSY, the number of files they hold.
 
    Each host action is one atomic load or store, or one section under the
    render mutex. Each trailing comment "lib.rs:FN | FRAGMENT" binds the action
@@ -33,10 +33,10 @@
 
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS MaxPresses, Tracks, MaxSaves, Slots, Files, Break
+CONSTANTS MaxPresses, Tracks, MaxSaves, Slots, Workers, Break
 
 ASSUME Break \in {"none", "no_forget", "unlocked", "no_waiter",
-                  "no_current_check", "no_busy_check"}
+                  "no_current_check", "no_busy_check", "one_flag"}
 
 VARIABLES
     \* engine (inside the render mutex)
@@ -51,7 +51,7 @@ VARIABLES
     fz, saves,
     \* press handlers and wait threads, one slot each
     hpc, hexp, rlock, presses,
-    \* library analysis worker
+    \* library analysis workers
     apc,
     \* history for the rules
     stale, sentDuringDecode
@@ -66,6 +66,8 @@ slotVars == <<hpc, hexp, rlock, presses>>
 historyVars == <<stale, sentDuringDecode>>
 
 S == 1..Slots
+W == 1..Workers
+WorkerPcs == {"set", "lp", "li", "back", "dec", "rel", "done"}
 Index == 0..(Tracks - 1)
 SlotPcs == {"idle", "lp", "li", "rd", "se", "sp", "rp", "rb",
             "w1", "wp", "wb",
@@ -77,27 +79,27 @@ TypeOK ==
     /\ req \in BOOLEAN /\ fence \in BOOLEAN
     /\ prepared \in BOOLEAN /\ pending \in BOOLEAN /\ inflight \in BOOLEAN
     /\ expected \in Index
-    /\ busy \in BOOLEAN /\ obsCur \in Index /\ obsFin \in BOOLEAN
+    /\ busy \in 0..Workers /\ obsCur \in Index /\ obsFin \in BOOLEAN
     /\ lock \in {"none", "cb", "fz", "dispatch"}
     /\ cb \in {"idle", "c1", "c2", "c3", "c4", "c5"} /\ cbDone \in BOOLEAN
     /\ fz \in {"idle", "held", "f1", "f2", "f3"}
     /\ saves \in 0..MaxSaves
     /\ hpc \in [S -> SlotPcs] /\ hexp \in [S -> Index]
     /\ rlock \in {0} \cup S /\ presses \in 0..MaxPresses
-    /\ apc \in {"set", "lp", "li", "back", "dec", "rel", "done"}
+    /\ apc \in [W -> WorkerPcs]
     /\ stale \in BOOLEAN /\ sentDuringDecode \in BOOLEAN
 
 Init ==
     /\ cur = 0 /\ fin = FALSE /\ nxt = FALSE /\ xfade = FALSE
     /\ chan = <<>> /\ req = FALSE /\ fence = FALSE
     /\ prepared = FALSE /\ pending = FALSE /\ inflight = FALSE
-    /\ expected = 0 /\ busy = FALSE
+    /\ expected = 0 /\ busy = 0
     /\ obsCur = 0 /\ obsFin = FALSE
     /\ lock = "none" /\ cb = "idle" /\ cbDone = FALSE
     /\ fz = "idle" /\ saves = 0
     /\ hpc = [s \in S |-> "idle"] /\ hexp = [s \in S |-> 0]
     /\ rlock = 0 /\ presses = 0
-    /\ apc = IF Files > 0 THEN "set" ELSE "done"
+    /\ apc = [w \in W |-> "set"]
     /\ stale = FALSE /\ sentDuringDecode = FALSE
 
 Go(s, pc) == hpc' = [hpc EXCEPT ![s] = pc]
@@ -172,9 +174,9 @@ ReadyLoadsPrepared(s) ==
 
 ReadyLoadsBusy(s) ==
     /\ hpc[s] \in {"rb", "wb"}
-    /\ Go(s, IF busy
+    /\ Go(s, IF busy > 0
              THEN (IF hpc[s] = "rb" THEN WaitOrEnd ELSE "w1")
-             ELSE "d1")                \* lib.rs:next_dispatch_ready | && !LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire)
+             ELSE "d1")                \* lib.rs:next_dispatch_ready | && LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) == 0
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars>>
 
@@ -214,7 +216,7 @@ DispatchLoadsPending(s) ==
 \* The readiness check before the call may have run for an earlier press.
 DispatchLoadsBusy(s) ==
     /\ hpc[s] = "db"
-    /\ IF busy /\ Break /= "no_busy_check" \* lib.rs:dispatch_manual_next | if LIBRARY_ANALYSIS_BUSY.load(Ordering::Acquire) { return Ok(false); }
+    /\ IF busy > 0 /\ Break /= "no_busy_check" \* lib.rs:dispatch_manual_next | if LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) != 0 { return Ok(false); }
        THEN Go(s, "w1") /\ Unlocks
        ELSE Go(s, "d3") /\ UNCHANGED lock
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
@@ -264,7 +266,7 @@ DispatchSetsInFlight(s) ==
 DispatchSends(s) ==
     /\ hpc[s] = "d7"
     /\ chan' = Append(chan, hexp[s])   \* lib.rs:dispatch_manual_next | match playback.nav_tx.try_send(NavAction::TransitionToNext) {
-    /\ sentDuringDecode' = (sentDuringDecode \/ apc = "dec")
+    /\ sentDuringDecode' = (sentDuringDecode \/ \E w \in W : apc[w] = "dec")
     /\ Go(s, "d8")
     /\ UNCHANGED <<cur, fin, nxt, xfade, req, fence, hostVars, lock, cb, cbDone,
                    fz, saves, hexp, rlock, presses, apc, stale>>
@@ -400,45 +402,61 @@ DiscardReleasesLock ==
                    cb, cbDone, saves, slotVars, apc, historyVars>>
 
 ----------------------------------------------------------------------------
-\* spawn_analysis_worker, for one file that still needs decoding
+\* The analysis workers of spawn_analysis_worker, each with one file that
+\* still needs decoding: analyze_library_file, through decode_for_analysis.
 
-AnalysisSetsBusy ==
-    /\ apc = "set"
-    /\ busy' = TRUE                    \* lib.rs:spawn_analysis_worker | LIBRARY_ANALYSIS_BUSY.store(true, Ordering::Release);
-    /\ apc' = "lp"
+SetsWorker(w, pc) == apc' = [apc EXCEPT ![w] = pc]
+
+\* Break "one_flag" is a flag shared by all workers instead of a count: the
+\* first release clears it for the others.
+Released == IF Break = "one_flag" THEN 0 ELSE busy - 1
+Claimed == IF Break = "one_flag" THEN 1 ELSE busy + 1
+
+AnalysisClaims(w) ==
+    /\ apc[w] = "set"
+    /\ busy' = Claimed                 \* lib.rs:claim_analysis | LIBRARY_ANALYSIS_BUSY.fetch_add(1, Ordering::SeqCst);
+    /\ SetsWorker(w, "lp")
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars>>
 
-AnalysisLoadsPending ==
-    /\ apc = "lp"
-    /\ apc' = IF pending THEN "back" ELSE "li" \* lib.rs:spawn_analysis_worker | MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+AnalysisLoadsPending(w) ==
+    /\ apc[w] = "lp"
+    /\ SetsWorker(w, IF pending THEN "back" ELSE "li") \* lib.rs:manual_next_waiting | MANUAL_NEXT_PENDING.load(Ordering::Acquire),
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars>>
 
-AnalysisLoadsInFlight ==
-    /\ apc = "li"
-    /\ apc' = IF inflight THEN "back" ELSE "dec" \* lib.rs:spawn_analysis_worker | MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire));
+AnalysisLoadsInFlight(w) ==
+    /\ apc[w] = "li"
+    /\ SetsWorker(w, IF inflight THEN "back" ELSE "dec") \* lib.rs:manual_next_waiting | MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire))
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars>>
 
-\* Yield, wait_out_startup, then try again.
-AnalysisYields ==
-    /\ apc = "back"
-    /\ busy' = FALSE                   \* lib.rs:spawn_analysis_worker | if !manual_plan { break; }
-    /\ apc' = "set"
+\* Release, wait_out_startup, then try again.
+AnalysisYields(w) ==
+    /\ apc[w] = "back"
+    /\ busy' = Released                \* lib.rs:drop | LIBRARY_ANALYSIS_BUSY.fetch_sub(1, Ordering::SeqCst);
+    /\ SetsWorker(w, "set")            \* lib.rs:decode_for_analysis | let Some(claim) = claim_analysis() else { continue };
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars>>
 
-AnalysisDecodes ==
-    /\ apc = "dec"
-    /\ apc' = "rel"                    \* lib.rs:spawn_analysis_worker | match funkot_core::decode::decode_file(path) {
+AnalysisDecodes(w) ==
+    /\ apc[w] = "dec"
+    /\ SetsWorker(w, "rel")            \* lib.rs:decode_for_analysis | match funkot_core::decode::decode_file_unless(path, &interrupted) {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars>>
 
-AnalysisReleases ==
-    /\ apc = "rel"
-    /\ busy' = FALSE                   \* lib.rs:spawn_analysis_worker | LIBRARY_ANALYSIS_BUSY.store(false, Ordering::Release);
-    /\ apc' = "done"
+\* A waiting Next or a loader that needs the CPU stops the decode. The loader
+\* is not modeled, so this can happen at any time.
+AnalysisInterrupted(w) ==
+    /\ apc[w] = "dec"
+    /\ SetsWorker(w, "back")           \* lib.rs:decode_for_analysis | Ok(None) => drop(claim),
+    /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
+                   slotVars, historyVars>>
+
+AnalysisReleases(w) ==
+    /\ apc[w] = "rel"
+    /\ busy' = Released                \* lib.rs:analyze_library_file | drop(claim);
+    /\ SetsWorker(w, "done")
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars>>
 
@@ -458,19 +476,23 @@ Next ==
     \/ SaveBegins \/ SaveAborts \/ SaveCommits
     \/ ForgetClearsPrepared \/ ForgetClearsInFlight
     \/ DiscardReleasesLock
-    \/ AnalysisSetsBusy \/ AnalysisLoadsPending \/ AnalysisLoadsInFlight
-    \/ AnalysisYields \/ AnalysisDecodes \/ AnalysisReleases
+    \/ \E w \in W :
+        \/ AnalysisClaims(w) \/ AnalysisLoadsPending(w) \/ AnalysisLoadsInFlight(w)
+        \/ AnalysisYields(w) \/ AnalysisDecodes(w) \/ AnalysisInterrupted(w)
+        \/ AnalysisReleases(w)
 
 Spec == Init /\ [][Next]_vars
 
 \* Thread locals that are written before every read are dead elsewhere;
 \* TLC counts states that differ only in dead locals as one.
+\* The workers are interchangeable: only how many are at each step matters.
 LiveExp(s) == IF hpc[s] \in {"se", "d5", "d6", "d7"} THEN hexp[s] ELSE 0
 Live == <<cur, fin, nxt, xfade, chan, req, fence, prepared, pending, inflight,
           expected, busy, obsCur, obsFin, lock, cb,
           cb \in {"c3", "c4"} /\ cbDone, fz, saves, hpc,
           [s \in S |-> LiveExp(s)], rlock, presses,
-          apc, stale, sentDuringDecode>>
+          [pc \in WorkerPcs |-> Cardinality({w \in W : apc[w] = pc})],
+          stale, sentDuringDecode>>
 
 ----------------------------------------------------------------------------
 \* Rules
@@ -500,7 +522,7 @@ PressNotLost == pending => (Owner \/ Resolved)
 \* current. Broken: one press skips a track the listener never skipped.
 OneTrackPerPress == ~stale
 
-\* No Next is sent while the analysis decodes a file.
+\* No Next is sent while any worker decodes a file.
 \* Broken: the manual transition plan and the decode compete for the CPU.
 NoSendDuringDecode == ~sentDuringDecode
 

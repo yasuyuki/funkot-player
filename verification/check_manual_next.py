@@ -34,6 +34,7 @@ VARIANTS = (
     ("no_waiter", "PressNotLost"),
     ("no_current_check", "OneTrackPerPress"),
     ("no_busy_check", "NoSendDuringDecode"),
+    ("one_flag", "NoSendDuringDecode"),
 )
 
 # Every write to the shared state outside #[cfg(test)] modules, by enclosing
@@ -45,6 +46,9 @@ WRITES = (
     "MANUAL_NEXT_EXPECTED_INDEX.store(",
     "NEXT_PREPARED.store(",
     "LIBRARY_ANALYSIS_BUSY.store(",
+    "LIBRARY_ANALYSIS_BUSY.fetch_add(",
+    "LIBRARY_ANALYSIS_BUSY.fetch_sub(",
+    "claim_analysis()",
     "nav_tx.try_send(",
     "forget_discarded_manual_next()",
     "dispatch_manual_next(",
@@ -71,9 +75,11 @@ WRITERS = {
         "MANUAL_NEXT_IN_FLIGHT.store(": 2,
         "nav_tx.try_send(": 1,
     },
-    "spawn_analysis_worker": {"LIBRARY_ANALYSIS_BUSY.store(": 3},
+    "claim_analysis": {"LIBRARY_ANALYSIS_BUSY.fetch_add(": 1},
+    "drop": {"LIBRARY_ANALYSIS_BUSY.fetch_sub(": 1},
+    "decode_for_analysis": {"claim_analysis()": 1},
 }
-SOURCE_REFERENCE_COUNT = 39
+SOURCE_REFERENCE_COUNT = 41
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
@@ -109,6 +115,8 @@ def validate_writers(tree, expected=WRITERS):
             # A function's own name in its signature is not a call.
             count = sum(body.count(write) for body in texts)
             if write == "dispatch_manual_next(" and name == "dispatch_manual_next":
+                count -= len(texts)
+            if write == "claim_analysis()" and name == "claim_analysis":
                 count -= len(texts)
             if write == "forget_discarded_manual_next()" and name == "forget_discarded_manual_next":
                 count -= len(texts)

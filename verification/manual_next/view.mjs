@@ -35,7 +35,8 @@ export const state = v => ({
   Engine: engine(v),
   'Press 1': thread(v.hpc[1]),
   'Press 2': thread(v.hpc[2]),
-  Analysis: analysis(v.apc),
+  'Analysis 1': analysis(v.apc[1]),
+  'Analysis 2': analysis(v.apc[2]),
 });
 
 const render = (from, to) => {
@@ -83,12 +84,13 @@ export const step = (action, from, to) => ({
   ForgetCountsDiscard: 'the discard is counted',
   ForgetClearsInFlight: 'the discard frees the button',
   DiscardReleasesLock: 'the discard is published',
-  AnalysisSetsBusy: 'the analysis claims the CPU',
-  AnalysisLoadsPending: 'the analysis checks for a press',
-  AnalysisLoadsInFlight: 'the analysis checks for a skip out',
-  AnalysisYields: 'the analysis yields',
-  AnalysisDecodes: 'the analysis finishes decoding',
-  AnalysisReleases: 'the analysis releases the CPU',
+  AnalysisClaims: 'an analysis worker claims a file',
+  AnalysisLoadsPending: 'an analysis worker checks for a press',
+  AnalysisLoadsInFlight: 'an analysis worker checks for a skip out',
+  AnalysisYields: 'an analysis worker yields',
+  AnalysisDecodes: 'an analysis worker finishes decoding',
+  AnalysisInterrupted: 'an analysis worker stops decoding',
+  AnalysisReleases: 'an analysis worker releases its file',
 })[action];
 
 export const group = v => (v.pending || v.inflight ? 'press' : 'idle');

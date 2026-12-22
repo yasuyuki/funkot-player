@@ -6,7 +6,8 @@ description: >-
   request_skip_next, press_manual_next, dispatch_manual_next,
   publish_next_state, forget_discarded_manual_next, commit_future_update_on,
   next_dispatch_ready, the LIBRARY_ANALYSIS_BUSY handshake
-  in spawn_analysis_worker, the MANUAL_NEXT_* or NEXT_PREPARED atomics, or
+  in claim_analysis, AnalysisClaim, manual_next_waiting, decode_for_analysis
+  and analyze_library_file, the MANUAL_NEXT_* or NEXT_PREPARED atomics, or
   verification/manual_next. Also use it to draw a Next button violation.
 ---
 # Verify the Next button
@@ -26,9 +27,11 @@ carry it across threads:
   both flags once the current track changed or the engine finished.
 - `commit_future_update_on` (a saved list or queue change, including a
   manual track taking the next slot) calls `forget_discarded_manual_next`.
-- `spawn_analysis_worker` hands the CPU back and forth with
+- The workers of `spawn_analysis_worker` hand the CPU back and forth with
   `next_dispatch_ready` and `dispatch_manual_next` through
-  `LIBRARY_ANALYSIS_BUSY`.
+  `LIBRARY_ANALYSIS_BUSY`, the number of files the workers hold. A worker
+  claims a file (`claim_analysis`), decodes it (`decode_for_analysis`, which
+  stops for a waiting press) and drops the claim (`AnalysisClaim`).
 
 The engine in funkot-core is abstract in the model: one render drains the
 channel (last command wins), then prepares the next track, starts or ends a
@@ -45,7 +48,8 @@ transition, or finishes.
   presses are ignored.
 - `OneTrackPerPress`: the engine accepts a skip only while the track it was
   pressed on is current. Harm when broken: one press also skips the next track.
-- `NoSendDuringDecode`: no skip is sent while the analysis decodes a file.
+- `NoSendDuringDecode`: no skip is sent while any analysis worker decodes
+  a file.
   Harm when broken: the manual transition plan competes with the decode.
 
 ## Why dispatch holds the render mutex (#166)
@@ -61,6 +65,9 @@ restores that code and must still fail.
 The `LIBRARY_ANALYSIS_BUSY` load inside the mutex is needed too: the caller's
 `next_dispatch_ready` may have passed for an earlier press, before the
 analysis started decoding. The `no_busy_check` break removes that load.
+
+The `one_flag` break replaces the count with one flag for all workers. The
+first worker to finish then clears it while another still decodes.
 
 ## When to use
 
@@ -95,7 +102,7 @@ python3 -B verification/check_manual_next.py --output "$(mktemp -d)/manual-next-
 
 `--setup` downloads the pinned TLC 1.7.4 jar into `~/.cache/funkot-verification`.
 Pass `--jar` and `--java` when they live elsewhere. Each rule explores the
-whole graph (about 950 thousand distinct states, seconds with 8 workers); the
+whole graph (about 1.8 million distinct states, seconds with 8 workers); the
 variants stop at their counterexample. CI runs it in the
 `Source switch model` job and uploads `manual-next-proof`.
 
@@ -152,18 +159,24 @@ run `/statechart` on its TLC log with `verification/manual_next/view.mjs`.
 ## Scope
 
 Bounds (`ManualNext.cfg`): two presses, two threads that can run a press or a
-wait loop at the same time, three tracks, one saved change (commit or failure), one file for the analysis, and every interleaving.
-The VIEW `Live` ignores thread locals that are always written before they are
-read.
+wait loop at the same time, three tracks, one saved change (commit or
+failure), two analysis workers with one file each, and every interleaving. The
+code runs up to eight workers. The VIEW `Live` ignores thread locals that are
+always written before they are read, and which worker is at which step.
+
+A decode can stop at any time in the model, because `loader_needs_cpu` also
+stops it and the loader is not modeled. How fast a press stops a decode is a
+matter of the test
+`next_interrupts_a_running_analysis_decode_which_then_starts_over`.
 
 Left out: pause (a paused, silent callback renders nothing), audition (skip is
 refused), labeling mode, the wait thread's phase check, a full or disconnected
 navigation channel, the error paths of `request_skip_next`, `wait_out_startup`,
 the preview upgrade in core (it re-accepts a queued request since `e6d4916`),
 and the memory ordering of the atomics. TLC explores sequentially consistent
-interleavings only. `LIBRARY_ANALYSIS_BUSY` uses Release stores and Acquire
-loads, which on their own do not order a store before a later load of another
-atomic, so the analysis handshake is not verified on weakly ordered CPUs.
+interleavings only. `LIBRARY_ANALYSIS_BUSY` is SeqCst, but the `MANUAL_NEXT_*`
+flags use Release stores and Acquire loads, so the order of a store to one and
+a later load of the other is not verified on weakly ordered CPUs.
 
 The model is written by hand. The source and writer checks catch renamed or
 moved code and new writes, but not a changed meaning inside a cited function,
