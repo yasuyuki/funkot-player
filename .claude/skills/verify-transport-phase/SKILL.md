@@ -48,10 +48,10 @@ Run when a diff touches any name in the description, adds or removes a
 `playback_session_alive` returns. Line moves alone do not need a run: model
 references are scoped by function name, not line number.
 
-Sync commit: `440715daf49a0116be8ffe74a2cbb3daf125aa38`. To see what changed since:
+Sync commit: `072c8cae71df1eba6f4853cb3c503dacd7006001`. To see what changed since:
 
 ```sh
-git diff 440715daf49a0116be8ffe74a2cbb3daf125aa38 -- src-tauri/src/lib.rs
+git diff 072c8cae71df1eba6f4853cb3c503dacd7006001 -- src-tauri/src/lib.rs
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
