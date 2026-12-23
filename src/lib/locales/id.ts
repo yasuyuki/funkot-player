@@ -313,6 +313,8 @@ export const id: Messages = {
       : on
         ? "Mode pelabelan: ON (hanya memutar 20 detik awal)"
         : "Mode pelabelan: OFF",
+  resetAnalysisItem: "Atur ulang hasil analisis",
+  confirmResetAnalysis: "Tutup aplikasi dan hapus hasil analisis otomatis semua lagu saat dibuka kembali? Koreksi manual, daftar putar, dan pengaturan tetap tersimpan. Lagu dianalisis saat diputar. Pilih Pindai ulang untuk menganalisis semua lagu.",
   clearLabelsItem: "Hapus label",
   confirmClearLabels: "Hapus semua label?",
   clearedLabels: "Label telah dihapus",

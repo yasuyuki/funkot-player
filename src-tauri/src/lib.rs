@@ -4347,6 +4347,27 @@ struct LabelStats {
     not_funkot: usize,
 }
 
+// Consume the request before queue restoration, with no playback or analysis writers.
+const RESET_ANALYSIS: &str = "reset-analysis-on-start";
+static STARTUP_RESET: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+#[tauri::command]
+fn reset_analysis(app: tauri::AppHandle) -> Result<(), String> {
+    let dirs = resolve_dirs(&app)?;
+    std::fs::write(Path::new(&dirs.data_dir).join(RESET_ANALYSIS), b"")
+        .map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> {
+    match std::fs::remove_file(data.join(RESET_ANALYSIS)) {
+        Ok(()) => Some(funkot_core::cache::purge_auto(cache).map(|_| ()).map_err(|e| e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(e.to_string())),
+    }
+}
+
 static ANALYZING: AtomicBool = AtomicBool::new(false);
 /// Files the analysis workers hold; see [`AnalysisClaim`].
 static LIBRARY_ANALYSIS_BUSY: AtomicUsize = AtomicUsize::new(0);
@@ -4478,6 +4499,7 @@ fn apply_non_funkot_gate_from_index(
 
 fn preload_queue_tab(app: &tauri::AppHandle, data: PathBuf, cache_dir: &Path) {
     use tauri::Manager;
+    *STARTUP_RESET.lock().unwrap_or_else(|e| e.into_inner()) = take_analysis_reset(&data, cache_dir);
     let _ = DATA_DIR.set(data.clone());
     let state = app.state::<AppState>();
     let _prestart = playlist_service::lock_prestart_queue();
@@ -4619,6 +4641,31 @@ mod cache_state_tests {
             std::fs::read(destination.join("sentinel")).unwrap(),
             b"old user data"
         );
+    }
+
+    #[test]
+    fn reset_is_consumed_once_and_keeps_manual_edits() {
+        let data = TempDir::new("reset-data");
+        let cache = TempDir::new("reset-cache");
+        let (track, mut analysis) = track_with_analysis(&data.0);
+        store_for(&track, &cache.0, &analysis);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let manual = data.0.join("manual.wav");
+        std::fs::write(&manual, b"manual").unwrap();
+        analysis.intro_bars_manual = true;
+        analysis.intro_bars = 16;
+        store_for(&manual, &cache.0, &analysis);
+        let manual_hash = funkot_core::cache::content_hash(&manual).unwrap();
+        assert!(take_analysis_reset(&data.0, &cache.0).is_none());
+        assert!(analyzed_cache_entry(&cache.0, &hash).is_some());
+        std::fs::write(data.0.join(RESET_ANALYSIS), b"").unwrap();
+        take_analysis_reset(&data.0, &cache.0).unwrap().unwrap();
+        assert!(!cache.0.join(format!("{hash}.json")).exists());
+        let saved: funkot_core::TrackAnalysis = serde_json::from_slice(
+            &std::fs::read(cache.0.join(format!("{manual_hash}.json"))).unwrap()).unwrap();
+        assert!(saved.needs_reanalysis && saved.intro_bars_manual);
+        assert_eq!(saved.intro_bars, 16);
+        assert!(take_analysis_reset(&data.0, &cache.0).is_none());
     }
 
     #[test]
@@ -6757,7 +6804,11 @@ fn refresh_library(app: tauri::AppHandle, kick_analysis: bool) -> Result<Library
         let _ = app.emit("library-scan", progress);
     })?;
     if kick_analysis {
-        analyze_these(&app, result.pending_analysis, &cache_dir, &data_dir);
+        // Leave the first scan cold. Playback analyzes on demand until a rescan.
+        match STARTUP_RESET.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(reset) => reset?,
+            None => analyze_these(&app, result.pending_analysis, &cache_dir, &data_dir),
+        }
     }
     Ok(result.reply)
 }
@@ -8623,6 +8674,7 @@ pub fn run() {
             set_folder_label,
             undo_last_folder_label,
             label_stats,
+            reset_analysis,
             clear_labels,
             clear_play_log,
             clear_play_counts,

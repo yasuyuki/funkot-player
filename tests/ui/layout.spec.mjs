@@ -176,6 +176,22 @@ test("two-column boundary and overflow menu preserve controls and focus", async 
   await expect(menu).toBeFocused();
 });
 
+test("reset analysis confirms exit and sends only the confirmed request", async ({ page }, testInfo) => {
+  await page.goto("/tests/ui/");
+  await page.getByRole("button", { name: "menu", exact: true }).click();
+  const reset = page.getByRole("button", { name: "Reset analysis results" });
+  await reset.scrollIntoViewIfNeeded();
+  await capture(page, testInfo, "reset-analysis");
+  const count = () => page.evaluate(() => window.__uiFixture.calls.filter(c => c.command === "reset_analysis").length);
+  page.once("dialog", dialog => dialog.dismiss());
+  await reset.click();
+  expect(await count()).toBe(0);
+  page.once("dialog", dialog => dialog.accept());
+  await reset.click();
+  await expect.poll(count).toBe(1);
+  await expect(reset).toBeHidden();
+});
+
 test("admission toggle reports a failed save and keeps the visible setting", async ({ page }, testInfo) => {
   await page.goto("/tests/ui/");
   const menu = page.getByRole("button", { name: "menu", exact: true });

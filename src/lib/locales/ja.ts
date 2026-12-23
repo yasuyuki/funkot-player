@@ -309,6 +309,8 @@ export const ja: Messages = {
       : on
         ? "ラベリングモード: ON（頭20秒だけ再生）"
         : "ラベリングモード: OFF",
+  resetAnalysisItem: "解析結果をリセット",
+  confirmResetAnalysis: "アプリを終了し、次回起動時に全曲の自動解析結果を消しますか？ 手動補正、プレイリスト、設定は残ります。次回は再生する曲から解析します。一括解析は「再スキャン」で再開できます。",
   clearLabelsItem: "ラベルを消す",
   confirmClearLabels: "ラベルを全部消しますか？",
   clearedLabels: "ラベルを消しました",

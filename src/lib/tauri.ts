@@ -394,6 +394,10 @@ export function labelStats(): Promise<LabelStats> {
   return ipc.invoke<LabelStats>("label_stats");
 }
 
+export function resetAnalysis(): Promise<void> {
+  return ipc.invoke("reset_analysis");
+}
+
 export function clearLabels(): Promise<void> {
   return ipc.invoke<void>("clear_labels");
 }

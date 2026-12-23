@@ -320,6 +320,8 @@ export const en = {
       : on
         ? "Labeling mode: ON (plays the first 20 seconds only)"
         : "Labeling mode: OFF",
+  resetAnalysisItem: "Reset analysis results",
+  confirmResetAnalysis: "Close the app and clear automatic analysis for all tracks on next launch? Manual edits, playlists and settings are kept. Tracks will be analyzed as you play. Use Rescan to resume bulk analysis.",
   clearLabelsItem: "Clear labels",
   confirmClearLabels: "Clear all labels?",
   clearedLabels: "Cleared labels",

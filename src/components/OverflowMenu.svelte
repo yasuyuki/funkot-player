@@ -1,6 +1,6 @@
 <script lang="ts">
   import { store } from "../lib/state.svelte";
-  import { openMusicDir, shareFeedback } from "../lib/tauri";
+  import { openMusicDir, resetAnalysis, shareFeedback } from "../lib/tauri";
   import { toast } from "../lib/toast.svelte";
   import { ui, type View } from "../lib/ui.svelte";
   import { sessionActive } from "../lib/transportMode";
@@ -21,6 +21,7 @@
   let musicDirBusy = $state(false);
   let allowNonFunkotBusy = $state(false);
   let labelingModeBusy = $state(false);
+  let resetBusy = $state(false);
   let clearLabelsBusy = $state(false);
   let clearPlayLogBusy = $state(false);
   let clearPlayCountsBusy = $state(false);
@@ -140,6 +141,19 @@
       toast.notify(t.labelingModeToast(store.labelingMode, labelingModePending));
     } finally {
       labelingModeBusy = false;
+    }
+  }
+
+  async function onResetAnalysis() {
+    if (resetBusy || !window.confirm(t.confirmResetAnalysis)) return;
+    resetBusy = true;
+    ui.menuOpen = false;
+    try {
+      await resetAnalysis();
+    } catch (error) {
+      toast.notify(String(error));
+    } finally {
+      resetBusy = false;
     }
   }
 
@@ -282,6 +296,9 @@
           {t.labelingModeItem(store.labelingMode, labelingModePending)}
         </button>
       {/if}
+      <button class="menu-item" type="button" onclick={onResetAnalysis} disabled={resetBusy}>
+        {t.resetAnalysisItem}
+      </button>
       <button class="menu-item" type="button" onclick={onClearLabels} disabled={clearLabelsBusy}>
         {t.clearLabelsItem}
       </button>
