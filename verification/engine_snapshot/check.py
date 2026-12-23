@@ -32,7 +32,7 @@ COVERED = (
     "scripts/check-engine-snapshot.sh",
     ".claude/skills/verify-engine-snapshot/",
 )
-PUBLISH_RE = re.compile(r"publish_engine_observation\s*\(|observation\.publish\s*\(")
+PUBLISH_RE = re.compile(r"publish_engine_observation\s*\(|observation\s*\.\s*publish\s*\(")
 LOCK_RE = re.compile(r"\.lock\(|try_lock\(|fn publish_engine_observation\b|fn resume_finished_engine\b")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 RESULT_RE = re.compile(
@@ -172,7 +172,7 @@ def parse_name_status(text):
 def parse_diff(diff):
     path = None
     hunks = []
-    publish_edits = []
+    sides = {}
     for line in diff.splitlines():
         if line.startswith("diff --git "):
             path = line.split(" b/", 1)[-1]
@@ -183,23 +183,24 @@ def parse_diff(diff):
                 length = int(match.group(2) or "1")
                 hunks.append((path, start, start + max(length, 1) - 1))
         elif path and (line.startswith("+") or line.startswith("-")) and not line.startswith(("+++", "---")):
-            if PUBLISH_RE.search(line[1:]):
-                publish_edits.append(path)
+            sides.setdefault((path, line[0]), []).append(line[1:])
+    # rustfmt can split one publish call over several lines.
+    publish_edits = [side[0] for side, changed in sides.items() if PUBLISH_RE.search("\n".join(changed))]
     return hunks, publish_edits
 
 
 def publish_spans(text):
     lines = text.splitlines()
     spans = []
-    for index, line in enumerate(lines, 1):
-        if not PUBLISH_RE.search(line):
-            continue
-        start = index
-        for earlier in range(index - 1, max(0, index - 200), -1):
+    for match in PUBLISH_RE.finditer(text):
+        first = text.count("\n", 0, match.start()) + 1
+        last = text.count("\n", 0, match.end()) + 1
+        start = first
+        for earlier in range(first - 1, max(0, first - 200), -1):
             if LOCK_RE.search(lines[earlier - 1]):
                 start = earlier
                 break
-        spans.append((start, index))
+        spans.append((start, last))
     return spans
 
 
@@ -267,6 +268,8 @@ def self_test(verbose=False):
         "+observation.publish(None, true);",
     ])
     assert decide("A\tsrc-tauri/src/side.rs", added, {})["proof_required"]
+    split = added.replace("+observation.publish(", "+    observation\n+        .publish(")
+    assert decide("A\tsrc-tauri/src/side.rs", split, {})["assumption_review"]
     assert not decide("M\tsrc/App.tsx", "@@ -1 +1 @@\n-let x = 1;\n+let x = 2;\n", {})["proof_required"]
     old = "\n".join([
         "fn open() {",
@@ -286,6 +289,7 @@ def self_test(verbose=False):
         "M\tsrc-tauri/src/lib.rs", lock_edit,
         {"src-tauri/src/lib.rs": new}, {"src-tauri/src/lib.rs": old})
     assert lock_decision["proof_required"] and lock_decision["assumption_review"]
+    assert publish_spans(old.replace("observation.publish(", "observation\n        .publish(")) == [(2, 5)]
     condition_decision = decide("M\tsrc-tauri/src/engine_observation.rs", condition, {})
     assert condition_decision["proof_required"] and not condition_decision["assumption_review"]
     far = "\n".join([

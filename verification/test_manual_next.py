@@ -75,6 +75,11 @@ class ManualNextSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"manual Next writers changed"):
             CHECK.validate_writers(self.tree, expected=WRITERS)
 
+    def test_new_send_split_over_lines_is_rejected(self):
+        self.source.write_text(SOURCE.replace("    let x = 1;\n", "    playback\n        .nav_tx\n        .try_send(action);\n"))
+        with self.assertRaisesRegex(RuntimeError, r"manual Next writers changed"):
+            CHECK.validate_writers(self.tree, expected=WRITERS)
+
     def test_every_atomic_write_method_counts_and_a_load_does_not(self):
         for call in ("MANUAL_NEXT_PENDING.swap(false, Ordering::AcqRel)",
                      "MANUAL_NEXT_IN_FLIGHT.fetch_or(true, Ordering::SeqCst)",

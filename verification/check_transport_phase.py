@@ -65,6 +65,11 @@ def test_module_lines(lines):
     return inside
 
 
+def layout_free(text):
+    """Drop what rustfmt changes when it wraps a line: whitespace and trailing commas."""
+    return re.sub(r"\s+|,(?=\s*[)\]}])", "", text)
+
+
 def function_bodies(text):
     """Map each non-test function name to the list of its bodies' text."""
     lines = text.splitlines()
@@ -99,7 +104,7 @@ def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
         function, fragment = match["function"], match["fragment"]
         if function not in bodies:
             raise RuntimeError(f"source reference {location} names fn {function}, which lib.rs no longer defines")
-        if not any(fragment in body for body in bodies[function]):
+        if not any(layout_free(fragment) in layout_free(body) for body in bodies[function]):
             raise RuntimeError(
                 f"source reference {location} expects fn {function} to contain {fragment!r}"
             )

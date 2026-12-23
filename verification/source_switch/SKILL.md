@@ -10,7 +10,7 @@ player's `AGENTS.md` and `verification/README.md`. The shared editing source is
 `verification/source_switch/SKILL.md` is its byte-identical distribution.
 Update both together through their registered tasks.
 
-The product audit anchor is `072c8cae71df1eba6f4853cb3c503dacd7006001`, with
+The product audit anchor is `62206afec62e2640fdaddc298e15acaee51fd23a`, with
 adopted core `7b4c1920884b757c1e6a72905f456e41e9be9f40`. These identify the last
 reviewed implementation, not permission to substitute that core for the current
 `funkot-core.commit`. Read every intervening covered change before advancing the

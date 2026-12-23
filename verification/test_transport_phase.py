@@ -57,6 +57,10 @@ class TransportPhaseSourceTests(unittest.TestCase):
         self.source.write_text("// inserted\n\n" + SOURCE)
         self.assertEqual(CHECK.validate_source_references(self.tree, expected_count=1), 1)
 
+    def test_reference_survives_rewrapped_code(self):
+        self.source.write_text(SOURCE.replace("set_phase(Phase::Paused);", "set_phase(\n            Phase::Paused,\n        );"))
+        self.assertEqual(CHECK.validate_source_references(self.tree, expected_count=1), 1)
+
     def test_fragment_outside_its_function_is_rejected(self):
         self.source.write_text(SOURCE.replace(
             "        set_phase(Phase::Paused);\n", "").replace("    let x = 1;\n", "    set_phase(Phase::Paused);\n"))

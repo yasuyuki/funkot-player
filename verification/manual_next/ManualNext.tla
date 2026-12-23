@@ -435,7 +435,7 @@ AnalysisLoadsInFlight(w) ==
 AnalysisYields(w) ==
     /\ apc[w] = "back"
     /\ busy' = Released                \* lib.rs:drop | LIBRARY_ANALYSIS_BUSY.fetch_sub(1, Ordering::SeqCst);
-    /\ SetsWorker(w, "set")            \* lib.rs:decode_for_analysis | let Some(claim) = claim_analysis() else { continue };
+    /\ SetsWorker(w, "set")            \* lib.rs:decode_for_analysis | let Some(claim) = claim_analysis() else { continue; };
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars>>
 

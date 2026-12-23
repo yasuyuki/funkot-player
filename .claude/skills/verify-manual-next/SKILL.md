@@ -77,11 +77,11 @@ or `commit_future_update` in funkot-core do with a queued
 `TransitionToNext`. Line moves alone do not need a run: model references are
 scoped by function name, not line number.
 
-Sync commit: `072c8cae71df1eba6f4853cb3c503dacd7006001` (core pin
+Sync commit: `62206afec62e2640fdaddc298e15acaee51fd23a` (core pin
 `7b4c1920884b757c1e6a72905f456e41e9be9f40`). To see what changed since:
 
 ```sh
-git diff 072c8cae71df1eba6f4853cb3c503dacd7006001 -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
+git diff 62206afec62e2640fdaddc298e15acaee51fd23a -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward

@@ -14,7 +14,7 @@ import tempfile
 import time
 
 import check_source_switch as shared
-from check_transport_phase import function_bodies
+from check_transport_phase import function_bodies, layout_free
 
 SPEC = "verification/manual_next/ManualNext.tla"
 CONFIG = "verification/manual_next/ManualNext.cfg"
@@ -96,7 +96,7 @@ def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
         function, fragment = match["function"], match["fragment"]
         if function not in bodies:
             raise RuntimeError(f"source reference {location} names fn {function}, which lib.rs no longer defines")
-        if not any(fragment in body for body in bodies[function]):
+        if not any(layout_free(fragment) in layout_free(body) for body in bodies[function]):
             raise RuntimeError(f"source reference {location} expects fn {function} to contain {fragment!r}")
         references += 1
     if references != expected_count:
@@ -115,7 +115,7 @@ def validate_writers(tree, expected=WRITERS):
                 counts[write] = counts.get(write, 0) + 1
         for write in CALLS:
             # A function's own name in its signature is not a call.
-            count = sum(body.count(write) for body in texts)
+            count = sum(layout_free(body).count(write) for body in texts)
             if write == "dispatch_manual_next(" and name == "dispatch_manual_next":
                 count -= len(texts)
             if write == "claim_analysis()" and name == "claim_analysis":

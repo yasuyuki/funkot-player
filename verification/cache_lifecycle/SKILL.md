@@ -8,7 +8,7 @@ Use the selected `funkot-player` working-set member. The shared editing source
 is `agent-rules/skills/verify-funkot-test-cache/SKILL.md`; the player's
 `verification/cache_lifecycle/SKILL.md` is its byte-identical distribution.
 Update both together. The last product synchronization is
-`440715daf49a0116be8ffe74a2cbb3daf125aa38`.
+`62206afec62e2640fdaddc298e15acaee51fd23a`.
 Advance that anchor only after checking every intervening change to the covered
 code and confirming that the model still describes it.
 

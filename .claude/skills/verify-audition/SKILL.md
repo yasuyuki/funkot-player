@@ -39,8 +39,8 @@ changes when the banner shows, when `src/lib/transportMode.ts` changes
 `primaryMode`, or when `verification/audition` or `verification/check_audition.py`
 changes.
 
-Sync commit: `072c8cae71df1eba6f4853cb3c503dacd7006001`. The model was last confirmed against the code at that
-commit. Run `git diff 072c8cae71df1eba6f4853cb3c503dacd7006001 -- src-tauri/src/lib.rs src/components/PlaybackBar.svelte
+Sync commit: `62206afec62e2640fdaddc298e15acaee51fd23a`. The model was last confirmed against the code at that
+commit. Run `git diff 62206afec62e2640fdaddc298e15acaee51fd23a -- src-tauri/src/lib.rs src/components/PlaybackBar.svelte
 src/lib/transportMode.ts` and read every hunk that touches the names above. Move
 the sync commit forward only after you confirm that every model action and line
 comment still describes the code at the new commit.

@@ -28,7 +28,7 @@ covers fail the check. Kani can warn about unsupported *unreachable* panic
 machinery; reaching it must still fail verification.
 
 The proof last matched `playlist_progress.rs` and `queue_progress.rs` at
-`440715daf49a0116be8ffe74a2cbb3daf125aa38`.
+`62206afec62e2640fdaddc298e15acaee51fd23a`.
 
 ## Property and scope
 
