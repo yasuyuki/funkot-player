@@ -267,9 +267,9 @@ intro / outro の手直し
 不適切なつなぎのフラグと意見 ZIP
 ```
 
-**このバージョンの新機能（1.0.0）:**
+**このバージョンの新機能（1.1.0）:**
 ```text
-画面を3つのタブと下部のドックに作り直し、一覧に表示できる曲数を増やしました。検索はひとつの入力欄にまとめ、曲の詳細パネルからタグを直接編集できます。再生中の曲を押すと詳細を開き、プレイリストには残りの再生時間を表示します。再生待ちへ多数の曲を一度に追加したときに音が途切れる不具合を直しました。
+最初の曲の読み込み中に再生を始められるようになりました。複数の曲を並行して解析し、長い曲一覧では表示範囲の近くの行だけを描画します。手動での編集を残したまま、自動解析の結果をリセットできるようになりました。
 ```
 
 ### English
@@ -315,9 +315,9 @@ Adjust intro / outro
 Flag a bad transition and keep a feedback ZIP
 ```
 
-**What's new in this version (1.0.0):**
+**What's new in this version (1.1.0):**
 ```text
-A redesigned layout with three tabs and a bottom dock fits more tracks on screen. Search now uses a single field, and you can edit tags directly in the track detail panel. Tap the playing track to open its details; playlists show their remaining play time. Fixed a gap of silence when adding many tracks to Up next at once.
+Playback can start while the first track is still loading. Funkot now analyzes several tracks at once and renders only the rows near the visible part of long lists. You can reset automatic analysis results without losing your manual edits.
 ```
 
 ### Bahasa Indonesia
@@ -363,9 +363,9 @@ Sesuaikan intro / outro
 Tandai transisi yang tidak pas dan simpan ZIP masukan
 ```
 
-**Yang baru di versi ini (1.0.0):**
+**Yang baru di versi ini (1.1.0):**
 ```text
-Tata letak baru dengan tiga tab dan dok di bawah menampilkan lebih banyak lagu di layar. Pencarian kini memakai satu kolom, dan tag dapat disunting langsung di panel detail lagu. Ketuk lagu yang sedang diputar untuk membuka detailnya; playlist menampilkan sisa waktu putarnya. Memperbaiki jeda hening saat menambahkan banyak lagu ke Diputar berikutnya sekaligus.
+Pemutaran dapat dimulai saat lagu pertama masih dimuat. Funkot kini menganalisis beberapa lagu sekaligus dan hanya merender baris di sekitar bagian daftar yang terlihat. Anda dapat mengatur ulang hasil analisis otomatis tanpa kehilangan suntingan manual.
 ```
 
 ---
