@@ -473,7 +473,7 @@ jobs:
 
   # The Linux and Windows jobs never compile cfg(target_os = "android") or cfg(mobile) code.
   # Clippy does not link, so it needs only the NDK compilers for the C++ dependency, which
-  # `tauri android build` would otherwise set. A build from nothing takes under a minute, so
+  # `tauri android build` would otherwise set. A build from nothing takes a minute or two, so
   # there is no Cargo cache.
   android-clippy:
     name: Android Clippy
