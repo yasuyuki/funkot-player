@@ -63,7 +63,13 @@ mod proofs {
             Some(Cause::AutomaticFill) => assert!(matches!(e, Event::AutomaticFill { .. })),
             Some(Cause::UserDelete) => assert!(matches!(e, Event::UserDelete(_))),
             Some(Cause::AdmissionDisabled) => assert!(matches!(e, Event::AdmissionDisabled(_))),
-            Some(Cause::PreparationFailed) => assert!(matches!(e, Event::PreparationFailed { automatic: true, .. })),
+            Some(Cause::PreparationFailed) => assert!(matches!(
+                e,
+                Event::PreparationFailed {
+                    automatic: true,
+                    ..
+                }
+            )),
             Some(Cause::PlaybackStarted) => assert!(matches!(e, Event::PlaybackStarted { .. })),
             None => assert_eq!(after.present, before),
         }
@@ -88,11 +94,15 @@ mod proofs {
             "admission off removes known non-Funkot"
         );
         kani::cover!(
-            before && !after.present && matches!(e, Event::PreparationFailed { entry, automatic: true } if entry == target),
+            before
+                && !after.present
+                && matches!(e, Event::PreparationFailed { entry, automatic: true } if entry == target),
             "failed automatic pick leaves"
         );
         kani::cover!(
-            before && after.present && matches!(e, Event::PreparationFailed { entry, automatic: false } if entry == target),
+            before
+                && after.present
+                && matches!(e, Event::PreparationFailed { entry, automatic: false } if entry == target),
             "failed manual entry stays"
         );
         kani::cover!(
@@ -190,12 +200,21 @@ mod proofs {
                 admitted: false,
             },
         );
-        assert_eq!(rejected, Update { present: before, accepted: None });
+        assert_eq!(
+            rejected,
+            Update {
+                present: before,
+                accepted: None
+            }
+        );
         kani::cover!(
             request && !before && !available.present,
             "usable entry blocks fill"
         );
-        kani::cover!(!before && !rejected.present, "rejected candidate cannot fill");
+        kani::cover!(
+            !before && !rejected.present,
+            "rejected candidate cannot fill"
+        );
         kani::cover!(!before && !unsolicited.present, "absence alone cannot fill");
     }
 }

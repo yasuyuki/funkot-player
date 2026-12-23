@@ -38,7 +38,10 @@ const UNITY_SNAP: f64 = 1e-6;
 impl Limiter {
     pub fn new(sample_rate: u32) -> Self {
         let frames = f64::from(sample_rate.max(1)) * RELEASE_SECS;
-        Self { gain: 1.0, release: 1.0 - (-1.0 / frames).exp() }
+        Self {
+            gain: 1.0,
+            release: 1.0 - (-1.0 / frames).exp(),
+        }
     }
 
     pub fn process(&mut self, out: &mut [f32]) {
@@ -88,7 +91,9 @@ mod tests {
     use super::*;
 
     fn run(frames: &[[f32; 2]]) -> Vec<f32> {
-        let mut callback = guarded(48_000, |out: &mut [f32], source: &Vec<f32>| out.copy_from_slice(source));
+        let mut callback = guarded(48_000, |out: &mut [f32], source: &Vec<f32>| {
+            out.copy_from_slice(source)
+        });
         let source: Vec<f32> = frames.iter().flatten().copied().collect();
         let mut out = vec![9.0; source.len()];
         callback(&mut out, &source);
@@ -97,17 +102,29 @@ mod tests {
 
     #[test]
     fn in_range_audio_is_untouched() {
-        let frames = [[0.25, -0.5], [1.0, -1.0], [-0.0, 0.0], [f32::MIN_POSITIVE, -1e-30]];
+        let frames = [
+            [0.25, -0.5],
+            [1.0, -1.0],
+            [-0.0, 0.0],
+            [f32::MIN_POSITIVE, -1e-30],
+        ];
         let out = run(&frames);
         let expected: Vec<u32> = frames.iter().flatten().map(|x| x.to_bits()).collect();
-        assert_eq!(out.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            out.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            expected
+        );
     }
 
     #[test]
     fn an_over_lowers_both_channels_together_and_keeps_their_ratio() {
         let out = run(&[[2.0, -1.0], [2.0, -1.0], [0.5, 0.25]]);
         assert_eq!(&out[..4], &[1.0, -0.5, 1.0, -0.5]);
-        assert!(out[4] > 0.25 && out[4] < 0.2501, "gain is released slowly: {}", out[4]);
+        assert!(
+            out[4] > 0.25 && out[4] < 0.2501,
+            "gain is released slowly: {}",
+            out[4]
+        );
         assert!((out[4] / out[5] - 2.0).abs() < 1e-6);
     }
 
@@ -126,7 +143,12 @@ mod tests {
 
     #[test]
     fn non_finite_frames_become_silence_without_muting_what_follows() {
-        let out = run(&[[f32::NAN, 0.5], [f32::INFINITY, 0.5], [0.5, f32::NEG_INFINITY], [0.5, -0.5]]);
+        let out = run(&[
+            [f32::NAN, 0.5],
+            [f32::INFINITY, 0.5],
+            [0.5, f32::NEG_INFINITY],
+            [0.5, -0.5],
+        ]);
         assert_eq!(out, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, -0.5]);
     }
 }

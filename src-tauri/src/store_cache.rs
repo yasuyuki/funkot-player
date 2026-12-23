@@ -28,8 +28,7 @@ pub fn content_hash(dir: &Path, path: &Path) -> io::Result<String> {
     if let Some(hash) = with_index(dir, |index| store::fingerprint_hit(path, index)) {
         return Ok(hash);
     }
-    funkot_core::cache::content_hash(path)
-        .map_err(|e| io::Error::other(e.to_string()))
+    funkot_core::cache::content_hash(path).map_err(|e| io::Error::other(e.to_string()))
 }
 
 pub fn save_hash_index(dir: &Path, index: &HashIndex) -> io::Result<()> {
@@ -89,9 +88,9 @@ mod tests {
 
     fn entry(hash: &str, mtime_ms: u64, len: u64) -> HashIndexEntry {
         HashIndexEntry {
-                metadata_version: 0,
-                embedded_metadata: None,
-                metadata_error: None,
+            metadata_version: 0,
+            embedded_metadata: None,
+            metadata_error: None,
             mtime_ms,
             len,
             hash: hash.into(),

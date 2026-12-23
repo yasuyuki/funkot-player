@@ -18,7 +18,6 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-
 use crate::playback_state::PlaybackStore;
 use crate::playlists::LoadState;
 use crate::queue::{QueueItem, QueueOrigin};
@@ -125,7 +124,12 @@ pub(crate) fn load_legacy_queue_strict(dir: &Path) -> Result<Option<Vec<QueueIte
     };
     let items: Vec<PersistedQueueItem> =
         serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
-    Ok(Some(items.into_iter().map(PersistedQueueItem::into_item).collect()))
+    Ok(Some(
+        items
+            .into_iter()
+            .map(PersistedQueueItem::into_item)
+            .collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -182,7 +186,10 @@ where
     D: serde::Deserializer<'de>,
 {
     let items: Vec<PersistedQueueItem> = serde::Deserialize::deserialize(deserializer)?;
-    Ok(items.into_iter().map(PersistedQueueItem::into_item).collect())
+    Ok(items
+        .into_iter()
+        .map(PersistedQueueItem::into_item)
+        .collect())
 }
 
 impl Session {
@@ -366,10 +373,7 @@ fn persistence_io_error(error: crate::playlists::PlaylistError) -> io::Error {
     io::Error::other(format!("{error:?}"))
 }
 
-pub fn restored_pending(
-    in_flight: &[QueueItem],
-    saved_queue: &[QueueItem],
-) -> Vec<QueueItem> {
+pub fn restored_pending(in_flight: &[QueueItem], saved_queue: &[QueueItem]) -> Vec<QueueItem> {
     let active = in_flight.first().cloned();
     let mut combined: Vec<QueueItem> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -380,7 +384,10 @@ pub fn restored_pending(
     }
     let mut restored = Vec::new();
     if let Some(active) = active {
-        if let Some(pos) = combined.iter().position(|item| item.entry_id == active.entry_id) {
+        if let Some(pos) = combined
+            .iter()
+            .position(|item| item.entry_id == active.entry_id)
+        {
             combined.remove(pos);
         }
         restored.push(active);
@@ -400,7 +407,10 @@ pub fn restored_pending(
 }
 
 pub fn retire_revoked(in_flight: &mut Vec<QueueItem>, revoked: &QueueItem) {
-    if let Some(pos) = in_flight.iter().position(|item| item.entry_id == revoked.entry_id) {
+    if let Some(pos) = in_flight
+        .iter()
+        .position(|item| item.entry_id == revoked.entry_id)
+    {
         in_flight.remove(pos);
     }
 }
@@ -695,10 +705,7 @@ pub fn arrivals_commit_plan(kind: ArrivalsKind, complete: bool) -> ArrivalsCommi
 
 fn unique_tmp_beside(dest: &Path) -> PathBuf {
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    let name = dest
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
+    let name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("file");
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -768,26 +775,31 @@ pub fn resolve_content_hash(path: &Path, index: &mut HashIndex) -> io::Result<St
         }
     }
 
-    let hash = funkot_core::cache::content_hash(path)
-        .map_err(|e| io::Error::other(e.to_string()))?;
+    let hash =
+        funkot_core::cache::content_hash(path).map_err(|e| io::Error::other(e.to_string()))?;
 
     if let Some((mtime_ms, len)) = fingerprint {
         let prior = index.get(&key).cloned();
-        let (metadata_version, embedded_metadata, metadata_error) = prior.as_ref()
+        let (metadata_version, embedded_metadata, metadata_error) = prior
+            .as_ref()
             .filter(|old| old.hash == hash)
-            .map(|old| (old.metadata_version, old.embedded_metadata.clone(), old.metadata_error.clone()))
+            .map(|old| {
+                (
+                    old.metadata_version,
+                    old.embedded_metadata.clone(),
+                    old.metadata_error.clone(),
+                )
+            })
             .unwrap_or_default();
         let (first_seen, added_order, tags_cached, title, artist) = match prior {
             None => (None, None, false, None, None),
-            Some(old) if old.hash == hash => {
-                (
-                    old.first_seen,
-                    old.added_order,
-                    old.tags_cached,
-                    old.title,
-                    old.artist,
-                )
-            }
+            Some(old) if old.hash == hash => (
+                old.first_seen,
+                old.added_order,
+                old.tags_cached,
+                old.title,
+                old.artist,
+            ),
             Some(_) => {
                 let now = utc_rfc3339_now();
                 (Some(now), None, false, None, None)
@@ -820,9 +832,12 @@ pub fn fingerprint_hit(path: &Path, index: &HashIndex) -> Option<String> {
 }
 
 pub fn resolve_library_file(path: &Path, index: &mut HashIndex) -> io::Result<ResolvedLibraryFile> {
-    resolve_library_file_with(path, index,
+    resolve_library_file_with(
+        path,
+        index,
         |p| funkot_core::cache::content_hash(p).map_err(|e| e.to_string()),
-        crate::audio_metadata::probe)
+        crate::audio_metadata::probe,
+    )
 }
 
 fn resolve_library_file_with(
@@ -835,16 +850,28 @@ fn resolve_library_file_with(
     let fingerprint = file_mtime_ms_and_len(path)
         .ok_or_else(|| io::Error::other("source fingerprint unavailable"))?;
     let prior = index.get(&key).cloned();
-    let hit = prior.as_ref().is_some_and(|e| (e.mtime_ms, e.len) == fingerprint);
+    let hit = prior
+        .as_ref()
+        .is_some_and(|e| (e.mtime_ms, e.len) == fingerprint);
     if hit {
         let entry = prior.as_ref().unwrap();
-        if entry.tags_cached && entry.metadata_version == METADATA_VERSION
-            && entry.metadata_error.is_none() && entry.embedded_metadata.is_some() {
-            return Ok(ResolvedLibraryFile { hash: entry.hash.clone(), title: entry.title.clone(), artist: entry.artist.clone() });
+        if entry.tags_cached
+            && entry.metadata_version == METADATA_VERSION
+            && entry.metadata_error.is_none()
+            && entry.embedded_metadata.is_some()
+        {
+            return Ok(ResolvedLibraryFile {
+                hash: entry.hash.clone(),
+                title: entry.title.clone(),
+                artist: entry.artist.clone(),
+            });
         }
     }
-    let hash = if hit { prior.as_ref().unwrap().hash.clone() }
-        else { hash_file(path).map_err(io::Error::other)? };
+    let hash = if hit {
+        prior.as_ref().unwrap().hash.clone()
+    } else {
+        hash_file(path).map_err(io::Error::other)?
+    };
     let result = probe(path);
     if file_mtime_ms_and_len(path) != Some(fingerprint) {
         return Err(io::Error::other("source changed while reading metadata"));
@@ -857,14 +884,40 @@ fn resolve_library_file_with(
     };
     let added_order = same.and_then(|old| old.added_order);
     let (title, artist, embedded_metadata, metadata_error) = match result {
-        Ok(metadata) => (metadata.title.clone(), metadata.artist.clone(), Some(metadata), None),
-        Err(_) => (same.and_then(|e| e.title.clone()), same.and_then(|e| e.artist.clone()),
-            same.and_then(|e| e.embedded_metadata.clone()), Some("metadata_probe_failed".to_string())),
+        Ok(metadata) => (
+            metadata.title.clone(),
+            metadata.artist.clone(),
+            Some(metadata),
+            None,
+        ),
+        Err(_) => (
+            same.and_then(|e| e.title.clone()),
+            same.and_then(|e| e.artist.clone()),
+            same.and_then(|e| e.embedded_metadata.clone()),
+            Some("metadata_probe_failed".to_string()),
+        ),
     };
-    index.insert(key, HashIndexEntry { mtime_ms: fingerprint.0, len: fingerprint.1, hash: hash.clone(),
-        tags_cached: metadata_error.is_none(), title: title.clone(), artist: artist.clone(),
-        metadata_version: METADATA_VERSION, embedded_metadata, metadata_error, first_seen, added_order });
-    Ok(ResolvedLibraryFile { hash, title, artist })
+    index.insert(
+        key,
+        HashIndexEntry {
+            mtime_ms: fingerprint.0,
+            len: fingerprint.1,
+            hash: hash.clone(),
+            tags_cached: metadata_error.is_none(),
+            title: title.clone(),
+            artist: artist.clone(),
+            metadata_version: METADATA_VERSION,
+            embedded_metadata,
+            metadata_error,
+            first_seen,
+            added_order,
+        },
+    );
+    Ok(ResolvedLibraryFile {
+        hash,
+        title,
+        artist,
+    })
 }
 
 pub fn fingerprint_matches(path: &Path, entry: &HashIndexEntry) -> bool {
@@ -982,8 +1035,8 @@ pub const PLAY_LOG_MAX_ENTRIES: usize = 5_000;
 pub const PLAY_LOG_COMPACT_BYTES: u64 = 1_000_000;
 
 pub fn append_play_log(dir: &Path, entry: &PlayLogEntry) -> io::Result<()> {
-    let mut line = serde_json::to_vec(entry)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut line =
+        serde_json::to_vec(entry).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     line.push(b'\n');
     let mut file = fs::OpenOptions::new()
         .create(true)
@@ -1052,7 +1105,10 @@ pub fn remove_play_log_entry(dir: &Path, at_ms: u64) -> io::Result<bool> {
             format!("multiple {PLAY_LOG_FILE} entries have at_ms {at_ms}"),
         ));
     }
-    let remaining: Vec<PlayLogEntry> = entries.into_iter().filter(|entry| entry.at_ms != at_ms).collect();
+    let remaining: Vec<PlayLogEntry> = entries
+        .into_iter()
+        .filter(|entry| entry.at_ms != at_ms)
+        .collect();
     let mut bytes = Vec::new();
     for entry in &remaining {
         serde_json::to_writer(&mut bytes, entry)
@@ -1203,8 +1259,7 @@ fn read_json_or_empty_object(path: &Path) -> Vec<u8> {
 }
 
 fn stored_zip_options() -> zip::write::SimpleFileOptions {
-    zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored)
+    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
 }
 
 pub fn write_feedback_zip_bytes(
@@ -1227,8 +1282,7 @@ pub fn write_feedback_zip_bytes(
     zip.start_file(META_FILE, stored_zip_options())
         .map_err(io::Error::other)?;
     zip.write_all(meta_json)?;
-    zip.finish()
-        .map_err(io::Error::other)?;
+    zip.finish().map_err(io::Error::other)?;
     Ok(())
 }
 
@@ -1335,10 +1389,7 @@ pub fn aggregate_flags(
             continue;
         }
 
-        for (track, role, partner) in [
-            (from, ROLE_OUTGOING, to),
-            (to, ROLE_INCOMING, from),
-        ] {
+        for (track, role, partner) in [(from, ROLE_OUTGOING, to), (to, ROLE_INCOMING, from)] {
             let entry = acc
                 .entry((track.to_string(), role))
                 .or_insert_with(|| (0, HashMap::new()));
@@ -1397,9 +1448,7 @@ pub fn aggregate_flags(
 
     let mut rows: Vec<FlaggedTrackRow> = acc
         .into_iter()
-        .filter(|((track_hash, role), _)| {
-            !dismissed.contains(&dismiss_key(track_hash, role))
-        })
+        .filter(|((track_hash, role), _)| !dismissed.contains(&dismiss_key(track_hash, role)))
         .map(|((track_hash, role), (count, partners_map))| {
             let (
                 title,
@@ -1509,8 +1558,16 @@ mod tests {
         )
         .unwrap();
         let loaded = load_queue(&dir.0).unwrap();
-        assert_eq!(loaded, vec![PathBuf::from("/music/a.flac"), PathBuf::from("/music/b.flac")]);
-        assert!(loaded.iter().all(|item| item.origin == QueueOrigin::Manual && !item.entry_id.is_empty()));
+        assert_eq!(
+            loaded,
+            vec![
+                PathBuf::from("/music/a.flac"),
+                PathBuf::from("/music/b.flac")
+            ]
+        );
+        assert!(loaded
+            .iter()
+            .all(|item| item.origin == QueueOrigin::Manual && !item.entry_id.is_empty()));
         assert_ne!(loaded[0].entry_id, loaded[1].entry_id);
     }
 
@@ -1704,7 +1761,10 @@ mod tests {
             (FLAGS_FILE, fs::read(dir.0.join(FLAGS_FILE)).unwrap()),
             (LABELS_FILE, fs::read(dir.0.join(LABELS_FILE)).unwrap()),
             (HISTORY_FILE, fs::read(dir.0.join(HISTORY_FILE)).unwrap()),
-            (DISMISSED_FILE, fs::read(dir.0.join(DISMISSED_FILE)).unwrap()),
+            (
+                DISMISSED_FILE,
+                fs::read(dir.0.join(DISMISSED_FILE)).unwrap(),
+            ),
         ];
         assert!(before.iter().all(|(_, bytes)| bytes.len() < 512));
 
@@ -2129,7 +2189,8 @@ mod tests {
         fs::write(
             old.0.join(QUEUE_FILE),
             serde_json::to_vec_pretty(&queue).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         let mut o = Overrides::new();
         o.insert(
             "aaa".into(),
@@ -2151,7 +2212,10 @@ mod tests {
 
         migrate_from(&old.0, &new.0);
 
-        assert_eq!(load_queue(&new.0).unwrap(), vec![PathBuf::from("/music/a.flac")]);
+        assert_eq!(
+            load_queue(&new.0).unwrap(),
+            vec![PathBuf::from("/music/a.flac")]
+        );
         assert_eq!(load_overrides(&new.0), o);
         assert_eq!(load_flags(&new.0), flags);
         assert!(!old.0.join(QUEUE_FILE).exists());
@@ -2183,7 +2247,10 @@ mod tests {
 
         migrate_from(&old.0, &new.0);
 
-        assert_eq!(load_queue(&new.0).unwrap(), vec![PathBuf::from("/music/live.flac")]);
+        assert_eq!(
+            load_queue(&new.0).unwrap(),
+            vec![PathBuf::from("/music/live.flac")]
+        );
     }
 
     #[test]
@@ -2195,7 +2262,10 @@ mod tests {
 
         migrate_from(&dir.0, &dir.0);
 
-        assert_eq!(load_queue(&dir.0).unwrap(), vec![PathBuf::from("/music/a.flac")]);
+        assert_eq!(
+            load_queue(&dir.0).unwrap(),
+            vec![PathBuf::from("/music/a.flac")]
+        );
     }
 
     #[test]
@@ -2410,10 +2480,7 @@ mod tests {
         let log = parse_play_log(
             b"{\"at_ms\":1,\"hash\":\"a\"}\n{not json}\n{\"at_ms\":3,\"hash\":\"c\"}\n",
         );
-        assert_eq!(
-            log.iter().map(|e| e.at_ms).collect::<Vec<_>>(),
-            vec![1, 3],
-        );
+        assert_eq!(log.iter().map(|e| e.at_ms).collect::<Vec<_>>(), vec![1, 3],);
     }
 
     #[test]
@@ -2507,7 +2574,11 @@ mod tests {
 
     #[test]
     fn build_play_history_limits_only_the_log() {
-        let log = vec![play(1, "h-a", None), play(2, "h-a", None), play(3, "h-a", None)];
+        let log = vec![
+            play(1, "h-a", None),
+            play(2, "h-a", None),
+            play(3, "h-a", None),
+        ];
         let mut history = History::new();
         for (n, hash) in ["h-a", "h-b"].iter().enumerate() {
             history.insert(
@@ -2565,12 +2636,7 @@ mod tests {
         assert_eq!(view.log[0].title, "A");
     }
 
-    fn meta(
-        title: &str,
-        artist: &str,
-        intro_low: bool,
-        outro_low: bool,
-    ) -> FlagTrackMeta {
+    fn meta(title: &str, artist: &str, intro_low: bool, outro_low: bool) -> FlagTrackMeta {
         FlagTrackMeta {
             title: title.into(),
             artist: artist.into(),
@@ -2690,14 +2756,10 @@ mod tests {
             .map(|r| r.title.as_str())
             .collect();
         assert_eq!(outgoings, vec!["Alpha", "Beta"]);
-        assert!(count1
-            .iter()
-            .position(|r| r.role == ROLE_OUTGOING)
-            .unwrap()
-            < count1
-                .iter()
-                .position(|r| r.role == ROLE_INCOMING)
-                .unwrap());
+        assert!(
+            count1.iter().position(|r| r.role == ROLE_OUTGOING).unwrap()
+                < count1.iter().position(|r| r.role == ROLE_INCOMING).unwrap()
+        );
     }
 
     #[test]
@@ -2705,10 +2767,7 @@ mod tests {
         let mut flags = Flags::new();
         flags.insert(flag_key("aaa", "zzz"), flag(2));
         let mut meta_map = BTreeMap::new();
-        meta_map.insert(
-            "aaa".into(),
-            meta("Alpha", "Art", false, true),
-        );
+        meta_map.insert("aaa".into(), meta("Alpha", "Art", false, true));
 
         let rows = aggregate_flags(&flags, &meta_map, &Dismissed::new());
         let missing = rows
@@ -2851,7 +2910,11 @@ mod tests {
         let dir = TempDir::new("feedback-zip");
         let library = br#"{"aaa":{"intro_bars":16}}"#;
         fs::write(dir.0.join(LIBRARY_FILE), library).unwrap();
-        fs::write(dir.0.join("playlists.json"), br#"{"name":"private set","path":"private/music.wav"}"#).unwrap();
+        fs::write(
+            dir.0.join("playlists.json"),
+            br#"{"name":"private set","path":"private/music.wav"}"#,
+        )
+        .unwrap();
 
         let meta = FeedbackMeta {
             version_name: "0.1.0".into(),
@@ -2886,14 +2949,8 @@ mod tests {
 
     #[test]
     fn utc_rfc3339_from_unix_secs_formats_epoch() {
-        assert_eq!(
-            utc_rfc3339_from_unix_secs(0),
-            "1970-01-01T00:00:00Z"
-        );
-        assert_eq!(
-            utc_rfc3339_from_unix_secs(86_400),
-            "1970-01-02T00:00:00Z"
-        );
+        assert_eq!(utc_rfc3339_from_unix_secs(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc_rfc3339_from_unix_secs(86_400), "1970-01-02T00:00:00Z");
         assert_eq!(
             utc_rfc3339_from_unix_secs(1_785_937_020),
             "2026-08-05T13:37:00Z"
@@ -2912,10 +2969,7 @@ mod tests {
     fn session_round_trips() {
         let dir = TempDir::new("session-roundtrip");
         let session = Session {
-            in_flight: vec![
-                qi("/music/active.flac"),
-                qi("/music/reserved.flac"),
-            ],
+            in_flight: vec![qi("/music/active.flac"), qi("/music/reserved.flac")],
             paused: true,
         };
         save_session(&dir.0, &session).unwrap();
@@ -3179,9 +3233,7 @@ mod tests {
         save_overrides(&dir.0, &o).unwrap();
         let loaded = load_overrides(&dir.0);
         assert_eq!(loaded["hash"].funkot, Some(false));
-        assert!(
-            !effective_is_funkot(true, loaded["hash"].funkot)
-        );
+        assert!(!effective_is_funkot(true, loaded["hash"].funkot));
         assert!(effective_is_funkot(true, None));
     }
 
@@ -3217,8 +3269,10 @@ mod tests {
     fn restored_pending_keeps_missing_paths_until_user_deletes_them() {
         let in_flight = vec![qi("/music/gone.flac"), qi("/music/still-here.flac")];
         let saved = vec![qi("/music/also-gone.flac")];
-        assert_eq!(restored_pending(&in_flight, &saved),
-            vec![in_flight[0].clone(), in_flight[1].clone(), saved[0].clone()]);
+        assert_eq!(
+            restored_pending(&in_flight, &saved),
+            vec![in_flight[0].clone(), in_flight[1].clone(), saved[0].clone()]
+        );
     }
 
     #[test]
@@ -3257,7 +3311,10 @@ mod tests {
         let automatic = ai(path);
         let manual = qi(path);
         assert_eq!(
-            restored_pending(std::slice::from_ref(&automatic), std::slice::from_ref(&manual)),
+            restored_pending(
+                std::slice::from_ref(&automatic),
+                std::slice::from_ref(&manual)
+            ),
             vec![automatic, manual]
         );
     }
@@ -3268,11 +3325,17 @@ mod tests {
         let first = qi("/music/same.flac");
         let second = qi("/music/same.flac");
         assert_ne!(first.entry_id, second.entry_id);
-        let session = Session { in_flight: vec![first.clone(), second.clone()], paused: false };
+        let session = Session {
+            in_flight: vec![first.clone(), second.clone()],
+            paused: false,
+        };
         let pending = VecDeque::from([first.clone(), second.clone()]);
         save_session(&dir.0, &session).unwrap();
         save_queue(&dir.0, &pending).unwrap();
-        let restored = restored_pending(&load_session(&dir.0).in_flight, &load_queue(&dir.0).unwrap());
+        let restored = restored_pending(
+            &load_session(&dir.0).in_flight,
+            &load_queue(&dir.0).unwrap(),
+        );
         assert_eq!(restored, vec![first.clone(), second.clone()]);
         save_restored_queue_and_clear_session(&dir.0, &VecDeque::from(restored)).unwrap();
         assert!(load_session(&dir.0).in_flight.is_empty());
@@ -3282,12 +3345,32 @@ mod tests {
     #[test]
     fn legacy_overlap_preserves_ambiguous_same_path_occurrences() {
         let dir = TempDir::new("legacy-overlap");
-        fs::write(dir.0.join(QUEUE_FILE), br#"[{"path":"same","origin":"manual"},"same"]"#).unwrap();
-        fs::write(dir.0.join(SESSION_FILE), br#"{"in_flight":["same"],"paused":false}"#).unwrap();
-        let restored = restored_pending(&load_session(&dir.0).in_flight, &load_queue(&dir.0).unwrap());
+        fs::write(
+            dir.0.join(QUEUE_FILE),
+            br#"[{"path":"same","origin":"manual"},"same"]"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join(SESSION_FILE),
+            br#"{"in_flight":["same"],"paused":false}"#,
+        )
+        .unwrap();
+        let restored = restored_pending(
+            &load_session(&dir.0).in_flight,
+            &load_queue(&dir.0).unwrap(),
+        );
         assert_eq!(restored.len(), 3);
-        assert!(restored.iter().all(|item| item.path == Path::new("same") && item.origin == QueueOrigin::Manual));
-        assert_eq!(restored.iter().map(|item| &item.entry_id).collect::<std::collections::HashSet<_>>().len(), 3);
+        assert!(restored
+            .iter()
+            .all(|item| item.path == Path::new("same") && item.origin == QueueOrigin::Manual));
+        assert_eq!(
+            restored
+                .iter()
+                .map(|item| &item.entry_id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            3
+        );
     }
 
     #[test]
@@ -3296,7 +3379,10 @@ mod tests {
         let mut saved = active.clone();
         saved.path = PathBuf::from("new-path");
         saved.origin = QueueOrigin::Automatic;
-        assert_eq!(restored_pending(std::slice::from_ref(&active), std::slice::from_ref(&saved)), vec![active.clone()]);
+        assert_eq!(
+            restored_pending(std::slice::from_ref(&active), std::slice::from_ref(&saved)),
+            vec![active.clone()]
+        );
         let mut in_flight = vec![active];
         retire_revoked(&mut in_flight, &saved);
         assert!(in_flight.is_empty());
@@ -3348,10 +3434,7 @@ mod tests {
 
     #[test]
     fn retire_revoked_removes_exact_id_among_duplicate_paths() {
-        let mut in_flight = vec![
-            qi("/music/x.flac"),
-            qi("/music/x.flac"),
-        ];
+        let mut in_flight = vec![qi("/music/x.flac"), qi("/music/x.flac")];
         let active = in_flight[0].clone();
         let revoked = in_flight[1].clone();
         retire_revoked(&mut in_flight, &revoked);
@@ -3360,14 +3443,14 @@ mod tests {
 
     #[test]
     fn retire_revoked_with_no_match_leaves_in_flight_unchanged() {
-        let mut in_flight = vec![
-            qi("/music/a.flac"),
-            qi("/music/b.flac"),
-        ];
+        let mut in_flight = vec![qi("/music/a.flac"), qi("/music/b.flac")];
         retire_revoked(&mut in_flight, &qi("/music/c.flac"));
         assert_eq!(
             in_flight,
-            vec![PathBuf::from("/music/a.flac"), PathBuf::from("/music/b.flac")]
+            vec![
+                PathBuf::from("/music/a.flac"),
+                PathBuf::from("/music/b.flac")
+            ]
         );
     }
 
@@ -3387,7 +3470,6 @@ mod tests {
         assert!(in_flight.is_empty());
     }
 
-
     #[test]
     fn played_duplicate_paths_do_not_return_from_session_after_restart() {
         let dir = TempDir::new("session-played-duplicate-paths");
@@ -3403,7 +3485,11 @@ mod tests {
         for played in [&first, &second] {
             assert!(crate::queue::mark_started(&queue, played));
             retire_revoked(&mut session.in_flight, played);
-            save_queue(&dir.0, &VecDeque::from(crate::queue::pending_snapshot(&queue))).unwrap();
+            save_queue(
+                &dir.0,
+                &VecDeque::from(crate::queue::pending_snapshot(&queue)),
+            )
+            .unwrap();
             save_session(&dir.0, &session).unwrap();
         }
         let restored = restored_pending(
@@ -3503,10 +3589,7 @@ mod tests {
         let loaded = load_hash_index(&dir.0);
         assert_eq!(loaded.provenance, HashIndexProvenance::Loaded);
         assert!(loaded.index.is_empty());
-        assert_eq!(
-            arrivals_kind(true, loaded.provenance),
-            ArrivalsKind::Normal
-        );
+        assert_eq!(arrivals_kind(true, loaded.provenance), ArrivalsKind::Normal);
 
         let mut index = HashIndex::new();
         index.insert(
@@ -3683,8 +3766,8 @@ mod tests {
                 added_order: Some(3),
             },
         );
-        let later = std::time::SystemTime::UNIX_EPOCH
-            + std::time::Duration::from_millis(mtime_ms + 5_000);
+        let later =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(mtime_ms + 5_000);
         fs::File::options()
             .write(true)
             .open(&path)
@@ -3787,11 +3870,7 @@ mod tests {
         let leftovers: Vec<_> = fs::read_dir(&dir.0)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .contains(".part")
-            })
+            .filter(|e| e.file_name().to_string_lossy().contains(".part"))
             .collect();
         assert!(leftovers.is_empty(), "tmp left behind: {leftovers:?}");
         assert!(!dest.exists());
@@ -3814,11 +3893,7 @@ mod tests {
         let leftovers: Vec<_> = fs::read_dir(&dir.0)
             .unwrap()
             .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .contains(".part")
-            })
+            .filter(|e| e.file_name().to_string_lossy().contains(".part"))
             .collect();
         assert!(leftovers.is_empty(), "tmp left behind: {leftovers:?}");
     }
@@ -3897,9 +3972,15 @@ mod tests {
         let mut index = HashIndex::new();
         index.insert("/a".into(), entry("h1", Some("2026-01-01T00:00:00Z")));
         let history = History::new();
-        assert!(extract_new_arrivals(&index, &history, HashIndexProvenance::Loaded, false).is_empty());
-        assert!(extract_new_arrivals(&index, &history, HashIndexProvenance::Missing, true).is_empty());
-        assert!(extract_new_arrivals(&index, &history, HashIndexProvenance::Corrupt, true).is_empty());
+        assert!(
+            extract_new_arrivals(&index, &history, HashIndexProvenance::Loaded, false).is_empty()
+        );
+        assert!(
+            extract_new_arrivals(&index, &history, HashIndexProvenance::Missing, true).is_empty()
+        );
+        assert!(
+            extract_new_arrivals(&index, &history, HashIndexProvenance::Corrupt, true).is_empty()
+        );
     }
 
     #[test]
@@ -4028,7 +4109,11 @@ mod metadata_migration_tests {
     fn current_cached_release_metadata_resolves_without_reading_source() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("synthetic.wav");
-        fs::write(&path, b"cached release metadata must not reopen this source").unwrap();
+        fs::write(
+            &path,
+            b"cached release metadata must not reopen this source",
+        )
+        .unwrap();
         let mut index = HashIndex::new();
         let hash = resolve_content_hash(&path, &mut index).unwrap();
         let key = path.to_string_lossy().into_owned();
@@ -4041,33 +4126,59 @@ mod metadata_migration_tests {
         entry.added_order = Some(7);
         entry.embedded_metadata = Some(crate::audio_metadata::Metadata {
             year_candidates: vec![crate::audio_metadata::YearCandidate {
-                raw_key: "TDRL".into(), raw_value: "2024".into(),
-                semantic: crate::audio_metadata::YearSemantic::Release, rank: 0,
+                raw_key: "TDRL".into(),
+                raw_value: "2024".into(),
+                semantic: crate::audio_metadata::YearSemantic::Release,
+                rank: 0,
             }],
             ..Default::default()
         });
-        let identity = (entry.hash.clone(), entry.first_seen.clone(), entry.added_order);
+        let identity = (
+            entry.hash.clone(),
+            entry.first_seen.clone(),
+            entry.added_order,
+        );
 
         let resolved = resolve_library_file_with(
             &path,
             &mut index,
             |_| -> Result<String, String> { panic!("cached source was rehashed") },
-            |_| -> Result<crate::audio_metadata::Metadata, String> { panic!("cached source was reprobed") },
-        ).unwrap();
+            |_| -> Result<crate::audio_metadata::Metadata, String> {
+                panic!("cached source was reprobed")
+            },
+        )
+        .unwrap();
 
         assert_eq!(resolved.hash, hash);
         assert_eq!(resolved.title.as_deref(), Some("Cached title"));
-        assert_eq!((index[&key].hash.clone(), index[&key].first_seen.clone(), index[&key].added_order), identity);
-        let candidates = &index[&key].embedded_metadata.as_ref().unwrap().year_candidates;
-        assert!(matches!(crate::audio_metadata::resolve_year(candidates, 2026),
-            crate::audio_metadata::YearResolution::Ready { year: 2024, .. }));
+        assert_eq!(
+            (
+                index[&key].hash.clone(),
+                index[&key].first_seen.clone(),
+                index[&key].added_order
+            ),
+            identity
+        );
+        let candidates = &index[&key]
+            .embedded_metadata
+            .as_ref()
+            .unwrap()
+            .year_candidates;
+        assert!(matches!(
+            crate::audio_metadata::resolve_year(candidates, 2026),
+            crate::audio_metadata::YearResolution::Ready { year: 2024, .. }
+        ));
     }
 
     #[test]
     fn legacy_cached_tags_probe_once_without_rehash_or_new_arrival() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("synthetic.wav");
-        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/metadata/tagless.wav"), &path).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/metadata/tagless.wav"),
+            &path,
+        )
+        .unwrap();
         let original = fs::read(&path).unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let mut index = HashIndex::new();
@@ -4077,42 +4188,74 @@ mod metadata_migration_tests {
         entry.tags_cached = true;
         entry.first_seen = Some("2024-01-01T00:00:00Z".into());
         entry.added_order = Some(7);
-        let hashes = Cell::new(0); let probes = Cell::new(0);
-        let hash_file = |_: &Path| { hashes.set(hashes.get()+1); Ok(hash.clone()) };
-        let probe = |p: &Path| { probes.set(probes.get()+1); crate::audio_metadata::probe(p) };
+        let hashes = Cell::new(0);
+        let probes = Cell::new(0);
+        let hash_file = |_: &Path| {
+            hashes.set(hashes.get() + 1);
+            Ok(hash.clone())
+        };
+        let probe = |p: &Path| {
+            probes.set(probes.get() + 1);
+            crate::audio_metadata::probe(p)
+        };
         let first = resolve_library_file_with(&path, &mut index, hash_file, probe).unwrap();
         assert_eq!(first.hash, hash);
         assert_eq!((hashes.get(), probes.get()), (0, 1));
         let entry = &index[&key];
         assert_eq!(entry.first_seen.as_deref(), Some("2024-01-01T00:00:00Z"));
-        assert_eq!(entry.added_order, Some(7)); assert_eq!(entry.metadata_version, METADATA_VERSION);
+        assert_eq!(entry.added_order, Some(7));
+        assert_eq!(entry.metadata_version, METADATA_VERSION);
         let second = resolve_library_file_with(&path, &mut index, hash_file, probe).unwrap();
-        assert_eq!(second, first); assert_eq!((hashes.get(), probes.get()), (0, 1));
-        assert_eq!(fs::read(&path).unwrap(), original); assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+        assert_eq!(second, first);
+        assert_eq!((hashes.get(), probes.get()), (0, 1));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
 
     #[test]
     fn probe_error_retries_next_scan_without_pretending_success() {
-        let dir = tempfile::tempdir().unwrap(); let path = dir.path().join("synthetic.wav");
-        fs::write(&path, b"readable test source").unwrap(); let mut index = HashIndex::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.wav");
+        fs::write(&path, b"readable test source").unwrap();
+        let mut index = HashIndex::new();
         let hash = resolve_content_hash(&path, &mut index).unwrap();
-        let hash_file = |_: &Path| -> Result<String, String> { panic!("unchanged source was rehashed") };
-        let first = resolve_library_file_with(&path, &mut index, hash_file, |_| Err("probe failed".into())).unwrap();
-        assert_eq!(first.hash, hash); let key = path.to_string_lossy().into_owned();
-        assert!(!index[&key].tags_cached); assert_eq!(index[&key].metadata_error.as_deref(), Some("metadata_probe_failed"));
-        resolve_library_file_with(&path, &mut index, hash_file, |_| Ok(Default::default())).unwrap();
-        assert!(index[&key].tags_cached); assert_eq!(index[&key].metadata_error, None);
+        let hash_file =
+            |_: &Path| -> Result<String, String> { panic!("unchanged source was rehashed") };
+        let first =
+            resolve_library_file_with(&path, &mut index, hash_file, |_| Err("probe failed".into()))
+                .unwrap();
+        assert_eq!(first.hash, hash);
+        let key = path.to_string_lossy().into_owned();
+        assert!(!index[&key].tags_cached);
+        assert_eq!(
+            index[&key].metadata_error.as_deref(),
+            Some("metadata_probe_failed")
+        );
+        resolve_library_file_with(&path, &mut index, hash_file, |_| Ok(Default::default()))
+            .unwrap();
+        assert!(index[&key].tags_cached);
+        assert_eq!(index[&key].metadata_error, None);
     }
 
     #[test]
     fn source_change_during_probe_is_not_published_under_prior_hash() {
-        let dir = tempfile::tempdir().unwrap(); let path = dir.path().join("synthetic.wav");
-        fs::write(&path, b"original bytes").unwrap(); let mut index = HashIndex::new();
-        resolve_content_hash(&path, &mut index).unwrap(); let before = index.clone();
-        let result = resolve_library_file_with(&path, &mut index,
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.wav");
+        fs::write(&path, b"original bytes").unwrap();
+        let mut index = HashIndex::new();
+        resolve_content_hash(&path, &mut index).unwrap();
+        let before = index.clone();
+        let result = resolve_library_file_with(
+            &path,
+            &mut index,
             |_| panic!("unchanged source was rehashed"),
-            |path| { fs::write(path, b"changed file while metadata probe was in progress").unwrap(); Ok(Default::default()) });
-        assert!(result.is_err()); assert_eq!(index, before);
+            |path| {
+                fs::write(path, b"changed file while metadata probe was in progress").unwrap();
+                Ok(Default::default())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(index, before);
         assert!(!fingerprint_matches(&path, index.values().next().unwrap()));
     }
 }

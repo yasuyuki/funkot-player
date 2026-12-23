@@ -74,7 +74,12 @@ pub fn transition<I: Copy + Eq>(target: I, present: bool, event: Event<I>) -> Up
     };
     let present = match accepted {
         Some(Cause::UserAdd | Cause::AutomaticFill) => true,
-        Some(Cause::UserDelete | Cause::AdmissionDisabled | Cause::PreparationFailed | Cause::PlaybackStarted) => false,
+        Some(
+            Cause::UserDelete
+            | Cause::AdmissionDisabled
+            | Cause::PreparationFailed
+            | Cause::PlaybackStarted,
+        ) => false,
         None => present,
     };
     Update { present, accepted }

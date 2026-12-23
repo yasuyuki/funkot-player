@@ -11,7 +11,9 @@ mod proof {
 
     /// Calls `check(first, last)` on disjoint ranges that cover all 2^32 patterns.
     fn every_bit_pattern(check: impl Fn(u32, u32) + Sync) {
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64) as u64;
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(64) as u64;
         let total = 1u64 << 32;
         std::thread::scope(|scope| {
             for worker in 0..workers {
@@ -44,15 +46,26 @@ mod proof {
                     sealed.to_bits(),
                     expected.to_bits()
                 );
-                assert!(sealed >= -1.0 && sealed <= 1.0, "seal({bits:#010x}) = {sealed}");
+                assert!(
+                    sealed >= -1.0 && sealed <= 1.0,
+                    "seal({bits:#010x}) = {sealed}"
+                );
             }
         });
     }
 
     /// The other channel of each frame, so the pair exercises every kind of
     /// neighbour: silence, in range, full scale, over, and non-finite.
-    const PARTNERS: [f32; 8] =
-        [0.0, -0.75, 1.0, -1.0, 3.0, f32::MAX, f32::NEG_INFINITY, f32::NAN];
+    const PARTNERS: [f32; 8] = [
+        0.0,
+        -0.75,
+        1.0,
+        -1.0,
+        3.0,
+        f32::MAX,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
 
     #[test]
     fn the_wrapped_callback_leaves_only_full_scale_samples_for_every_f32() {

@@ -30,7 +30,8 @@ impl EngineObservation {
 
     pub(crate) fn publish(&self, current: Option<usize>, finished: bool) {
         self.sequence.fetch_add(1, Ordering::SeqCst);
-        self.current_present.store(current.is_some(), Ordering::SeqCst);
+        self.current_present
+            .store(current.is_some(), Ordering::SeqCst);
         if let Some(current) = current {
             self.current.store(current, Ordering::SeqCst);
         }
@@ -44,7 +45,9 @@ impl EngineObservation {
 
     fn read_after_before(&self, after_before: impl FnOnce()) -> Option<EngineSnapshot> {
         let before = self.sequence.load(Ordering::SeqCst);
-        if !before.is_multiple_of(2) { return None; }
+        if !before.is_multiple_of(2) {
+            return None;
+        }
         after_before();
         let current_present = self.current_present.load(Ordering::SeqCst);
         let current = self.current.load(Ordering::SeqCst);
@@ -64,9 +67,21 @@ mod tests {
     #[test]
     fn preserves_none_and_usize_max() {
         let observation = EngineObservation::new(None, false);
-        assert_eq!(observation.read(), Some(EngineSnapshot { current: None, finished: false }));
+        assert_eq!(
+            observation.read(),
+            Some(EngineSnapshot {
+                current: None,
+                finished: false
+            })
+        );
         observation.publish(Some(usize::MAX), true);
-        assert_eq!(observation.read(), Some(EngineSnapshot { current: Some(usize::MAX), finished: true }));
+        assert_eq!(
+            observation.read(),
+            Some(EngineSnapshot {
+                current: Some(usize::MAX),
+                finished: true
+            })
+        );
     }
 
     #[test]
@@ -75,8 +90,23 @@ mod tests {
         observation.sequence.fetch_add(1, Ordering::SeqCst);
         assert_eq!(observation.read(), None);
         observation.sequence.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(observation.read(), Some(EngineSnapshot { current: Some(3), finished: false }));
-        assert_eq!(observation.read_after_before(|| observation.publish(Some(4), true)), None);
-        assert_eq!(observation.read(), Some(EngineSnapshot { current: Some(4), finished: true }));
+        assert_eq!(
+            observation.read(),
+            Some(EngineSnapshot {
+                current: Some(3),
+                finished: false
+            })
+        );
+        assert_eq!(
+            observation.read_after_before(|| observation.publish(Some(4), true)),
+            None
+        );
+        assert_eq!(
+            observation.read(),
+            Some(EngineSnapshot {
+                current: Some(4),
+                finished: true
+            })
+        );
     }
 }

@@ -2,13 +2,14 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-use crate::playlists::{Catalog, LoadState, PlaylistError};
 use crate::playback_recovery::{
-    classify_legacy_normal, restore_missing_current_identity, IdentityRestoration, LegacyNormalImport,
+    classify_legacy_normal, restore_missing_current_identity, IdentityRestoration,
+    LegacyNormalImport,
 };
+use crate::playlists::{Catalog, LoadState, PlaylistError};
 use crate::queue::QueueItem;
 use crate::store::{Session, Settings};
 
@@ -74,7 +75,9 @@ pub enum PlaybackRecoveryStatus {
         queue_file_items: usize,
         catalog_normal_items: usize,
     },
-    Blocked { reason: LoadState },
+    Blocked {
+        reason: LoadState,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -121,19 +124,32 @@ impl PlaybackState {
             validate_occurrences(&normal.items, &self.session.in_flight)
                 .map_err(|message| PlaylistError::PersistFailed { message })?;
         }
-        if let Some(current) = self.catalog.current.as_ref()
+        if let Some(current) = self
+            .catalog
+            .current
+            .as_ref()
             .filter(|current| current.origin == crate::playlists::PlaybackOrigin::Normal)
         {
             let item = current.queue_item.as_ref().unwrap();
             let conflict = item.entry_id.trim().is_empty()
                 || item.path != current.track_ref.preferred_path
-                || current.queue_origin.is_some_and(|origin| origin != item.origin)
-                || self.queue.iter().chain(self.session.in_flight.iter())
-                    .chain(self.catalog.normal.iter().flat_map(|normal| normal.items.iter()))
+                || current
+                    .queue_origin
+                    .is_some_and(|origin| origin != item.origin)
+                || self
+                    .queue
+                    .iter()
+                    .chain(self.session.in_flight.iter())
+                    .chain(
+                        self.catalog
+                            .normal
+                            .iter()
+                            .flat_map(|normal| normal.items.iter()),
+                    )
                     .any(|other| {
-                    other.entry_id == item.entry_id
-                        && (other.path != item.path || other.origin != item.origin)
-                });
+                        other.entry_id == item.entry_id
+                            && (other.path != item.path || other.origin != item.origin)
+                    });
             if conflict {
                 return Err(PlaylistError::PersistFailed {
                     message: "normal current occurrence conflicts with saved identity".into(),
@@ -147,14 +163,18 @@ impl PlaybackState {
 fn validate_occurrences(queue: &[QueueItem], in_flight: &[QueueItem]) -> Result<(), String> {
     let mut seen = HashMap::new();
     for item in queue {
-        if item.entry_id.trim().is_empty() { return Err("blank queue occurrence id".into()); }
+        if item.entry_id.trim().is_empty() {
+            return Err("blank queue occurrence id".into());
+        }
         if seen.insert(item.entry_id.clone(), item).is_some() {
             return Err("duplicate queue occurrence id".into());
         }
     }
     let mut session_ids = HashMap::new();
     for item in in_flight {
-        if item.entry_id.trim().is_empty() { return Err("blank session occurrence id".into()); }
+        if item.entry_id.trim().is_empty() {
+            return Err("blank session occurrence id".into());
+        }
         if session_ids.insert(item.entry_id.clone(), item).is_some() {
             return Err("duplicate session occurrence id".into());
         }
@@ -205,7 +225,9 @@ impl LegacySources {
     }
 
     fn matches(&self, dir: &Path) -> Result<bool, LoadState> {
-        Ok(read_bytes(dir, FILE_NAME).map_err(|_| LoadState::IoError)?.is_none()
+        Ok(read_bytes(dir, FILE_NAME)
+            .map_err(|_| LoadState::IoError)?
+            .is_none()
             && read_bytes(dir, "queue.json").map_err(|_| LoadState::IoError)? == self.queue
             && read_bytes(dir, "session.json").map_err(|_| LoadState::IoError)? == self.session
             && read_bytes(dir, "playlists.json").map_err(|_| LoadState::IoError)? == self.catalog
@@ -223,7 +245,11 @@ struct LegacyNormalConflict {
 // Both variants move owned snapshots into StoreState without another allocation.
 #[allow(clippy::large_enum_variant)]
 enum ReadSnapshot {
-    Snapshot { load_state: LoadState, snapshot: PlaybackState, bytes: Option<Vec<u8>> },
+    Snapshot {
+        load_state: LoadState,
+        snapshot: PlaybackState,
+        bytes: Option<Vec<u8>>,
+    },
     LegacyNormalConflict(LegacyNormalConflict),
 }
 
@@ -235,19 +261,27 @@ static NEXT_RECOVERY_TOKEN: AtomicU64 = AtomicU64::new(1);
 #[cfg(test)]
 #[must_use]
 pub(crate) fn process_spawn_guard() -> impl Drop {
-    STORES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    STORES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl PlaybackStore {
     pub fn open(dir: impl Into<PathBuf>) -> Arc<Self> {
         let dir = dir.into();
-        let mut stores = STORES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stores = STORES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(store) = stores.get(&dir).and_then(Weak::upgrade) {
             return store;
         }
         let (lock, state) = match acquire_lock(&dir) {
             Ok(lock) => match read_snapshot_or_legacy(&dir) {
-                Ok(ReadSnapshot::Snapshot { load_state: LoadState::Missing, snapshot, .. }) => {
+                Ok(ReadSnapshot::Snapshot {
+                    load_state: LoadState::Missing,
+                    snapshot,
+                    ..
+                }) => {
                     let bytes = serde_json::to_vec_pretty(&snapshot)
                         .map_err(io::Error::other)
                         .and_then(|bytes| persist_snapshot(&dir, &bytes).map(|()| bytes));
@@ -262,8 +296,12 @@ impl PlaybackStore {
                         ),
                         Err(_) => (Some(lock), StoreState::ReadOnly(LoadState::IoError)),
                     }
-                },
-                Ok(ReadSnapshot::Snapshot { load_state, snapshot, bytes }) => (
+                }
+                Ok(ReadSnapshot::Snapshot {
+                    load_state,
+                    snapshot,
+                    bytes,
+                }) => (
                     Some(lock),
                     StoreState::Ready {
                         snapshot,
@@ -271,10 +309,9 @@ impl PlaybackStore {
                         load_state,
                     },
                 ),
-                Ok(ReadSnapshot::LegacyNormalConflict(conflict)) => (
-                    Some(lock),
-                    StoreState::LegacyNormalConflict(conflict),
-                ),
+                Ok(ReadSnapshot::LegacyNormalConflict(conflict)) => {
+                    (Some(lock), StoreState::LegacyNormalConflict(conflict))
+                }
                 Err(state) => (Some(lock), StoreState::ReadOnly(state)),
             },
             Err(error) => (
@@ -296,7 +333,10 @@ impl PlaybackStore {
     }
 
     pub fn load_state(&self) -> LoadState {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if snapshot_bytes_changed(&self.dir, &state) {
             return LoadState::Stale;
         }
@@ -308,23 +348,35 @@ impl PlaybackStore {
     }
 
     pub fn recovery_status(&self) -> PlaybackRecoveryStatus {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if snapshot_bytes_changed(&self.dir, &state) {
-            return PlaybackRecoveryStatus::Blocked { reason: LoadState::Stale };
+            return PlaybackRecoveryStatus::Blocked {
+                reason: LoadState::Stale,
+            };
         }
         match &*state {
             StoreState::Ready { .. } => PlaybackRecoveryStatus::Ready,
-            StoreState::LegacyNormalConflict(conflict) => PlaybackRecoveryStatus::LegacyNormalConflict {
-                token: conflict.token,
-                queue_file_items: conflict.queue_snapshot.queue.len(),
-                catalog_normal_items: conflict.catalog_snapshot.queue.len(),
+            StoreState::LegacyNormalConflict(conflict) => {
+                PlaybackRecoveryStatus::LegacyNormalConflict {
+                    token: conflict.token,
+                    queue_file_items: conflict.queue_snapshot.queue.len(),
+                    catalog_normal_items: conflict.catalog_snapshot.queue.len(),
+                }
+            }
+            StoreState::ReadOnly(reason) => PlaybackRecoveryStatus::Blocked {
+                reason: reason.clone(),
             },
-            StoreState::ReadOnly(reason) => PlaybackRecoveryStatus::Blocked { reason: reason.clone() },
         }
     }
 
     pub fn snapshot(&self) -> Result<PlaybackState, PlaylistError> {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if snapshot_bytes_changed(&self.dir, &state) {
             return Err(PlaylistError::Stale);
         }
@@ -340,7 +392,10 @@ impl PlaybackStore {
     }
 
     pub fn settings_snapshot(&self) -> Result<Settings, PlaylistError> {
-        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match &*state {
             StoreState::Ready { snapshot, .. } => {
                 if snapshot_bytes_changed(&self.dir, &state) {
@@ -349,7 +404,8 @@ impl PlaybackStore {
                     Ok(snapshot.settings.clone())
                 }
             }
-            StoreState::LegacyNormalConflict(conflict) => match conflict.sources.matches(&self.dir) {
+            StoreState::LegacyNormalConflict(conflict) => match conflict.sources.matches(&self.dir)
+            {
                 Ok(true) => Ok(conflict.queue_snapshot.settings.clone()),
                 Ok(false) => Err(PlaylistError::Stale),
                 Err(state) => Err(PlaylistError::StoreReadOnly { state }),
@@ -362,18 +418,33 @@ impl PlaybackStore {
 
     #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn reload(&self) -> Result<PlaybackState, PlaylistError> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self._lock.is_none() {
             return Err(read_only(&state));
         }
-        match read_snapshot_or_legacy(&self.dir).map_err(|state| PlaylistError::StoreReadOnly { state })? {
-            ReadSnapshot::Snapshot { load_state, snapshot, bytes } => {
-                *state = StoreState::Ready { snapshot: snapshot.clone(), bytes, load_state };
+        match read_snapshot_or_legacy(&self.dir)
+            .map_err(|state| PlaylistError::StoreReadOnly { state })?
+        {
+            ReadSnapshot::Snapshot {
+                load_state,
+                snapshot,
+                bytes,
+            } => {
+                *state = StoreState::Ready {
+                    snapshot: snapshot.clone(),
+                    bytes,
+                    load_state,
+                };
                 Ok(snapshot)
             }
             ReadSnapshot::LegacyNormalConflict(conflict) => {
                 *state = StoreState::LegacyNormalConflict(conflict);
-                Err(PlaylistError::StoreReadOnly { state: LoadState::LegacyNormalConflict })
+                Err(PlaylistError::StoreReadOnly {
+                    state: LoadState::LegacyNormalConflict,
+                })
             }
         }
     }
@@ -382,28 +453,32 @@ impl PlaybackStore {
         &self,
         mutate: impl FnOnce(&mut PlaybackState) -> Result<R, PlaylistError>,
     ) -> Result<R, PlaylistError> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let StoreState::Ready {
-            snapshot,
-            bytes,
-            ..
+            snapshot, bytes, ..
         } = &*state
         else {
             return Err(read_only(&state));
         };
-        let observed = read_bytes(&self.dir, FILE_NAME)
-            .map_err(|_| PlaylistError::StoreReadOnly { state: LoadState::IoError })?;
+        let observed =
+            read_bytes(&self.dir, FILE_NAME).map_err(|_| PlaylistError::StoreReadOnly {
+                state: LoadState::IoError,
+            })?;
         if &observed != bytes {
             return Err(PlaylistError::Stale);
         }
         let mut candidate = snapshot.clone();
         let value = mutate(&mut candidate)?;
-        candidate.revision = candidate
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| PlaylistError::PersistFailed {
-                message: "playback state revision exhausted".into(),
-            })?;
+        candidate.revision =
+            candidate
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| PlaylistError::PersistFailed {
+                    message: "playback state revision exhausted".into(),
+                })?;
         candidate.validate()?;
         let encoded = serde_json::to_vec_pretty(&candidate).map_err(|error| {
             PlaylistError::PersistFailed {
@@ -427,7 +502,10 @@ impl PlaybackStore {
         choice: LegacyNormalChoice,
         prepare: impl FnOnce(&mut PlaybackState) -> Result<R, PlaylistError>,
     ) -> Result<R, PlaylistError> {
-        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self._lock.is_none() {
             return Err(read_only(&state));
         }
@@ -450,9 +528,10 @@ impl PlaybackStore {
         };
         let value = prepare(&mut snapshot)?;
         snapshot.validate()?;
-        let encoded = serde_json::to_vec_pretty(&snapshot).map_err(|error| PlaylistError::PersistFailed {
-            message: error.to_string(),
-        })?;
+        let encoded =
+            serde_json::to_vec_pretty(&snapshot).map_err(|error| PlaylistError::PersistFailed {
+                message: error.to_string(),
+            })?;
         persist_snapshot(&self.dir, &encoded).map_err(|error| PlaylistError::PersistFailed {
             message: error.to_string(),
         })?;
@@ -465,9 +544,7 @@ impl PlaybackStore {
     }
 }
 
-fn read_snapshot_or_legacy(
-    dir: &Path,
-) -> Result<ReadSnapshot, LoadState> {
+fn read_snapshot_or_legacy(dir: &Path) -> Result<ReadSnapshot, LoadState> {
     let Some(bytes) = read_bytes(dir, FILE_NAME).map_err(|_| LoadState::IoError)? else {
         let sources = LegacySources::read(dir)?;
         let saved_queue = crate::store::load_legacy_queue_strict(dir)?;
@@ -476,7 +553,10 @@ fn read_snapshot_or_legacy(
         let catalog = crate::playlists::load_legacy_catalog_strict(dir)?;
         let legacy_normal_import = classify_legacy_normal(
             saved_queue.as_deref(),
-            catalog.normal.as_ref().map(|normal| normal.items.as_slice()),
+            catalog
+                .normal
+                .as_ref()
+                .map(|normal| normal.items.as_slice()),
         );
         let queue = saved_queue.unwrap_or_default();
         let mut snapshot = PlaybackState {
@@ -489,29 +569,46 @@ fn read_snapshot_or_legacy(
         match legacy_normal_import {
             LegacyNormalImport::KeepQueue => {}
             LegacyNormalImport::UseCatalog => {
-                snapshot.queue = snapshot.catalog.normal.as_ref()
+                snapshot.queue = snapshot
+                    .catalog
+                    .normal
+                    .as_ref()
                     .expect("legacy import selected a catalog normal queue")
                     .items
                     .clone();
             }
             LegacyNormalImport::Conflict => {
                 let queue_snapshot = legacy_normal_candidate(&snapshot, snapshot.queue.clone())?;
-                let catalog_items = snapshot.catalog.normal.as_ref()
+                let catalog_items = snapshot
+                    .catalog
+                    .normal
+                    .as_ref()
                     .expect("legacy conflict has normal queue")
                     .items
                     .clone();
                 let catalog_snapshot = legacy_normal_candidate(&snapshot, catalog_items)?;
                 return Ok(ReadSnapshot::LegacyNormalConflict(LegacyNormalConflict {
-                    token: next_recovery_token()?, queue_snapshot, catalog_snapshot, sources,
+                    token: next_recovery_token()?,
+                    queue_snapshot,
+                    catalog_snapshot,
+                    sources,
                 }));
             }
         }
         restore_legacy_normal_current_identity(&mut snapshot);
         snapshot.validate().map_err(|_| LoadState::Corrupt)?;
-        return Ok(ReadSnapshot::Snapshot { load_state: LoadState::Missing, snapshot, bytes: None });
+        return Ok(ReadSnapshot::Snapshot {
+            load_state: LoadState::Missing,
+            snapshot,
+            bytes: None,
+        });
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
-    match value.get("schema_version").and_then(serde_json::Value::as_u64) {
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
+    match value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+    {
         Some(version) if version == u64::from(PLAYBACK_STATE_SCHEMA_VERSION) => {}
         Some(_) => return Err(LoadState::UnsupportedSchema),
         None => return Err(LoadState::Corrupt),
@@ -522,36 +619,61 @@ fn read_snapshot_or_legacy(
         PlaylistError::StoreReadOnly { state } => state,
         _ => LoadState::Corrupt,
     })?;
-    Ok(ReadSnapshot::Snapshot { load_state: LoadState::Ready, snapshot, bytes: Some(bytes) })
+    Ok(ReadSnapshot::Snapshot {
+        load_state: LoadState::Ready,
+        snapshot,
+        bytes: Some(bytes),
+    })
 }
 
 fn next_recovery_token() -> Result<u64, LoadState> {
-    NEXT_RECOVERY_TOKEN.try_update(Ordering::Relaxed, Ordering::Relaxed, |token| {
-        token.checked_add(1)
-    }).map_err(|_| LoadState::IoError)
+    NEXT_RECOVERY_TOKEN
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |token| {
+            token.checked_add(1)
+        })
+        .map_err(|_| LoadState::IoError)
 }
 
-fn legacy_normal_candidate(snapshot: &PlaybackState, items: Vec<QueueItem>) -> Result<PlaybackState, LoadState> {
+fn legacy_normal_candidate(
+    snapshot: &PlaybackState,
+    items: Vec<QueueItem>,
+) -> Result<PlaybackState, LoadState> {
     let mut candidate = snapshot.clone();
     candidate.queue = items.clone();
-    candidate.catalog.normal.as_mut().expect("legacy conflict has normal queue").items = items;
+    candidate
+        .catalog
+        .normal
+        .as_mut()
+        .expect("legacy conflict has normal queue")
+        .items = items;
     restore_legacy_normal_current_identity(&mut candidate);
     candidate.validate().map_err(|_| LoadState::Corrupt)?;
     Ok(candidate)
 }
 
 fn require_saved_occurrence_ids(value: &serde_json::Value) -> Result<(), LoadState> {
-    let valid = |item: &serde_json::Value| item.get("entry_id")
-        .and_then(serde_json::Value::as_str).is_some_and(|id| !id.trim().is_empty());
+    let valid = |item: &serde_json::Value| {
+        item.get("entry_id")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+    };
     for location in ["/queue", "/session/in_flight", "/catalog/normal/items"] {
         if let Some(items) = value.pointer(location) {
-            if !items.as_array().is_some_and(|items| items.iter().all(&valid)) {
+            if !items
+                .as_array()
+                .is_some_and(|items| items.iter().all(&valid))
+            {
                 return Err(LoadState::Corrupt);
             }
         }
     }
-    if let Some(item) = value.pointer("/catalog/current/queue_item").filter(|item| !item.is_null()) {
-        if !valid(item) { return Err(LoadState::Corrupt); }
+    if let Some(item) = value
+        .pointer("/catalog/current/queue_item")
+        .filter(|item| !item.is_null())
+    {
+        if !valid(item) {
+            return Err(LoadState::Corrupt);
+        }
     }
     Ok(())
 }
@@ -561,12 +683,19 @@ fn restore_legacy_normal_current_identity(snapshot: &mut PlaybackState) {
         return;
     };
     let normal = current.origin == crate::playlists::PlaybackOrigin::Normal;
-    let matching_item = snapshot.session.in_flight.first().filter(|item| {
-        item.path == current.track_ref.preferred_path
-            && Some(item.origin) == current.queue_origin
-    }).cloned();
+    let matching_item = snapshot
+        .session
+        .in_flight
+        .first()
+        .filter(|item| {
+            item.path == current.track_ref.preferred_path
+                && Some(item.origin) == current.queue_origin
+        })
+        .cloned();
     let path = current.track_ref.preferred_path.clone();
-    let origin = current.queue_origin.unwrap_or(crate::queue::QueueOrigin::Manual);
+    let origin = current
+        .queue_origin
+        .unwrap_or(crate::queue::QueueOrigin::Manual);
     match restore_missing_current_identity(
         normal,
         current.queue_item.as_ref(),
@@ -575,10 +704,20 @@ fn restore_legacy_normal_current_identity(snapshot: &mut PlaybackState) {
     ) {
         IdentityRestoration::Preserve => {}
         IdentityRestoration::Reuse(item) => {
-            snapshot.catalog.current.as_mut().expect("current remains present").queue_item = Some(item);
+            snapshot
+                .catalog
+                .current
+                .as_mut()
+                .expect("current remains present")
+                .queue_item = Some(item);
         }
         IdentityRestoration::Create(item) => {
-            snapshot.catalog.current.as_mut().expect("current remains present").queue_item = Some(item.clone());
+            snapshot
+                .catalog
+                .current
+                .as_mut()
+                .expect("current remains present")
+                .queue_item = Some(item.clone());
             snapshot.session.in_flight.insert(0, item);
         }
     }
@@ -624,7 +763,8 @@ fn persist_snapshot(dir: &Path, bytes: &[u8]) -> io::Result<()> {
         fail_persist_stage(3)?;
         park_at_crash_stage(3);
     }
-    tmp.persist(dir.join(FILE_NAME)).map_err(|error| error.error)?;
+    tmp.persist(dir.join(FILE_NAME))
+        .map_err(|error| error.error)?;
     #[cfg(test)]
     park_at_crash_stage(4);
     Ok(())
@@ -668,7 +808,6 @@ fn read_only(state: &StoreState) -> PlaylistError {
     }
 }
 
-
 #[cfg(test)]
 #[path = "playback_state_fault_tests.rs"]
 mod fault_tests;
@@ -690,17 +829,34 @@ mod tests {
         assert_ne!(first.entry_id, second.entry_id);
         let queue_bytes = serde_json::to_vec_pretty(&vec![first.clone(), second.clone()]).unwrap();
         fs::write(dir.path().join("queue.json"), &queue_bytes).unwrap();
-        let session = Session { in_flight: vec![first.clone()], paused: true };
-        fs::write(dir.path().join("session.json"), serde_json::to_vec_pretty(&session).unwrap()).unwrap();
-        let settings = Settings { locale: Some("ja".into()), ..Settings::default() };
-        fs::write(dir.path().join("settings.json"), serde_json::to_vec_pretty(&settings).unwrap()).unwrap();
+        let session = Session {
+            in_flight: vec![first.clone()],
+            paused: true,
+        };
+        fs::write(
+            dir.path().join("session.json"),
+            serde_json::to_vec_pretty(&session).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            locale: Some("ja".into()),
+            ..Settings::default()
+        };
+        fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_vec_pretty(&settings).unwrap(),
+        )
+        .unwrap();
 
         let store = PlaybackStore::open(dir.path());
         let snapshot = store.snapshot().unwrap();
         assert_eq!(snapshot.queue, vec![first.clone(), second.clone()]);
         assert_eq!(snapshot.session, session);
         assert_eq!(snapshot.settings, settings);
-        assert_eq!(fs::read(dir.path().join("queue.json")).unwrap(), queue_bytes);
+        assert_eq!(
+            fs::read(dir.path().join("queue.json")).unwrap(),
+            queue_bytes
+        );
         assert!(dir.path().join(FILE_NAME).is_file());
         drop(store);
 
@@ -820,7 +976,8 @@ mod tests {
         fs::write(
             old.path().join("queue.json"),
             serde_json::to_vec_pretty(&vec![queued.clone()]).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         crate::store::migrate_from(old.path(), new.path());
         assert!(!old.path().join("queue.json").exists());
         let snapshot = PlaybackStore::open(new.path()).snapshot().unwrap();
@@ -835,10 +992,10 @@ mod tests {
         let store = PlaybackStore::open(dir.path());
         assert_eq!(store.load_state(), LoadState::Corrupt);
         assert!(store.snapshot().is_err());
-        assert!(crate::store::save_queue(
-            dir.path(),
-            &VecDeque::from([item("/music/new.flac")]),
-        ).is_err());
+        assert!(
+            crate::store::save_queue(dir.path(), &VecDeque::from([item("/music/new.flac")]),)
+                .is_err()
+        );
         assert_eq!(fs::read(dir.path().join("queue.json")).unwrap(), corrupt);
         assert!(!dir.path().join(FILE_NAME).exists());
     }
@@ -850,12 +1007,14 @@ mod tests {
         let before = store.snapshot().unwrap();
         let before_bytes = fs::read(dir.path().join(FILE_NAME)).unwrap();
         set_fail_persist_stage(2);
-        assert!(store.update(|state| {
-            state.queue = vec![item("/music/new.flac")];
-            state.session.paused = true;
-            state.settings.locale = Some("id".into());
-            Ok(())
-        }).is_err());
+        assert!(store
+            .update(|state| {
+                state.queue = vec![item("/music/new.flac")];
+                state.session.paused = true;
+                state.settings.locale = Some("id".into());
+                Ok(())
+            })
+            .is_err());
         assert_eq!(store.snapshot().unwrap(), before);
         assert_eq!(fs::read(dir.path().join(FILE_NAME)).unwrap(), before_bytes);
     }

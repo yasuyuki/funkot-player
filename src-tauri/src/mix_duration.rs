@@ -61,7 +61,13 @@ impl TrackTiming {
             full - f64::from(analysis.outro_bars) * bar
         }
         .clamp(0.0, full);
-        Some(Self { full, first_downbeat, trigger, intro_bars: analysis.intro_bars, outro_bars: analysis.outro_bars })
+        Some(Self {
+            full,
+            first_downbeat,
+            trigger,
+            intro_bars: analysis.intro_bars,
+            outro_bars: analysis.outro_bars,
+        })
     }
 }
 
@@ -83,7 +89,10 @@ pub struct MixDuration {
 /// air from its entry until its trigger, where the next track takes over the
 /// timeline; the last track plays through to its end. So the overlap of each
 /// transition is counted once, on the incoming side.
-pub(crate) fn mix_duration(tracks: impl IntoIterator<Item = Option<TrackTiming>>, options: &EngineOptions) -> MixDuration {
+pub(crate) fn mix_duration(
+    tracks: impl IntoIterator<Item = Option<TrackTiming>>,
+    options: &EngineOptions,
+) -> MixDuration {
     let bar = bar_secs(options);
     let mut unanalyzed = 0;
     let mut secs = 0.0;
@@ -125,7 +134,14 @@ fn intro_skip_bars(fade_bars: u32, intro_bars: u32, outro_bars: u32) -> u32 {
 
 /// A 48 kHz track at `bpm` whose markers sit on whole source bars.
 #[cfg(test)]
-pub(crate) fn test_analysis(bpm: f64, first_downbeat_bars: u32, body_bars: u32, tail_bars: u32, intro_bars: u32, outro_bars: u32) -> TrackAnalysis {
+pub(crate) fn test_analysis(
+    bpm: f64,
+    first_downbeat_bars: u32,
+    body_bars: u32,
+    tail_bars: u32,
+    intro_bars: u32,
+    outro_bars: u32,
+) -> TrackAnalysis {
     const SR: u32 = 48_000;
     let bar = |bars: u32| (f64::from(bars) * 240.0 / bpm * f64::from(SR)).round() as u64;
     TrackAnalysis {
@@ -191,7 +207,10 @@ mod tests {
     fn sample_rate_zero_has_no_timeline() {
         let mut a = test_analysis(180.0, 0, 10, 0, 0, 0);
         a.sample_rate = 0;
-        assert_eq!(TrackTiming::from_analysis(&a, &EngineOptions::default()), None);
+        assert_eq!(
+            TrackTiming::from_analysis(&a, &EngineOptions::default()),
+            None
+        );
     }
 
     #[test]
@@ -210,7 +229,10 @@ mod tests {
         // intro. A is on air for its 100 body bars, B from bar 16 to its end.
         let a = test_analysis(180.0, 1, 100, 16, 32, 16);
         let b = test_analysis(175.0, 1, 100, 16, 32, 16);
-        let got = mix_duration([Some(timing(&a)), Some(timing(&b))], &EngineOptions::default());
+        let got = mix_duration(
+            [Some(timing(&a)), Some(timing(&b))],
+            &EngineOptions::default(),
+        );
         close(got.secs, (100.0 + (116.0 - 16.0)) * BAR);
         // Summing the stretched lengths would also count both lead-ins (2),
         // A's tail under the transition (16) and B's skipped intro (16).
@@ -232,7 +254,13 @@ mod tests {
         let got = mix_duration([None, Some(timing(&a)), None], &EngineOptions::default());
         assert_eq!(got.unanalyzed, 2);
         close(got.secs, 80.0 * BAR);
-        assert_eq!(mix_duration([], &EngineOptions::default()), MixDuration { secs: 0.0, unanalyzed: 0 });
+        assert_eq!(
+            mix_duration([], &EngineOptions::default()),
+            MixDuration {
+                secs: 0.0,
+                unanalyzed: 0
+            }
+        );
     }
 
     #[test]
@@ -242,7 +270,10 @@ mod tests {
         let a = test_analysis(180.0, 0, 64, 16, 32, 16);
         let b = test_analysis(180.0, 0, 4, 100, 32, 16);
         let c = test_analysis(180.0, 0, 64, 16, 32, 16);
-        let got = mix_duration([a, b, c].iter().map(|x| Some(timing(x))), &EngineOptions::default());
+        let got = mix_duration(
+            [a, b, c].iter().map(|x| Some(timing(x))),
+            &EngineOptions::default(),
+        );
         close(got.secs, (64.0 + 0.0 + (80.0 - 16.0)) * BAR);
     }
 
@@ -251,7 +282,10 @@ mod tests {
         let mut a = test_analysis(180.0, 0, 64, 16, 32, 16);
         a.outro_start = 0;
         let b = test_analysis(180.0, 0, 64, 16, 32, 16);
-        let got = mix_duration([Some(timing(&a)), Some(timing(&b))], &EngineOptions::default());
+        let got = mix_duration(
+            [Some(timing(&a)), Some(timing(&b))],
+            &EngineOptions::default(),
+        );
         close(got.secs, (64.0 + 64.0) * BAR);
     }
 }

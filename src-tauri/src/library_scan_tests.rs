@@ -12,26 +12,50 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("funkot-scan-{}-{}",
-            std::process::id(), std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = std::env::temp_dir().join(format!(
+            "funkot-scan-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let music = root.join("music");
         let data = root.join("data");
         let cache = root.join("cache");
-        for path in [&music, &data, &cache] { fs::create_dir_all(path).unwrap(); }
-        let wav = [b"RIFF".as_slice(), &44u32.to_le_bytes(), b"WAVEfmt ",
-            &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes(),
-            &8000u32.to_le_bytes(), &16000u32.to_le_bytes(), &2u16.to_le_bytes(),
-            &16u16.to_le_bytes(), b"data", &8u32.to_le_bytes(),
-            &[0, 0, 10, 0, 246, 255, 0, 0]].concat();
+        for path in [&music, &data, &cache] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let wav = [
+            b"RIFF".as_slice(),
+            &44u32.to_le_bytes(),
+            b"WAVEfmt ",
+            &16u32.to_le_bytes(),
+            &1u16.to_le_bytes(),
+            &1u16.to_le_bytes(),
+            &8000u32.to_le_bytes(),
+            &16000u32.to_le_bytes(),
+            &2u16.to_le_bytes(),
+            &16u16.to_le_bytes(),
+            b"data",
+            &8u32.to_le_bytes(),
+            &[0, 0, 10, 0, 246, 255, 0, 0],
+        ]
+        .concat();
         fs::write(music.join("synthetic.wav"), wav).unwrap();
-        Self { root, music, data, cache }
+        Self {
+            root,
+            music,
+            data,
+            cache,
+        }
     }
 
     fn scan(&self) -> LibraryScanResult {
         let _index = INDEX_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         scan_library_under_index_lock(&self.music, &self.cache, &self.data, |_| {})
-            .expect("readable tracks survive auxiliary persistence failure").reply
+            .expect("readable tracks survive auxiliary persistence failure")
+            .reply
     }
 
     fn save_default_playback_state(&self) {
@@ -40,7 +64,9 @@ impl Fixture {
 }
 
 impl Drop for Fixture {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.root); }
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
 }
 
 #[test]
@@ -54,7 +80,11 @@ fn index_write_failure_keeps_tracks_and_retries_without_claiming_saved_tags() {
     assert_eq!(scanned.rows.len(), 1);
     assert!(scanned.rows[0].content_hash.is_some());
     assert_eq!(scanned.rows[0].added_order, None);
-    assert!(scanned.persistence_error.as_deref().unwrap().contains("hash-index"));
+    assert!(scanned
+        .persistence_error
+        .as_deref()
+        .unwrap()
+        .contains("hash-index"));
     assert!(!store::load_settings(&fixture.data).arrivals_baseline_done);
     let after = tag_service::list(&fixture.data);
     assert_eq!(after.revision, before.revision);
@@ -76,11 +106,21 @@ fn read_only_playback_state_keeps_tracks_and_publishes_only_saved_index() {
     fs::write(fixture.data.join("playback-state.json"), original).unwrap();
     let scanned = fixture.scan();
     assert_eq!(scanned.rows.len(), 1);
-    assert!(scanned.persistence_error.as_deref().unwrap().contains("settings"));
+    assert!(scanned
+        .persistence_error
+        .as_deref()
+        .unwrap()
+        .contains("settings"));
     assert!(!store::load_settings(&fixture.data).arrivals_baseline_done);
-    assert_eq!(store::load_hash_index(&fixture.data).provenance, store::HashIndexProvenance::Loaded);
+    assert_eq!(
+        store::load_hash_index(&fixture.data).provenance,
+        store::HashIndexProvenance::Loaded
+    );
     assert!(tag_service::list(&fixture.data).ready);
-    assert_eq!(fs::read(fixture.data.join("playback-state.json")).unwrap(), original);
+    assert_eq!(
+        fs::read(fixture.data.join("playback-state.json")).unwrap(),
+        original
+    );
     let retried = fixture.scan();
     assert_eq!(retried.rows.len(), 1);
     assert!(retried.persistence_error.is_some());
@@ -90,7 +130,12 @@ fn read_only_playback_state_keeps_tracks_and_publishes_only_saved_index() {
 fn missing_music_folder_is_an_actual_read_failure() {
     let fixture = Fixture::new();
     let _index = INDEX_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let error = scan_library_under_index_lock(&fixture.music.join("missing"), &fixture.cache, &fixture.data, |_| {});
+    let error = scan_library_under_index_lock(
+        &fixture.music.join("missing"),
+        &fixture.cache,
+        &fixture.data,
+        |_| {},
+    );
     assert!(error.is_err());
     assert!(!fixture.data.join("hash-index.json").exists());
 }
@@ -134,14 +179,18 @@ fn unresolved_file_keeps_baseline_pending_until_a_complete_retry() {
     assert_eq!(retried.rows.len(), 1);
     assert!(store::load_settings(&fixture.data).arrivals_baseline_done);
     let synthetic_key = synthetic.to_string_lossy().into_owned();
-    assert!(store::load_hash_index(&fixture.data).index[&synthetic_key].first_seen.is_none());
+    assert!(store::load_hash_index(&fixture.data).index[&synthetic_key]
+        .first_seen
+        .is_none());
 
     let arrival = fixture.music.join("arrived.wav");
     fs::copy(&synthetic, &arrival).unwrap();
     let scanned = fixture.scan();
     assert_eq!(scanned.rows.len(), 2);
     let arrival_key = arrival.to_string_lossy().into_owned();
-    assert!(store::load_hash_index(&fixture.data).index[&arrival_key].first_seen.is_some());
+    assert!(store::load_hash_index(&fixture.data).index[&arrival_key]
+        .first_seen
+        .is_some());
 }
 
 #[test]
@@ -170,19 +219,28 @@ fn unresolved_file_keeps_recovery_pending_until_a_complete_retry() {
     };
     assert_eq!(failed.rows.len(), 1);
     assert!(failed.rows[0].content_hash.is_none());
-    assert_eq!(store::load_hash_index(&fixture.data).provenance, store::HashIndexProvenance::Missing);
+    assert_eq!(
+        store::load_hash_index(&fixture.data).provenance,
+        store::HashIndexProvenance::Missing
+    );
 
     let retried = fixture.scan();
     assert_eq!(retried.rows.len(), 1);
     let synthetic_key = synthetic.to_string_lossy().into_owned();
-    assert!(store::load_hash_index(&fixture.data).index[&synthetic_key].first_seen.is_none());
+    assert!(store::load_hash_index(&fixture.data).index[&synthetic_key]
+        .first_seen
+        .is_none());
 }
 
 #[test]
 fn legacy_conflict_keeps_sources_exact_while_scan_waits_for_real_resolution() {
     let fixture = Fixture::new();
-    let queue = vec![queue::QueueItem::manual(PathBuf::from("/synthetic/queue.wav"))];
-    let catalog_items = vec![queue::QueueItem::manual(PathBuf::from("/synthetic/catalog.wav"))];
+    let queue = vec![queue::QueueItem::manual(PathBuf::from(
+        "/synthetic/queue.wav",
+    ))];
+    let catalog_items = vec![queue::QueueItem::manual(PathBuf::from(
+        "/synthetic/catalog.wav",
+    ))];
     let catalog = playlists::Catalog {
         normal: Some(playlists::NormalResume {
             items: catalog_items,
@@ -192,9 +250,15 @@ fn legacy_conflict_keeps_sources_exact_while_scan_waits_for_real_resolution() {
     };
     let originals = [
         ("queue.json", serde_json::to_vec(&queue).unwrap()),
-        ("session.json", serde_json::to_vec(&store::Session::new()).unwrap()),
+        (
+            "session.json",
+            serde_json::to_vec(&store::Session::new()).unwrap(),
+        ),
         ("playlists.json", serde_json::to_vec(&catalog).unwrap()),
-        ("settings.json", serde_json::to_vec(&store::Settings::default()).unwrap()),
+        (
+            "settings.json",
+            serde_json::to_vec(&store::Settings::default()).unwrap(),
+        ),
     ];
     for (name, bytes) in &originals {
         fs::write(fixture.data.join(name), bytes).unwrap();
@@ -204,7 +268,11 @@ fn legacy_conflict_keeps_sources_exact_while_scan_waits_for_real_resolution() {
     assert_eq!(scanned.rows.len(), 1);
     assert_eq!(
         scanned.rows[0].path,
-        fixture.music.join("synthetic.wav").to_string_lossy().into_owned()
+        fixture
+            .music
+            .join("synthetic.wav")
+            .to_string_lossy()
+            .into_owned()
     );
     assert!(scanned.rows[0].content_hash.is_some());
     assert!(scanned.persistence_error.is_none());
@@ -267,7 +335,10 @@ fn exhausted_added_order_returns_rows_without_committing_an_order() {
         .persistence_error
         .as_deref()
         .is_some_and(|message| message.contains("addition order exhausted")));
-    assert_eq!(fs::read(fixture.data.join("hash-index.json")).unwrap(), before);
+    assert_eq!(
+        fs::read(fixture.data.join("hash-index.json")).unwrap(),
+        before
+    );
     assert!(!store::load_settings(&fixture.data).arrivals_baseline_done);
 }
 
@@ -284,7 +355,10 @@ fn failed_baseline_snapshot_save_keeps_baseline_pending_until_retry() {
         .persistence_error
         .as_deref()
         .is_some_and(|message| message.contains("settings")));
-    assert_eq!(store::load_hash_index(&fixture.data).provenance, store::HashIndexProvenance::Loaded);
+    assert_eq!(
+        store::load_hash_index(&fixture.data).provenance,
+        store::HashIndexProvenance::Loaded
+    );
     assert!(!store::load_settings(&fixture.data).arrivals_baseline_done);
 
     let retried = fixture.scan();
@@ -352,7 +426,10 @@ fn process_cut_during_baseline_commit_recovers_a_complete_snapshot_and_retries()
             "stage {stage} must recover one complete settings revision"
         );
         drop(playback);
-        assert_eq!(store::load_hash_index(&fixture.data).provenance, store::HashIndexProvenance::Loaded);
+        assert_eq!(
+            store::load_hash_index(&fixture.data).provenance,
+            store::HashIndexProvenance::Loaded
+        );
 
         let retried = fixture.scan();
         assert_eq!(retried.rows.len(), 1);

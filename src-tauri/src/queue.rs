@@ -2,9 +2,9 @@
 //! observers run after releasing the queue lock; the audio callback never
 //! acquires this mutex.
 
+use crate::queue_progress::{transition, Event};
 use std::collections::{HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
-use crate::queue_progress::{transition, Event};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -29,21 +29,40 @@ pub struct QueueItem {
 fn new_entry_id() -> String {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static PROCESS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let process = PROCESS.get_or_init(|| std::collections::hash_map::RandomState::new().build_hasher().finish());
-    format!("{process:016x}-{:016x}", SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    let process = PROCESS.get_or_init(|| {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    });
+    format!(
+        "{process:016x}-{:016x}",
+        SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 impl QueueItem {
     pub fn with_origin(path: PathBuf, origin: QueueOrigin) -> Self {
-        Self { entry_id: new_entry_id(), path, origin }
+        Self {
+            entry_id: new_entry_id(),
+            path,
+            origin,
+        }
     }
 
     pub fn manual(path: PathBuf) -> Self {
-        Self { entry_id: new_entry_id(), path, origin: QueueOrigin::Manual }
+        Self {
+            entry_id: new_entry_id(),
+            path,
+            origin: QueueOrigin::Manual,
+        }
     }
 
     pub fn automatic(path: PathBuf) -> Self {
-        Self { entry_id: new_entry_id(), path, origin: QueueOrigin::Automatic }
+        Self {
+            entry_id: new_entry_id(),
+            path,
+            origin: QueueOrigin::Automatic,
+        }
     }
 }
 
@@ -74,11 +93,17 @@ pub struct QueueState {
 
 impl QueueState {
     fn usable(&self) -> Option<&QueueItem> {
-        self.pending.iter().find(|item| !self.reservations.contains(&item.entry_id) && !self.blocked.contains(&item.entry_id))
+        self.pending.iter().find(|item| {
+            !self.reservations.contains(&item.entry_id) && !self.blocked.contains(&item.entry_id)
+        })
     }
     fn cancel(&mut self, id: &str) -> bool {
         let removed = self.reservations.remove(id);
-        if self.reserved.as_ref().is_some_and(|item| item.entry_id == id) {
+        if self
+            .reserved
+            .as_ref()
+            .is_some_and(|item| item.entry_id == id)
+        {
             self.reserved = None;
         }
         removed
@@ -105,7 +130,13 @@ pub fn enqueue(queue: &SharedQueue, path: PathBuf) -> usize {
         .position(|item| item.origin == QueueOrigin::Automatic)
         .unwrap_or(q.pending.len());
     let item = QueueItem::manual(path);
-    if transition(item.entry_id.as_str(), false, Event::UserAdd(item.entry_id.as_str())).present {
+    if transition(
+        item.entry_id.as_str(),
+        false,
+        Event::UserAdd(item.entry_id.as_str()),
+    )
+    .present
+    {
         q.pending.insert(at, item);
     }
     q.pending.len()
@@ -117,7 +148,10 @@ pub fn replace_pending<T: Into<QueueItem>>(queue: &SharedQueue, items: Vec<T>) {
     let retained: HashSet<_> = q.pending.iter().map(|item| item.entry_id.clone()).collect();
     q.reservations.retain(|id| retained.contains(id));
     q.blocked.retain(|id| retained.contains(id));
-    if q.reserved.as_ref().is_some_and(|item| !retained.contains(&item.entry_id)) {
+    if q.reserved
+        .as_ref()
+        .is_some_and(|item| !retained.contains(&item.entry_id))
+    {
         q.reserved = None;
     }
 }
@@ -136,9 +170,24 @@ pub(crate) fn discard_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
 
 pub(crate) fn mark_started(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
-    let Some(index) = q.pending.iter().position(|entry| entry.entry_id == item.entry_id) else { return false; };
-    let update = transition(item.entry_id.as_str(), true, Event::PlaybackStarted { entry: item.entry_id.as_str(), accepted: true });
-    if update.present { return false; }
+    let Some(index) = q
+        .pending
+        .iter()
+        .position(|entry| entry.entry_id == item.entry_id)
+    else {
+        return false;
+    };
+    let update = transition(
+        item.entry_id.as_str(),
+        true,
+        Event::PlaybackStarted {
+            entry: item.entry_id.as_str(),
+            accepted: true,
+        },
+    );
+    if update.present {
+        return false;
+    }
     q.pending.remove(index);
     q.cancel(&item.entry_id);
     q.blocked.remove(&item.entry_id);
@@ -147,9 +196,21 @@ pub(crate) fn mark_started(queue: &SharedQueue, item: &QueueItem) -> bool {
 
 pub(crate) fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
-    let Some(index) = q.pending.iter().position(|entry| entry.entry_id == item.entry_id) else { return false; };
-    let update = transition(item.entry_id.as_str(), true, Event::AdmissionDisabled(item.entry_id.as_str()));
-    if update.present { return false; }
+    let Some(index) = q
+        .pending
+        .iter()
+        .position(|entry| entry.entry_id == item.entry_id)
+    else {
+        return false;
+    };
+    let update = transition(
+        item.entry_id.as_str(),
+        true,
+        Event::AdmissionDisabled(item.entry_id.as_str()),
+    );
+    if update.present {
+        return false;
+    }
     q.pending.remove(index);
     q.cancel(&item.entry_id);
     q.blocked.remove(&item.entry_id);
@@ -160,10 +221,25 @@ pub(crate) fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -
 /// walks on through the folder instead of adding a second copy behind it.
 pub(crate) fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
-    let Some(index) = q.pending.iter().position(|entry| entry.entry_id == item.entry_id) else { return false; };
+    let Some(index) = q
+        .pending
+        .iter()
+        .position(|entry| entry.entry_id == item.entry_id)
+    else {
+        return false;
+    };
     let automatic = q.pending[index].origin == QueueOrigin::Automatic;
-    let update = transition(item.entry_id.as_str(), true, Event::PreparationFailed { entry: item.entry_id.as_str(), automatic });
-    if update.present { return false; }
+    let update = transition(
+        item.entry_id.as_str(),
+        true,
+        Event::PreparationFailed {
+            entry: item.entry_id.as_str(),
+            automatic,
+        },
+    );
+    if update.present {
+        return false;
+    }
     q.pending.remove(index);
     q.cancel(&item.entry_id);
     q.blocked.remove(&item.entry_id);
@@ -172,9 +248,21 @@ pub(crate) fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> 
 
 pub(crate) fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
-    if !q.pending.iter().any(|entry| entry.entry_id == item.entry_id) { return false; }
-    let update = transition(item.entry_id.as_str(), true, Event::Reject(item.entry_id.as_str()));
-    if !update.present { return false; }
+    if !q
+        .pending
+        .iter()
+        .any(|entry| entry.entry_id == item.entry_id)
+    {
+        return false;
+    }
+    let update = transition(
+        item.entry_id.as_str(),
+        true,
+        Event::Reject(item.entry_id.as_str()),
+    );
+    if !update.present {
+        return false;
+    }
     q.cancel(&item.entry_id);
     q.blocked.insert(item.entry_id.clone());
     true
@@ -232,7 +320,13 @@ pub fn prepend_pending_filtered(
         .unwrap_or(q.pending.len());
     for (offset, path) in to_add.into_iter().enumerate() {
         let item = QueueItem::manual(path);
-        if transition(item.entry_id.as_str(), false, Event::UserAdd(item.entry_id.as_str())).present {
+        if transition(
+            item.entry_id.as_str(),
+            false,
+            Event::UserAdd(item.entry_id.as_str()),
+        )
+        .present
+        {
             q.pending.insert(first + offset, item);
         }
     }
@@ -286,18 +380,28 @@ pub fn edit_displayed(
         QueueEdit::Move { from, to } => (from, to),
         QueueEdit::Remove { index } => (index, index),
     };
-    if subject >= q.pending.len() || end >= q.pending.len() { return Err(EditError::OutOfRange); }
-    if q.pending.get(subject) != Some(expect) { return Err(EditError::Stale); }
+    if subject >= q.pending.len() || end >= q.pending.len() {
+        return Err(EditError::OutOfRange);
+    }
+    if q.pending.get(subject) != Some(expect) {
+        return Err(EditError::Stale);
+    }
     if let QueueEdit::Move { from, to } = edit {
-        if from == to { return Ok(()); }
+        if from == to {
+            return Ok(());
+        }
         if (from.min(to)..=from.max(to)).any(|i| q.pending[i].origin != expect.origin) {
             return Err(EditError::OriginBoundary);
         }
     }
     let affected: Vec<_> = (subject.min(end)..=subject.max(end))
-        .filter(|&i| q.reservations.contains(&q.pending[i].entry_id)).map(|i| q.pending[i].clone()).collect();
+        .filter(|&i| q.reservations.contains(&q.pending[i].entry_id))
+        .map(|i| q.pending[i].clone())
+        .collect();
     if !affected.is_empty() {
-        if affected.len() != 1 || revoke().as_ref() != Some(&affected[0].path) { return Err(EditError::TooLate); }
+        if affected.len() != 1 || revoke().as_ref() != Some(&affected[0].path) {
+            return Err(EditError::TooLate);
+        }
         q.cancel(&affected[0].entry_id);
     }
     match edit {
@@ -306,7 +410,13 @@ pub fn edit_displayed(
             q.pending.insert(to, item);
         }
         QueueEdit::Remove { index } => {
-            if !transition(expect.entry_id.as_str(), true, Event::UserDelete(expect.entry_id.as_str())).present {
+            if !transition(
+                expect.entry_id.as_str(),
+                true,
+                Event::UserDelete(expect.entry_id.as_str()),
+            )
+            .present
+            {
                 q.pending.remove(index);
                 q.blocked.remove(&expect.entry_id);
             }
@@ -331,8 +441,14 @@ pub(crate) fn reserved_track(queue: &SharedQueue) -> Option<PathBuf> {
 
 pub fn manual_priority_needed(queue: &SharedQueue) -> bool {
     let q = queue.lock().unwrap();
-    q.reserved.as_ref().is_some_and(|item| item.origin == QueueOrigin::Automatic)
-        && q.pending.iter().any(|item| item.origin == QueueOrigin::Manual && !q.reservations.contains(&item.entry_id) && !q.blocked.contains(&item.entry_id))
+    q.reserved
+        .as_ref()
+        .is_some_and(|item| item.origin == QueueOrigin::Automatic)
+        && q.pending.iter().any(|item| {
+            item.origin == QueueOrigin::Manual
+                && !q.reservations.contains(&item.entry_id)
+                && !q.blocked.contains(&item.entry_id)
+        })
 }
 
 pub enum DrainPolicy {
@@ -407,13 +523,24 @@ impl HostSource {
                 q.reserved = Some(item.clone());
                 break (item, None);
             }
-            let blocked_paths: HashSet<_> = q.pending.iter().filter(|item| q.blocked.contains(&item.entry_id)).map(|item| item.path.clone()).collect();
+            let blocked_paths: HashSet<_> = q
+                .pending
+                .iter()
+                .filter(|item| q.blocked.contains(&item.entry_id))
+                .map(|item| item.path.clone())
+                .collect();
             drop(q);
             let mut candidate = None;
             let DrainPolicy::ContinueFolder { tracks, .. } = &self.policy;
             for _ in 0..tracks.len() {
-                let Some((path, audio)) = Self::pick_folder_track(&mut self.policy, folder_skip) else { break; };
-                if !blocked_paths.contains(&path) { candidate = Some((path, audio)); break; }
+                let Some((path, audio)) = Self::pick_folder_track(&mut self.policy, folder_skip)
+                else {
+                    break;
+                };
+                if !blocked_paths.contains(&path) {
+                    candidate = Some((path, audio));
+                    break;
+                }
             }
             let (path, audio) = candidate?;
             if let Some(observer) = self.on_folder_pos.as_mut() {
@@ -421,13 +548,30 @@ impl HostSource {
                 observer(*pos);
             }
             let mut q = self.queue.lock().unwrap();
-            if q.usable().is_some() { continue; }
-            if q.pending.iter().any(|item| item.path == path && q.blocked.contains(&item.entry_id)) { continue; }
+            if q.usable().is_some() {
+                continue;
+            }
+            if q.pending
+                .iter()
+                .any(|item| item.path == path && q.blocked.contains(&item.entry_id))
+            {
+                continue;
+            }
             let item = QueueItem::automatic(path);
-            if !transition(item.entry_id.as_str(), false, Event::AutomaticFill {
-                entry: item.entry_id.as_str(), source_request: true, unreserved_usable: false,
-                admitted: true,
-            }).present { return None; }
+            if !transition(
+                item.entry_id.as_str(),
+                false,
+                Event::AutomaticFill {
+                    entry: item.entry_id.as_str(),
+                    source_request: true,
+                    unreserved_usable: false,
+                    admitted: true,
+                },
+            )
+            .present
+            {
+                return None;
+            }
             q.pending.push_back(item.clone());
             q.reservations.insert(item.entry_id.clone());
             q.reserved = Some(item.clone());
@@ -473,10 +617,17 @@ impl HostSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn p(name: &str) -> PathBuf { PathBuf::from(name) }
-    fn empty_policy() -> DrainPolicy { folder_policy(&[]) }
+    fn p(name: &str) -> PathBuf {
+        PathBuf::from(name)
+    }
+    fn empty_policy() -> DrainPolicy {
+        folder_policy(&[])
+    }
     fn folder_policy(names: &[&str]) -> DrainPolicy {
-        DrainPolicy::ContinueFolder { tracks: names.iter().map(|name| p(name)).collect(), pos: 0 }
+        DrainPolicy::ContinueFolder {
+            tracks: names.iter().map(|name| p(name)).collect(),
+            pos: 0,
+        }
     }
     #[test]
     fn host_source_returns_none_when_pending_and_folder_are_both_empty() {
@@ -516,9 +667,13 @@ mod tests {
     #[test]
     fn host_source_skips_folder_entries_matching_predicate() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(q, folder_policy(&["f1", "skip", "f3"])).skip_folder_entry(
-            Box::new(|path| (path.file_name().and_then(|n| n.to_str()) == Some("skip"), None)),
-        );
+        let mut source = HostSource::new(q, folder_policy(&["f1", "skip", "f3"]))
+            .skip_folder_entry(Box::new(|path| {
+                (
+                    path.file_name().and_then(|n| n.to_str()) == Some("skip"),
+                    None,
+                )
+            }));
         assert_eq!(source.next(), Some((0, p("f1"))));
         assert_eq!(source.next(), Some((1, p("f3"))));
         assert_eq!(source.next(), Some((2, p("f1"))));
@@ -548,7 +703,8 @@ mod tests {
     #[test]
     fn reservations_keep_membership_until_each_accepted_start() {
         let q = new_shared_queue();
-        enqueue(&q, p("same")); enqueue(&q, p("same"));
+        enqueue(&q, p("same"));
+        enqueue(&q, p("same"));
         let before = snapshot(&q);
         assert_ne!(before[0].entry_id, before[1].entry_id);
         let mut source = HostSource::new(q.clone(), empty_policy());
@@ -582,11 +738,15 @@ mod tests {
     #[test]
     fn automatic_fill_waits_for_all_usable_pending_reservations() {
         let q = new_shared_queue();
-        enqueue(&q, p("first")); enqueue(&q, p("second"));
+        enqueue(&q, p("first"));
+        enqueue(&q, p("second"));
         let mut source = HostSource::new(q.clone(), folder_policy(&["auto"]));
-        source.next(); assert_eq!(snapshot(&q).len(), 2);
-        source.next(); assert_eq!(snapshot(&q).len(), 2);
-        source.next(); assert_eq!(snapshot(&q).len(), 3);
+        source.next();
+        assert_eq!(snapshot(&q).len(), 2);
+        source.next();
+        assert_eq!(snapshot(&q).len(), 2);
+        source.next();
+        assert_eq!(snapshot(&q).len(), 3);
         assert_eq!(snapshot(&q)[2].origin, QueueOrigin::Automatic);
         enqueue(&q, p("manual"));
         assert_eq!(source.next(), Some((3, p("manual"))));
@@ -595,20 +755,24 @@ mod tests {
 
     #[test]
     fn cancellation_releases_occurrence_without_adding_it_again() {
-        let q = new_shared_queue(); enqueue(&q, p("a"));
+        let q = new_shared_queue();
+        enqueue(&q, p("a"));
         let item = snapshot(&q)[0].clone();
         let mut source = HostSource::new(q.clone(), empty_policy());
-        source.next(); assert!(discard_reserved(&q, &item));
+        source.next();
+        assert!(discard_reserved(&q, &item));
         assert_eq!(source.next(), Some((1, p("a"))));
         assert_eq!(snapshot(&q), vec![item]);
     }
 
     #[test]
     fn restore_preserves_identity_and_resets_reservations_and_rejections() {
-        let q = new_shared_queue(); enqueue(&q, p("a"));
+        let q = new_shared_queue();
+        enqueue(&q, p("a"));
         let before = snapshot(&q);
         let mut source = HostSource::new(q.clone(), empty_policy());
-        source.next(); block_reserved(&q, &before[0]);
+        source.next();
+        block_reserved(&q, &before[0]);
         restore_all(&q, before.clone());
         assert_eq!(snapshot(&q), before);
         assert_eq!(source.next(), Some((1, p("a"))));
@@ -618,7 +782,8 @@ mod tests {
     fn persisted_reservations_survive_restart_until_playback_or_user_deletion() {
         let dir = tempfile::tempdir().unwrap();
         let queue = new_shared_queue();
-        enqueue(&queue, p("same")); enqueue(&queue, p("same"));
+        enqueue(&queue, p("same"));
+        enqueue(&queue, p("same"));
         let expected = snapshot(&queue);
         let mut source = HostSource::new(queue.clone(), folder_policy(&["auto"]));
         assert_eq!(source.next(), Some((0, p("same"))));
@@ -627,10 +792,17 @@ mod tests {
         let with_auto = snapshot(&queue);
         assert_eq!(with_auto.len(), 3);
         assert_eq!(&with_auto[..2], expected.as_slice());
-        crate::store::save_queue(dir.path(), &with_auto.iter().cloned().collect::<VecDeque<_>>()).unwrap();
+        crate::store::save_queue(
+            dir.path(),
+            &with_auto.iter().cloned().collect::<VecDeque<_>>(),
+        )
+        .unwrap();
         let saved = crate::store::load_queue(dir.path()).unwrap();
         let restored = crate::store::restored_pending(&with_auto, &saved);
-        assert_eq!(restored, with_auto, "reservation must not duplicate or retire membership");
+        assert_eq!(
+            restored, with_auto,
+            "reservation must not duplicate or retire membership"
+        );
 
         let restarted = new_shared_queue();
         restore_all(&restarted, restored);
@@ -639,7 +811,13 @@ mod tests {
         assert_eq!(snapshot(&restarted), with_auto);
         assert!(mark_started(&restarted, &expected[0]));
         assert_eq!(snapshot(&restarted), with_auto[1..].to_vec());
-        edit_displayed(&restarted, QueueEdit::Remove { index: 0 }, &expected[1], || Some(p("same"))).unwrap();
+        edit_displayed(
+            &restarted,
+            QueueEdit::Remove { index: 0 },
+            &expected[1],
+            || Some(p("same")),
+        )
+        .unwrap();
         assert_eq!(snapshot(&restarted), vec![with_auto[2].clone()]);
     }
 
@@ -655,27 +833,58 @@ mod tests {
 
     #[test]
     fn edits_check_identity_bounds_priority_and_preserve_membership_on_move() {
-        let q = new_shared_queue(); enqueue(&q, p("a")); enqueue(&q, p("a"));
+        let q = new_shared_queue();
+        enqueue(&q, p("a"));
+        enqueue(&q, p("a"));
         let before = snapshot(&q);
-        assert_eq!(edit_displayed(&q, QueueEdit::Remove { index: 0 }, &before[1], || panic!()), Err(EditError::Stale));
-        assert_eq!(edit_displayed(&q, QueueEdit::Remove { index: 2 }, &before[0], || panic!()), Err(EditError::OutOfRange));
-        edit_displayed(&q, QueueEdit::Move { from: 0, to: 1 }, &before[0], || panic!()).unwrap();
+        assert_eq!(
+            edit_displayed(&q, QueueEdit::Remove { index: 0 }, &before[1], || panic!()),
+            Err(EditError::Stale)
+        );
+        assert_eq!(
+            edit_displayed(&q, QueueEdit::Remove { index: 2 }, &before[0], || panic!()),
+            Err(EditError::OutOfRange)
+        );
+        edit_displayed(
+            &q,
+            QueueEdit::Move { from: 0, to: 1 },
+            &before[0],
+            || panic!(),
+        )
+        .unwrap();
         assert_eq!(snapshot(&q), vec![before[1].clone(), before[0].clone()]);
         edit_displayed(&q, QueueEdit::Remove { index: 1 }, &before[0], || panic!()).unwrap();
         assert_eq!(snapshot(&q), vec![before[1].clone()]);
         let auto = QueueItem::automatic(p("auto"));
         replace_pending(&q, vec![before[1].clone(), auto]);
-        assert_eq!(edit_displayed(&q, QueueEdit::Move { from: 0, to: 1 }, &before[1], || panic!()), Err(EditError::OriginBoundary));
+        assert_eq!(
+            edit_displayed(
+                &q,
+                QueueEdit::Move { from: 0, to: 1 },
+                &before[1],
+                || panic!()
+            ),
+            Err(EditError::OriginBoundary)
+        );
     }
 
     #[test]
     fn reserved_edit_requires_successful_revoke_without_duplicating_rows() {
-        let q = new_shared_queue(); enqueue(&q, p("a")); enqueue(&q, p("b"));
+        let q = new_shared_queue();
+        enqueue(&q, p("a"));
+        enqueue(&q, p("b"));
         let before = snapshot(&q);
-        let mut source = HostSource::new(q.clone(), empty_policy()); source.next();
-        assert_eq!(edit_displayed(&q, QueueEdit::Remove { index: 0 }, &before[0], || None), Err(EditError::TooLate));
+        let mut source = HostSource::new(q.clone(), empty_policy());
+        source.next();
+        assert_eq!(
+            edit_displayed(&q, QueueEdit::Remove { index: 0 }, &before[0], || None),
+            Err(EditError::TooLate)
+        );
         assert_eq!(snapshot(&q), before);
-        edit_displayed(&q, QueueEdit::Move { from: 0, to: 1 }, &before[0], || Some(p("a"))).unwrap();
+        edit_displayed(&q, QueueEdit::Move { from: 0, to: 1 }, &before[0], || {
+            Some(p("a"))
+        })
+        .unwrap();
         assert_eq!(snapshot(&q), vec![before[1].clone(), before[0].clone()]);
     }
 
@@ -685,23 +894,39 @@ mod tests {
         let auto = QueueItem::automatic(p("auto"));
         replace_pending(&q, vec![auto.clone()]);
         let flight = QueueItem::manual(p("flight"));
-        assert_eq!(prepend_pending_filtered(&q, &[p("auto"), p("now"), p("flight"), p("new"), p("new")], Some(Path::new("now")), &[flight]), 1);
+        assert_eq!(
+            prepend_pending_filtered(
+                &q,
+                &[p("auto"), p("now"), p("flight"), p("new"), p("new")],
+                Some(Path::new("now")),
+                &[flight]
+            ),
+            1
+        );
         let items = snapshot(&q);
-        assert_eq!(items.iter().map(|item| item.path.clone()).collect::<Vec<_>>(), vec![p("new"), p("auto")]);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.path.clone())
+                .collect::<Vec<_>>(),
+            vec![p("new"), p("auto")]
+        );
         assert_eq!(items[1], auto);
         assert_eq!(prepend_pending_filtered(&q, &[p("new")], None, &[]), 0);
     }
 
     #[test]
     fn observers_report_reservations_and_only_actual_automatic_additions() {
-        let q = new_shared_queue(); enqueue(&q, p("manual"));
+        let q = new_shared_queue();
+        enqueue(&q, p("manual"));
         let reserved = Arc::new(Mutex::new(Vec::new()));
         let reserved_sink = reserved.clone();
-        let mut source = HostSource::new(q.clone(), folder_policy(&["auto"]))
-            .on_reserved(Box::new(move |item| reserved_sink.lock().unwrap().push(item.path.clone())));
-        source.next(); source.next();
+        let mut source = HostSource::new(q.clone(), folder_policy(&["auto"])).on_reserved(
+            Box::new(move |item| reserved_sink.lock().unwrap().push(item.path.clone())),
+        );
+        source.next();
+        source.next();
         assert_eq!(snapshot(&q).len(), 2);
         assert_eq!(*reserved.lock().unwrap(), vec![p("manual"), p("auto")]);
     }
-
 }

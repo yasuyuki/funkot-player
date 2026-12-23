@@ -8,14 +8,23 @@ impl TransportFade {
     pub(super) fn new(sample_rate: u32) -> Self {
         let frames = (f64::from(sample_rate) * 0.010).round().max(2.0) as usize;
         let full = frames - 1;
-        Self { level: 0, full, muted: true }
+        Self {
+            level: 0,
+            full,
+            muted: true,
+        }
     }
 
-    pub(super) fn is_silent(&self) -> bool { self.muted }
+    pub(super) fn is_silent(&self) -> bool {
+        self.muted
+    }
 
     // The desktop callback uses this. The diagnostic example shares only the rendering path.
     #[allow(dead_code)]
-    pub(super) fn silence(&mut self) { self.level = 0; self.muted = true; }
+    pub(super) fn silence(&mut self) {
+        self.level = 0;
+        self.muted = true;
+    }
 
     pub(super) fn render(
         &mut self,
@@ -25,8 +34,14 @@ impl TransportFade {
     ) -> usize {
         let available = out.len() / 2;
         let wanted = if paused {
-            if self.is_silent() { 0 } else { available.min(self.level + 1) }
-        } else { available };
+            if self.is_silent() {
+                0
+            } else {
+                available.min(self.level + 1)
+            }
+        } else {
+            available
+        };
         if wanted == 0 {
             out.fill(0.0);
             return 0;
@@ -48,7 +63,9 @@ impl TransportFade {
             self.muted = paused && self.level == 0;
             self.level = if paused {
                 self.level.saturating_sub(1)
-            } else { (self.level + 1).min(self.full) };
+            } else {
+                (self.level + 1).min(self.full)
+            };
         }
         out[frames * 2..].fill(0.0);
         frames
@@ -67,7 +84,10 @@ mod tests {
     fn cycle(rate: u32, chunk: usize) -> (Vec<f32>, Vec<f32>, usize) {
         let mut fade = TransportFade::new(rate);
         let mut warmup = vec![0.0; ((rate as f64 * 0.010).round() as usize) * 2];
-        fade.render(&mut warmup, false, |out| { out.fill(0.1); out.len() / 2 });
+        fade.render(&mut warmup, false, |out| {
+            out.fill(0.1);
+            out.len() / 2
+        });
         let mut position = 17;
         let mut tail = Vec::new();
         while !fade.is_silent() {
@@ -85,7 +105,10 @@ mod tests {
         let stopped_at = position;
         let mut out = [99.0; 14];
         for _ in 0..3 {
-            assert_eq!(fade.render(&mut out, true, |_| panic!("paused engine advanced")), 0);
+            assert_eq!(
+                fade.render(&mut out, true, |_| panic!("paused engine advanced")),
+                0
+            );
             assert_eq!(out, [0.0; 14]);
         }
         let mut resumed = Vec::new();
@@ -118,12 +141,18 @@ mod tests {
                 assert_eq!(*frame, wave(stopped_at + i, rate));
             }
             let bound = 0.4 * (196.0 * std::f64::consts::TAU / rate as f64) as f32
-                + 0.4 / (span - 1) as f32 + 1e-6;
+                + 0.4 / (span - 1) as f32
+                + 1e-6;
             for output in [&tail, &resumed] {
-                for i in 2..output.len() { assert!((output[i] - output[i - 2]).abs() <= bound); }
+                for i in 2..output.len() {
+                    assert!((output[i] - output[i - 2]).abs() <= bound);
+                }
             }
             for chunk in [17, 192, 4096] {
-                assert_eq!(cycle(rate, chunk), (tail.clone(), resumed.clone(), stopped_at));
+                assert_eq!(
+                    cycle(rate, chunk),
+                    (tail.clone(), resumed.clone(), stopped_at)
+                );
             }
         }
     }
@@ -132,7 +161,10 @@ mod tests {
     fn reversing_a_partial_fade_never_jumps_and_short_render_keeps_progress() {
         let mut fade = TransportFade::new(48_000);
         let mut warmup = [0.0; 960];
-        fade.render(&mut warmup, false, |out| { out.fill(0.1); out.len() / 2 });
+        fade.render(&mut warmup, false, |out| {
+            out.fill(0.1);
+            out.len() / 2
+        });
         let mut unchanged = [0.25, -0.75, 0.8, -0.1];
         let expected = unchanged;
         fade.render(&mut unchanged, false, |out| out.len() / 2);
@@ -140,7 +172,10 @@ mod tests {
         let mut prior = 1.0;
         for (paused, frames) in [(true, 91), (false, 37), (true, 503), (false, 700)] {
             let mut out = vec![99.0; frames * 2];
-            fade.render(&mut out, paused, |out| { out.fill(1.0); out.len() / 2 });
+            fade.render(&mut out, paused, |out| {
+                out.fill(1.0);
+                out.len() / 2
+            });
             for frame in out.as_chunks::<2>().0 {
                 assert_eq!(frame[0], frame[1]);
                 assert!((frame[0] - prior).abs() <= 1.0 / 479.0 + 1e-6);
@@ -149,7 +184,13 @@ mod tests {
         }
         let mut out = [99.0; 32];
         let level = fade.level;
-        assert_eq!(fade.render(&mut out, true, |out| { out[..6].fill(1.0); 3 }), 3);
+        assert_eq!(
+            fade.render(&mut out, true, |out| {
+                out[..6].fill(1.0);
+                3
+            }),
+            3
+        );
         assert_eq!(fade.level, level - 3);
         assert!(out[6..].iter().all(|x| *x == 0.0));
         let level = fade.level;
@@ -171,20 +212,33 @@ mod tests {
                     while output.len() < total * 2 {
                         let n = chunk.min(total - output.len() / 2);
                         let mut out = vec![99.0; n * 2];
-                        assert_eq!(fade.render(&mut out, false, |out| {
-                            for frame in out.as_chunks_mut::<2>().0 {
-                                let raw = if position < leading_silence { [0.0; 2] }
-                                    else { wave(17 + position - leading_silence, rate) };
-                                frame.copy_from_slice(&raw);
-                                position += 1;
-                            }
-                            out.len() / 2
-                        }), n);
+                        assert_eq!(
+                            fade.render(&mut out, false, |out| {
+                                for frame in out.as_chunks_mut::<2>().0 {
+                                    let raw = if position < leading_silence {
+                                        [0.0; 2]
+                                    } else {
+                                        wave(17 + position - leading_silence, rate)
+                                    };
+                                    frame.copy_from_slice(&raw);
+                                    position += 1;
+                                }
+                                out.len() / 2
+                            }),
+                            n
+                        );
                         output.extend(out);
                     }
                     assert_eq!(position, total);
-                    assert!(output[..(leading_silence + 1) * 2].iter().all(|x| *x == 0.0));
-                    for (i, frame) in output[leading_silence * 2..].as_chunks::<2>().0.iter().enumerate() {
+                    assert!(output[..(leading_silence + 1) * 2]
+                        .iter()
+                        .all(|x| *x == 0.0));
+                    for (i, frame) in output[leading_silence * 2..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .enumerate()
+                    {
                         let gain = i.min(span - 1) as f32 / (span - 1) as f32;
                         let raw = wave(17 + i, rate);
                         assert_eq!(*frame, [raw[0] * gain, raw[1] * gain]);
@@ -198,12 +252,21 @@ mod tests {
     fn paused_open_and_finished_stay_silent_until_play() {
         let mut fade = TransportFade::new(48_000);
         let mut out = [99.0; 32];
-        assert_eq!(fade.render(&mut out, true, |_| panic!("paused open rendered")), 0);
+        assert_eq!(
+            fade.render(&mut out, true, |_| panic!("paused open rendered")),
+            0
+        );
         assert_eq!(out, [0.0; 32]);
-        fade.render(&mut out, false, |out| { out.fill(0.5); out.len() / 2 });
+        fade.render(&mut out, false, |out| {
+            out.fill(0.5);
+            out.len() / 2
+        });
         assert_eq!(&out[..2], &[0.0; 2]);
         fade.silence();
-        assert_eq!(fade.render(&mut out, true, |_| panic!("finished rendered")), 0);
+        assert_eq!(
+            fade.render(&mut out, true, |_| panic!("finished rendered")),
+            0
+        );
         assert_eq!(out, [0.0; 32]);
     }
 }

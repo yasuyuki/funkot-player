@@ -30,13 +30,26 @@ mod proofs {
             (Some(_), Some(_)) => assert_eq!(result, LegacyNormalImport::Conflict),
         }
 
-        kani::cover!(queue.is_none() && normal.is_none(), "both sources absent keeps queue");
-        kani::cover!(queue.is_none() && normal.is_some(), "catalog-only import uses catalog");
-        kani::cover!(queue.is_some() && normal.is_none(), "queue-only import keeps queue");
-        kani::cover!(queue.is_some() && normal.is_some() && queue == normal,
-            "equal sources use catalog");
-        kani::cover!(queue.is_some() && normal.is_some() && queue != normal,
-            "divergent sources conflict");
+        kani::cover!(
+            queue.is_none() && normal.is_none(),
+            "both sources absent keeps queue"
+        );
+        kani::cover!(
+            queue.is_none() && normal.is_some(),
+            "catalog-only import uses catalog"
+        );
+        kani::cover!(
+            queue.is_some() && normal.is_none(),
+            "queue-only import keeps queue"
+        );
+        kani::cover!(
+            queue.is_some() && normal.is_some() && queue == normal,
+            "equal sources use catalog"
+        );
+        kani::cover!(
+            queue.is_some() && normal.is_some() && queue != normal,
+            "divergent sources conflict"
+        );
     }
 
     #[kani::proof]
@@ -46,15 +59,11 @@ mod proofs {
         let matching = kani::any::<bool>().then(kani::any::<u8>);
         let fresh: u8 = kani::any();
         let mut creates = 0_u8;
-        let decision = restore_missing_current_identity(
-            normal,
-            existing.as_ref(),
-            matching,
-            || {
+        let decision =
+            restore_missing_current_identity(normal, existing.as_ref(), matching, || {
                 creates += 1;
                 fresh
-            },
-        );
+            });
         let restored = match decision {
             IdentityRestoration::Preserve => existing,
             IdentityRestoration::Reuse(item) | IdentityRestoration::Create(item) => Some(item),
@@ -81,12 +90,25 @@ mod proofs {
             }
         }
 
-        kani::cover!(normal && existing.is_some(), "normal existing identity preserves");
-        kani::cover!(!normal && existing.is_some(), "playlist existing identity preserves");
-        kani::cover!(!normal && existing.is_none(), "playlist missing identity preserves");
-        kani::cover!(normal && existing.is_none() && matching.is_some(),
-            "missing normal identity reuses first match");
-        kani::cover!(normal && existing.is_none() && matching.is_none(),
-            "missing normal identity creates once");
+        kani::cover!(
+            normal && existing.is_some(),
+            "normal existing identity preserves"
+        );
+        kani::cover!(
+            !normal && existing.is_some(),
+            "playlist existing identity preserves"
+        );
+        kani::cover!(
+            !normal && existing.is_none(),
+            "playlist missing identity preserves"
+        );
+        kani::cover!(
+            normal && existing.is_none() && matching.is_some(),
+            "missing normal identity reuses first match"
+        );
+        kani::cover!(
+            normal && existing.is_none() && matching.is_none(),
+            "missing normal identity creates once"
+        );
     }
 }

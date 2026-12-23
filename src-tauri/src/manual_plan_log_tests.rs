@@ -11,17 +11,28 @@ thread_local! {
 struct CallbackProbe;
 
 impl log::Log for CallbackProbe {
-    fn enabled(&self, _: &log::Metadata<'_>) -> bool { true }
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
 
     fn log(&self, record: &log::Record<'_>) {
-        if !record.args().to_string().starts_with("manual next plan:") { return; }
+        if !record.args().to_string().starts_with("manual next plan:") {
+            return;
+        }
         CALLBACK.with(|slot| {
             let slot = slot.borrow();
-            let Some((render, audible)) = slot.as_ref() else { return; };
-            let Ok(mut state) = render.try_lock() else { return; };
+            let Some((render, audible)) = slot.as_ref() else {
+                return;
+            };
+            let Ok(mut state) = render.try_lock() else {
+                return;
+            };
             let mut out = [0.0; 128];
             let frames = state.engine.render(&mut out);
-            audible.store(frames > 0 && out.iter().any(|sample| *sample != 0.0), Ordering::Relaxed);
+            audible.store(
+                frames > 0 && out.iter().any(|sample| *sample != 0.0),
+                Ordering::Relaxed,
+            );
         });
     }
 
@@ -35,14 +46,24 @@ fn callback_keeps_rendering_while_manual_plan_log_is_written() {
     INIT.call_once(|| log::set_logger(&LOGGER).unwrap());
     log::set_max_level(log::LevelFilter::Info);
     let track = PreparedTrack {
-        path: PathBuf::from("synthetic-log-probe.wav"), playlist_index: 0,
-        samples: Arc::new(vec![0.25; 88_200].into()), frames: 44_100,
-        first_downbeat_out: 0, outro_start_out: 44_100, outro_end_anchored_out: 44_100,
-        intro_bars: 0, outro_bars: 0, gain_linear: 1.0, preview: false, head_only: false,
+        path: PathBuf::from("synthetic-log-probe.wav"),
+        playlist_index: 0,
+        samples: Arc::new(vec![0.25; 88_200].into()),
+        frames: 44_100,
+        first_downbeat_out: 0,
+        outro_start_out: 44_100,
+        outro_end_anchored_out: 44_100,
+        intro_bars: 0,
+        outro_bars: 0,
+        gain_linear: 1.0,
+        preview: false,
+        head_only: false,
     };
     let render = Arc::new(Mutex::new(RenderState {
         engine: Engine::from_prepared(EngineOptions::default(), vec![track]).unwrap(),
-        audition: None, stall: StallWatch::new(44_100), was_in_transition: false,
+        audition: None,
+        stall: StallWatch::new(44_100),
+        was_in_transition: false,
         #[cfg(debug_assertions)]
         ready_after: None,
     }));
@@ -50,5 +71,8 @@ fn callback_keeps_rendering_while_manual_plan_log_is_written() {
     CALLBACK.with(|slot| *slot.borrow_mut() = Some((Arc::clone(&render), Arc::clone(&audible))));
     log_manual_plan(&render);
     CALLBACK.with(|slot| *slot.borrow_mut() = None);
-    assert!(audible.load(Ordering::Relaxed), "diagnostic logging denied the callback access to its engine");
+    assert!(
+        audible.load(Ordering::Relaxed),
+        "diagnostic logging denied the callback access to its engine"
+    );
 }

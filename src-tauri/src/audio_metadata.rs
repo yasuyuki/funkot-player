@@ -4,8 +4,8 @@ use std::{
     path::Path,
 };
 
-use serde::{Deserialize, Serialize};
 use crate::track_tags::Tag as TrackTag;
+use serde::{Deserialize, Serialize};
 use symphonia::{
     core::{
         formats::{probe::Hint, FormatOptions},
@@ -50,19 +50,33 @@ pub struct YearCandidate {
 
 impl YearCandidate {
     fn new(raw_key: String, raw_value: String, semantic: YearSemantic) -> Self {
-        Self { raw_key, raw_value, rank: semantic.rank(), semantic }
+        Self {
+            raw_key,
+            raw_value,
+            rank: semantic.rank(),
+            semantic,
+        }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum YearResolution {
-    Ready { year: u16, semantic: YearSemantic },
+    Ready {
+        year: u16,
+        semantic: YearSemantic,
+    },
     #[default]
     Missing,
-    Invalid { candidates: Vec<YearCandidate> },
-    Future { candidates: Vec<YearCandidate> },
-    Conflict { candidates: Vec<YearCandidate> },
+    Invalid {
+        candidates: Vec<YearCandidate>,
+    },
+    Future {
+        candidates: Vec<YearCandidate>,
+    },
+    Conflict {
+        candidates: Vec<YearCandidate>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,7 +96,12 @@ pub fn probe(path: &Path) -> Result<Metadata, String> {
         hint.with_extension(ext);
     }
     let mut format = get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .map_err(|error| error.to_string())?;
 
     let mut metadata = Metadata::default();
@@ -137,7 +156,10 @@ const MAX_RIFF_INFO_VALUE_BYTES: u64 = 1024 * 1024;
 /// constructs the reader (`opts.external_data.metadata.unwrap_or_default()`).
 /// Read the four documented fields directly as a narrow, read-only fallback.
 fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(), String> {
-    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("wav")) {
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+    {
         return Ok(());
     }
     let mut file = File::open(path).map_err(|error| error.to_string())?;
@@ -146,18 +168,26 @@ fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(),
     if file.read_exact(&mut header).is_err() || &header[..4] != b"RIFF" || &header[8..] != b"WAVE" {
         return Ok(());
     }
-    let riff_len = u64::from(u32::from_le_bytes(header[4..8].try_into().expect("four bytes")));
+    let riff_len = u64::from(u32::from_le_bytes(
+        header[4..8].try_into().expect("four bytes"),
+    ));
     let riff_end = 8_u64.checked_add(riff_len).ok_or("malformed RIFF size")?;
-    if riff_end > file_len { return Err("malformed RIFF: declared size exceeds file".into()); }
+    if riff_end > file_len {
+        return Err("malformed RIFF: declared size exceeds file".into());
+    }
 
     loop {
         let mut chunk = [0_u8; 8];
         if file.read_exact(&mut chunk).is_err() {
             return Ok(());
         }
-        let size = u64::from(u32::from_le_bytes(chunk[4..].try_into().expect("four bytes")));
+        let size = u64::from(u32::from_le_bytes(
+            chunk[4..].try_into().expect("four bytes"),
+        ));
         let chunk_start = file.stream_position().map_err(|error| error.to_string())?;
-        let padded_size = size.checked_add(size % 2).ok_or("malformed RIFF chunk size")?;
+        let padded_size = size
+            .checked_add(size % 2)
+            .ok_or("malformed RIFF chunk size")?;
         if !matches!(chunk_start.checked_add(padded_size), Some(end) if end <= riff_end) {
             return Err("malformed RIFF: chunk exceeds declared bounds".into());
         }
@@ -166,7 +196,8 @@ fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(),
             continue;
         }
         let mut form = [0_u8; 4];
-        file.read_exact(&mut form).map_err(|_| "malformed RIFF LIST form")?;
+        file.read_exact(&mut form)
+            .map_err(|_| "malformed RIFF LIST form")?;
         if &form != b"INFO" {
             skip_riff_bytes(&mut file, size - 4).map_err(|error| error.to_string())?;
             continue;
@@ -174,9 +205,12 @@ fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(),
         let mut remaining = size - 4;
         while remaining >= 8 {
             let mut field = [0_u8; 8];
-            file.read_exact(&mut field).map_err(|_| "malformed RIFF INFO field")?;
+            file.read_exact(&mut field)
+                .map_err(|_| "malformed RIFF INFO field")?;
             remaining -= 8;
-            let value_len = u64::from(u32::from_le_bytes(field[4..].try_into().expect("four bytes")));
+            let value_len = u64::from(u32::from_le_bytes(
+                field[4..].try_into().expect("four bytes"),
+            ));
             let padding = value_len % 2;
             if !matches!(value_len.checked_add(padding), Some(len) if len <= remaining) {
                 return Err("malformed RIFF INFO field length".into());
@@ -185,17 +219,26 @@ fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(),
             if matches!(key, b"INAM" | b"IART" | b"ICRD" | b"IGNR") {
                 if value_len > MAX_RIFF_INFO_VALUE_BYTES {
                     seek_riff_bytes(&mut file, value_len).map_err(|error| error.to_string())?;
-                    diagnostic_once(metadata, format!("ignored oversized RIFF INFO value: {}", String::from_utf8_lossy(key)));
+                    diagnostic_once(
+                        metadata,
+                        format!(
+                            "ignored oversized RIFF INFO value: {}",
+                            String::from_utf8_lossy(key)
+                        ),
+                    );
                     remaining -= value_len;
                     if padding == 1 {
-                        file.seek(SeekFrom::Current(1)).map_err(|error| error.to_string())?;
+                        file.seek(SeekFrom::Current(1))
+                            .map_err(|error| error.to_string())?;
                         remaining -= 1;
                     }
                     continue;
                 }
-                let value_len_usize = usize::try_from(value_len).map_err(|_| "RIFF INFO value too large")?;
+                let value_len_usize =
+                    usize::try_from(value_len).map_err(|_| "RIFF INFO value too large")?;
                 let mut value = vec![0_u8; value_len_usize];
-                file.read_exact(&mut value).map_err(|_| "truncated RIFF INFO value")?;
+                file.read_exact(&mut value)
+                    .map_err(|_| "truncated RIFF INFO value")?;
                 let value = String::from_utf8_lossy(&value);
                 collect_riff_info(key, &value, metadata);
             } else {
@@ -203,17 +246,22 @@ fn collect_wav_info_fallback(path: &Path, metadata: &mut Metadata) -> Result<(),
             }
             remaining -= value_len;
             if padding == 1 {
-                file.seek(SeekFrom::Current(1)).map_err(|error| error.to_string())?;
+                file.seek(SeekFrom::Current(1))
+                    .map_err(|error| error.to_string())?;
                 remaining -= 1;
             }
         }
-        if remaining != 0 { return Err("malformed RIFF INFO trailing bytes".into()); }
+        if remaining != 0 {
+            return Err("malformed RIFF INFO trailing bytes".into());
+        }
         return Ok(());
     }
 }
 
 fn skip_riff_bytes(file: &mut File, bytes: u64) -> std::io::Result<()> {
-    let padded = bytes.checked_add(bytes % 2).ok_or_else(|| std::io::Error::other("RIFF chunk too large"))?;
+    let padded = bytes
+        .checked_add(bytes % 2)
+        .ok_or_else(|| std::io::Error::other("RIFF chunk too large"))?;
     seek_riff_bytes(file, padded)
 }
 
@@ -225,15 +273,33 @@ fn seek_riff_bytes(file: &mut File, bytes: u64) -> std::io::Result<()> {
 fn collect_riff_info(key: &[u8; 4], value: &str, metadata: &mut Metadata) {
     let value = value.trim_matches('\0');
     match key {
-        b"INAM" => if let Some(value) = cleaned(value) { metadata.title = Some(value) },
-        b"IART" => if let Some(value) = cleaned(value) { metadata.artist = Some(value) },
+        b"INAM" => {
+            if let Some(value) = cleaned(value) {
+                metadata.title = Some(value)
+            }
+        }
+        b"IART" => {
+            if let Some(value) = cleaned(value) {
+                metadata.artist = Some(value)
+            }
+        }
         b"IGNR" => push_genre(metadata, value),
-        b"ICRD" => push_candidate(metadata, "ICRD".into(), value.to_owned(), YearSemantic::Recording),
+        b"ICRD" => push_candidate(
+            metadata,
+            "ICRD".into(),
+            value.to_owned(),
+            YearSemantic::Recording,
+        ),
         _ => {}
     }
 }
 
-fn push_candidate(metadata: &mut Metadata, raw_key: String, raw_value: String, semantic: YearSemantic) {
+fn push_candidate(
+    metadata: &mut Metadata,
+    raw_key: String,
+    raw_value: String,
+    semantic: YearSemantic,
+) {
     let candidate = YearCandidate::new(raw_key, raw_value, semantic);
     if !metadata.year_candidates.contains(&candidate) {
         metadata.year_candidates.push(candidate);
@@ -253,13 +319,20 @@ fn push_genre(metadata: &mut Metadata, value: &str) {
 }
 
 fn diagnostic_once(metadata: &mut Metadata, message: String) {
-    if !metadata.diagnostics.iter().any(|diagnostic| diagnostic == &message) {
+    if !metadata
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic == &message)
+    {
         metadata.diagnostics.push(message);
     }
 }
 
 fn is_genre_key(key: &str) -> bool {
-    matches!(key.to_ascii_uppercase().as_str(), "TCON" | "GENRE" | "IGNR" | "©GEN")
+    matches!(
+        key.to_ascii_uppercase().as_str(),
+        "TCON" | "GENRE" | "IGNR" | "©GEN"
+    )
 }
 
 fn year_semantic(tag: &Tag, raw_key: &str) -> Option<YearSemantic> {
@@ -273,12 +346,14 @@ fn year_semantic(tag: &Tag, raw_key: &str) -> Option<YearSemantic> {
             return Some(YearSemantic::Recording)
         }
         "DATE" | "YEAR" => return Some(YearSemantic::Generic),
-        "TDRL" | "RELEASEDATE" | "RELEASEYEAR" | "©DAY" => {
-            return Some(YearSemantic::Release)
-        }
-        "TDOR" | "TORY" | "TOR" | "ORIGINALDATE" | "ORIGINALYEAR" | "ORIGINALRECORDINGDATE" | "ORIGINALRECORDINGYEAR" => {
-            return Some(YearSemantic::Original)
-        }
+        "TDRL" | "RELEASEDATE" | "RELEASEYEAR" | "©DAY" => return Some(YearSemantic::Release),
+        "TDOR"
+        | "TORY"
+        | "TOR"
+        | "ORIGINALDATE"
+        | "ORIGINALYEAR"
+        | "ORIGINALRECORDINGDATE"
+        | "ORIGINALRECORDINGYEAR" => return Some(YearSemantic::Original),
         _ => {}
     }
     match tag.std.as_ref() {
@@ -299,26 +374,44 @@ fn year_semantic(tag: &Tag, raw_key: &str) -> Option<YearSemantic> {
 }
 
 pub fn resolve_year(candidates: &[YearCandidate], current_year: u16) -> YearResolution {
-    let Some(best_rank) = candidates.iter().filter(|c| c.semantic.is_auto_year())
-        .map(|c| c.semantic.rank()).min() else {
+    let Some(best_rank) = candidates
+        .iter()
+        .filter(|c| c.semantic.is_auto_year())
+        .map(|c| c.semantic.rank())
+        .min()
+    else {
         return YearResolution::Missing;
     };
-    let best_candidates: Vec<_> = candidates.iter()
-        .filter(|c| c.semantic.rank() == best_rank).cloned().collect();
+    let best_candidates: Vec<_> = candidates
+        .iter()
+        .filter(|c| c.semantic.rank() == best_rank)
+        .cloned()
+        .collect();
     // Symphonia RawValue::StringList serializes with newline separators. Resolve
     // those already-cached elements individually without changing extraction.
-    let values: Option<Vec<u16>> = best_candidates.iter()
-        .flat_map(|c| c.raw_value.split('\n').map(parse_year)).collect();
+    let values: Option<Vec<u16>> = best_candidates
+        .iter()
+        .flat_map(|c| c.raw_value.split('\n').map(parse_year))
+        .collect();
     let Some(values) = values else {
-        return YearResolution::Invalid { candidates: best_candidates };
+        return YearResolution::Invalid {
+            candidates: best_candidates,
+        };
     };
     if values.iter().any(|year| *year != values[0]) {
-        return YearResolution::Conflict { candidates: best_candidates };
+        return YearResolution::Conflict {
+            candidates: best_candidates,
+        };
     }
     if values[0] > current_year {
-        return YearResolution::Future { candidates: best_candidates };
+        return YearResolution::Future {
+            candidates: best_candidates,
+        };
     }
-    YearResolution::Ready { year: values[0], semantic: best_candidates[0].semantic }
+    YearResolution::Ready {
+        year: values[0],
+        semantic: best_candidates[0].semantic,
+    }
 }
 
 fn parse_year(value: &str) -> Option<u16> {
@@ -348,9 +441,11 @@ fn parse_year(value: &str) -> Option<u16> {
 fn valid_iso_time(value: &str) -> bool {
     let (time, offset) = if let Some(time) = value.strip_suffix('Z') {
         (time, None)
-    } else if let Some(index) = value.char_indices().skip(1).find_map(|(index, ch)| {
-        matches!(ch, '+' | '-').then_some(index)
-    }) {
+    } else if let Some(index) = value
+        .char_indices()
+        .skip(1)
+        .find_map(|(index, ch)| matches!(ch, '+' | '-').then_some(index))
+    {
         (&value[..index], Some(&value[index..]))
     } else {
         (value, None)
@@ -362,39 +457,57 @@ fn valid_iso_time(value: &str) -> bool {
         let Some((sign, offset)) = offset.chars().next().map(|sign| (sign, &offset[1..])) else {
             return false;
         };
-        if !matches!(sign, '+' | '-') || offset.len() != 5 || &offset[2..3] != ":"
-            || !valid_range(&offset[..2], 0, 23) || !valid_range(&offset[3..], 0, 59)
+        if !matches!(sign, '+' | '-')
+            || offset.len() != 5
+            || &offset[2..3] != ":"
+            || !valid_range(&offset[..2], 0, 23)
+            || !valid_range(&offset[3..], 0, 59)
         {
             return false;
         }
     }
     let mut parts = time.split(':');
-    let Some(hour) = parts.next() else { return false };
+    let Some(hour) = parts.next() else {
+        return false;
+    };
     if !valid_range(hour, 0, 23) {
         return false;
     }
-    let Some(minute) = parts.next() else { return true };
-    if !valid_range(minute, 0, 59) { return false; }
+    let Some(minute) = parts.next() else {
+        return true;
+    };
+    if !valid_range(minute, 0, 59) {
+        return false;
+    }
     match parts.next() {
         None => true,
         Some(second) => {
-            let (second, fraction) = second.split_once('.').map_or((second, None), |(second, fraction)| {
-                (second, Some(fraction))
-            });
+            let (second, fraction) = second
+                .split_once('.')
+                .map_or((second, None), |(second, fraction)| {
+                    (second, Some(fraction))
+                });
             valid_range(second, 0, 59)
                 && (match fraction {
                     None => true,
-                    Some(fraction) => !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit()),
+                    Some(fraction) => {
+                        !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit())
+                    }
                 })
                 && parts.next().is_none()
         }
     }
 }
 
-fn valid_month(value: &str) -> bool { valid_range(value, 1, 12) }
+fn valid_month(value: &str) -> bool {
+    valid_range(value, 1, 12)
+}
 fn valid_range(value: &str, min: u8, max: u8) -> bool {
-    value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u8>().is_ok_and(|value| (min..=max).contains(&value))
+    value.len() == 2
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value
+            .parse::<u8>()
+            .is_ok_and(|value| (min..=max).contains(&value))
 }
 fn valid_date(year: u16, month: &str, day: &str) -> bool {
     if !valid_month(month) || !valid_range(day, 1, 31) {
@@ -403,7 +516,9 @@ fn valid_date(year: u16, month: &str, day: &str) -> bool {
     let month = month.parse::<u8>().expect("validated month");
     let day = day.parse::<u8>().expect("validated day");
     let max_day = match month {
-        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
+            29
+        }
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -435,11 +550,23 @@ mod tests {
 
     #[test]
     fn recording_generic_and_release_resolve_but_original_stays_diagnostic() {
-        assert_eq!(resolve_year(&[candidate("1999", YearSemantic::Release)], 2026), YearResolution::Ready { year: 1999, semantic: YearSemantic::Release });
-        assert_eq!(resolve_year(&[candidate("2000", YearSemantic::Original)], 2026), YearResolution::Missing);
+        assert_eq!(
+            resolve_year(&[candidate("1999", YearSemantic::Release)], 2026),
+            YearResolution::Ready {
+                year: 1999,
+                semantic: YearSemantic::Release
+            }
+        );
+        assert_eq!(
+            resolve_year(&[candidate("2000", YearSemantic::Original)], 2026),
+            YearResolution::Missing
+        );
         assert_eq!(
             resolve_year(&[candidate("2024", YearSemantic::Recording)], 2026),
-            YearResolution::Ready { year: 2024, semantic: YearSemantic::Recording }
+            YearResolution::Ready {
+                year: 2024,
+                semantic: YearSemantic::Recording
+            }
         );
     }
 
@@ -450,25 +577,85 @@ mod tests {
             higher.rank = 99;
             let mut lower = candidate("2024", YearSemantic::Release);
             lower.rank = 0;
-            assert_eq!(resolve_year(&[lower.clone(), higher], 2026),
-                YearResolution::Ready { year: 2023, semantic });
-            assert!(matches!(resolve_year(&[lower.clone(), candidate("bad", semantic)], 2026), YearResolution::Invalid { .. }));
-            assert!(matches!(resolve_year(&[lower.clone(), candidate("2027", semantic)], 2026), YearResolution::Future { .. }));
-            assert!(matches!(resolve_year(&[lower, candidate("2022", semantic), candidate("2023", semantic)], 2026), YearResolution::Conflict { .. }));
+            assert_eq!(
+                resolve_year(&[lower.clone(), higher], 2026),
+                YearResolution::Ready {
+                    year: 2023,
+                    semantic
+                }
+            );
+            assert!(matches!(
+                resolve_year(&[lower.clone(), candidate("bad", semantic)], 2026),
+                YearResolution::Invalid { .. }
+            ));
+            assert!(matches!(
+                resolve_year(&[lower.clone(), candidate("2027", semantic)], 2026),
+                YearResolution::Future { .. }
+            ));
+            assert!(matches!(
+                resolve_year(
+                    &[
+                        lower,
+                        candidate("2022", semantic),
+                        candidate("2023", semantic)
+                    ],
+                    2026
+                ),
+                YearResolution::Conflict { .. }
+            ));
         }
-        assert_eq!(resolve_year(&[candidate("2023", YearSemantic::Recording), candidate("2024", YearSemantic::Generic)], 2026),
-            YearResolution::Ready { year: 2023, semantic: YearSemantic::Recording });
-        assert!(matches!(resolve_year(&[candidate("2027", YearSemantic::Release)], 2026), YearResolution::Future { .. }));
-        assert!(matches!(resolve_year(&[candidate("2024-02-30", YearSemantic::Release)], 2026), YearResolution::Invalid { .. }));
-        assert!(matches!(resolve_year(&[candidate("2023", YearSemantic::Release), candidate("2024", YearSemantic::Release)], 2026), YearResolution::Conflict { .. }));
+        assert_eq!(
+            resolve_year(
+                &[
+                    candidate("2023", YearSemantic::Recording),
+                    candidate("2024", YearSemantic::Generic)
+                ],
+                2026
+            ),
+            YearResolution::Ready {
+                year: 2023,
+                semantic: YearSemantic::Recording
+            }
+        );
+        assert!(matches!(
+            resolve_year(&[candidate("2027", YearSemantic::Release)], 2026),
+            YearResolution::Future { .. }
+        ));
+        assert!(matches!(
+            resolve_year(&[candidate("2024-02-30", YearSemantic::Release)], 2026),
+            YearResolution::Invalid { .. }
+        ));
+        assert!(matches!(
+            resolve_year(
+                &[
+                    candidate("2023", YearSemantic::Release),
+                    candidate("2024", YearSemantic::Release)
+                ],
+                2026
+            ),
+            YearResolution::Conflict { .. }
+        ));
     }
 
     #[test]
     fn native_multiple_year_values_preserve_conflicts_and_invalid_elements() {
         let duplicate = candidate("2024\n2024", YearSemantic::Recording);
-        assert_eq!(resolve_year(std::slice::from_ref(&duplicate), 2026), YearResolution::Ready { year: 2024, semantic: YearSemantic::Recording });
-        for (raw, status) in [("2023\n2024", "conflict"), ("2024\nbad", "invalid"),
-            ("2024\n\n2024", "invalid"), ("2024\n", "invalid"), ("\n2024", "invalid"), ("2027\n2027", "future"), ("", "invalid")] {
+        assert_eq!(
+            resolve_year(std::slice::from_ref(&duplicate), 2026),
+            YearResolution::Ready {
+                year: 2024,
+                semantic: YearSemantic::Recording
+            }
+        );
+        for (raw, status) in [
+            ("2023\n2024", "conflict"),
+            ("2024\nbad", "invalid"),
+            ("2024\n\n2024", "invalid"),
+            ("2024\n", "invalid"),
+            ("\n2024", "invalid"),
+            ("2027\n2027", "future"),
+            ("", "invalid"),
+        ] {
             let c = candidate(raw, YearSemantic::Recording);
             let result = resolve_year(std::slice::from_ref(&c), 2026);
             let (actual, retained) = match result {
@@ -487,20 +674,46 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/metadata");
         for (name, key, raw, semantic) in [
             ("release-year.m4a", "©day", "2024", YearSemantic::Release),
-            ("duplicate-year.mp3", "TYER", "2024\n2024", YearSemantic::Recording),
+            (
+                "duplicate-year.mp3",
+                "TYER",
+                "2024\n2024",
+                YearSemantic::Recording,
+            ),
         ] {
             let m = probe(&fixtures.join(name)).unwrap();
-            assert!(m.year_candidates.iter().any(|c| c.raw_key == key && c.raw_value == raw && c.semantic == semantic));
-            assert_eq!(resolve_year(&m.year_candidates, 2026), YearResolution::Ready { year: 2024, semantic });
+            assert!(m
+                .year_candidates
+                .iter()
+                .any(|c| c.raw_key == key && c.raw_value == raw && c.semantic == semantic));
+            assert_eq!(
+                resolve_year(&m.year_candidates, 2026),
+                YearResolution::Ready {
+                    year: 2024,
+                    semantic
+                }
+            );
         }
     }
 
     #[test]
     fn future_conflict_and_invalid_are_distinct() {
-        assert!(matches!(resolve_year(&[candidate("2027", YearSemantic::Recording)], 2026), YearResolution::Future { .. }));
-        assert!(matches!(resolve_year(&[candidate("bad", YearSemantic::Recording)], 2026), YearResolution::Invalid { .. }));
         assert!(matches!(
-            resolve_year(&[candidate("2023", YearSemantic::Recording), candidate("2024", YearSemantic::Recording)], 2026),
+            resolve_year(&[candidate("2027", YearSemantic::Recording)], 2026),
+            YearResolution::Future { .. }
+        ));
+        assert!(matches!(
+            resolve_year(&[candidate("bad", YearSemantic::Recording)], 2026),
+            YearResolution::Invalid { .. }
+        ));
+        assert!(matches!(
+            resolve_year(
+                &[
+                    candidate("2023", YearSemantic::Recording),
+                    candidate("2024", YearSemantic::Recording)
+                ],
+                2026
+            ),
             YearResolution::Conflict { .. }
         ));
     }
@@ -521,9 +734,11 @@ mod tests {
         assert_eq!(year_semantic(&time, &time.raw.key), None);
         assert_eq!(year_semantic(&date, &date.raw.key), None);
         assert_eq!(year_semantic(&digitized, &digitized.raw.key), None);
-        for standard in [StandardTag::EncodingDate(Arc::new("2024".into())),
+        for standard in [
+            StandardTag::EncodingDate(Arc::new("2024".into())),
             StandardTag::TaggingDate(Arc::new("2024".into())),
-            StandardTag::DigitizedDate(Arc::new("2024".into()))] {
+            StandardTag::DigitizedDate(Arc::new("2024".into())),
+        ] {
             let tag = Tag::new_from_parts("non-year", "2024", Some(standard));
             assert_eq!(year_semantic(&tag, &tag.raw.key), None);
         }
@@ -536,7 +751,10 @@ mod tests {
             "2024",
             Some(StandardTag::ReleaseDate(Arc::new("2024".into()))),
         );
-        assert_eq!(year_semantic(&date, &date.raw.key), Some(YearSemantic::Generic));
+        assert_eq!(
+            year_semantic(&date, &date.raw.key),
+            Some(YearSemantic::Generic)
+        );
     }
 
     #[test]
@@ -559,7 +777,11 @@ mod tests {
             assert_eq!(metadata.title.as_deref(), Some(title), "{name}");
             assert_eq!(metadata.artist.as_deref(), Some("Fixture Artist"), "{name}");
             assert_eq!(fs::read(&path).unwrap(), before_bytes, "{name}");
-            assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before_mtime, "{name}");
+            assert_eq!(
+                fs::metadata(&path).unwrap().modified().unwrap(),
+                before_mtime,
+                "{name}"
+            );
         }
     }
 
@@ -568,19 +790,77 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/metadata");
         let flac = probe(&fixtures.join("vorbis.flac")).unwrap();
         assert_eq!(flac.genres, vec!["Funkot", "Breakbeat"]);
-        assert!(matches!(resolve_year(&flac.year_candidates, 2026), YearResolution::Ready { year: 2024, .. }));
-        assert!(matches!(resolve_year(&probe(&fixtures.join("future.mp3")).unwrap().year_candidates, 2026), YearResolution::Future { .. }));
-        assert!(matches!(resolve_year(&probe(&fixtures.join("invalid.flac")).unwrap().year_candidates, 2026), YearResolution::Invalid { .. }));
-        assert!(matches!(resolve_year(&probe(&fixtures.join("conflicting.flac")).unwrap().year_candidates, 2026), YearResolution::Conflict { .. }));
-        assert_eq!(resolve_year(&probe(&fixtures.join("release-only.m4a")).unwrap().year_candidates, 2026), YearResolution::Ready { year: 2022, semantic: YearSemantic::Release });
-        assert_eq!(resolve_year(&probe(&fixtures.join("original-only.mp3")).unwrap().year_candidates, 2026), YearResolution::Missing);
-        assert_eq!(resolve_year(&probe(&fixtures.join("id3-time-only.mp3")).unwrap().year_candidates, 2026), YearResolution::Missing);
-        assert_eq!(probe(&fixtures.join("tagless.wav")).unwrap(), Metadata::default());
+        assert!(matches!(
+            resolve_year(&flac.year_candidates, 2026),
+            YearResolution::Ready { year: 2024, .. }
+        ));
+        assert!(matches!(
+            resolve_year(
+                &probe(&fixtures.join("future.mp3")).unwrap().year_candidates,
+                2026
+            ),
+            YearResolution::Future { .. }
+        ));
+        assert!(matches!(
+            resolve_year(
+                &probe(&fixtures.join("invalid.flac"))
+                    .unwrap()
+                    .year_candidates,
+                2026
+            ),
+            YearResolution::Invalid { .. }
+        ));
+        assert!(matches!(
+            resolve_year(
+                &probe(&fixtures.join("conflicting.flac"))
+                    .unwrap()
+                    .year_candidates,
+                2026
+            ),
+            YearResolution::Conflict { .. }
+        ));
+        assert_eq!(
+            resolve_year(
+                &probe(&fixtures.join("release-only.m4a"))
+                    .unwrap()
+                    .year_candidates,
+                2026
+            ),
+            YearResolution::Ready {
+                year: 2022,
+                semantic: YearSemantic::Release
+            }
+        );
+        assert_eq!(
+            resolve_year(
+                &probe(&fixtures.join("original-only.mp3"))
+                    .unwrap()
+                    .year_candidates,
+                2026
+            ),
+            YearResolution::Missing
+        );
+        assert_eq!(
+            resolve_year(
+                &probe(&fixtures.join("id3-time-only.mp3"))
+                    .unwrap()
+                    .year_candidates,
+                2026
+            ),
+            YearResolution::Missing
+        );
+        assert_eq!(
+            probe(&fixtures.join("tagless.wav")).unwrap(),
+            Metadata::default()
+        );
     }
 
     #[test]
     fn malformed_riff_info_length_is_an_error_before_any_large_allocation() {
-        let path = std::env::temp_dir().join(format!("funkot-malformed-riff-info-{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "funkot-malformed-riff-info-{}.wav",
+            std::process::id()
+        ));
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"RIFF");
         bytes.extend_from_slice(&24_u32.to_le_bytes());
@@ -593,16 +873,28 @@ mod tests {
         let mut metadata = Metadata::default();
         let result = collect_wav_info_fallback(&path, &mut metadata);
         fs::remove_file(&path).unwrap();
-        assert!(matches!(result, Err(ref error) if error.contains("field length")), "{result:?}");
+        assert!(
+            matches!(result, Err(ref error) if error.contains("field length")),
+            "{result:?}"
+        );
         assert_eq!(metadata, Metadata::default());
     }
 
     #[test]
     fn in_bounds_oversized_riff_title_and_date_are_skipped_with_diagnostics() {
-        let path = std::env::temp_dir().join(format!("funkot-oversized-riff-info-{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "funkot-oversized-riff-info-{}.wav",
+            std::process::id()
+        ));
         let value_len = (MAX_RIFF_INFO_VALUE_BYTES + 1) as u32;
         let value = vec![b'x'; value_len as usize];
-        let list_size = 4_u64 + 8 + u64::from(value_len) + (u64::from(value_len) % 2) + 8 + u64::from(value_len) + (u64::from(value_len) % 2);
+        let list_size = 4_u64
+            + 8
+            + u64::from(value_len)
+            + (u64::from(value_len) % 2)
+            + 8
+            + u64::from(value_len)
+            + (u64::from(value_len) % 2);
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"RIFF");
         bytes.extend_from_slice(&0_u32.to_le_bytes());
@@ -614,7 +906,9 @@ mod tests {
             bytes.extend_from_slice(key);
             bytes.extend_from_slice(&value_len.to_le_bytes());
             bytes.extend_from_slice(&value);
-            if value_len % 2 == 1 { bytes.push(0); }
+            if value_len % 2 == 1 {
+                bytes.push(0);
+            }
         }
         let riff_size = (bytes.len() - 8) as u32;
         bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
@@ -625,8 +919,14 @@ mod tests {
         assert_eq!(result, Ok(()));
         assert_eq!(metadata.title, None);
         assert!(metadata.year_candidates.is_empty());
-        assert!(metadata.diagnostics.iter().any(|message| message.contains("INAM")));
-        assert!(metadata.diagnostics.iter().any(|message| message.contains("ICRD")));
+        assert!(metadata
+            .diagnostics
+            .iter()
+            .any(|message| message.contains("INAM")));
+        assert!(metadata
+            .diagnostics
+            .iter()
+            .any(|message| message.contains("ICRD")));
     }
 
     #[test]
@@ -639,7 +939,10 @@ mod tests {
         push_genre(&mut metadata, &"x".repeat(129));
         push_genre(&mut metadata, &format!("  {}  ", "e\u{301}".repeat(128)));
         assert_eq!(metadata.title.as_deref(), Some("Metadata title"));
-        assert_eq!(metadata.genres, vec!["é".into(), "Funkot".into(), "é".repeat(128)]);
+        assert_eq!(
+            metadata.genres,
+            vec!["é".into(), "Funkot".into(), "é".repeat(128)]
+        );
         assert_eq!(metadata.diagnostics, vec!["ignored invalid genre value"]);
     }
 }
