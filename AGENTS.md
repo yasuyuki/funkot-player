@@ -6,6 +6,10 @@ Before changing API, CLI, configuration, or persistent-data contracts, follow [t
 
 Start each task with `wl begin` and end it with `wl finish --retire`. Do not access `.secrets/`, copy authentication, or handle signing material; signed release builds are owner-only.
 
+## AEL spec
+
+`.ael/` is the only source for the decisions and contracts it holds. Record a new design decision there as an `ael.Decision`, not under `docs/adr`. Before editing a file, `./scripts/ael.sh contract <file>` prints the rules that apply to it. [Development setup](docs/development-setup.md#ael-spec) covers a failed check and what stays in Markdown.
+
 ## Verification triggers
 
 - UI/layout/interaction changes: [.claude/skills/ui-design/SKILL.md](.claude/skills/ui-design/SKILL.md) and [docs/ui-design.md](docs/ui-design.md) (defines the lightweight exception).

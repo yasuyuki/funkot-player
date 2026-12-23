@@ -22,7 +22,7 @@ thread_local! {
 }
 
 /// A tag other than the year. There is deliberately no kind: an embedded
-/// genre and a value the user typed are the same tag (docs/adr/0002).
+/// genre and a value the user typed are the same tag (AEL decision tags_are_a_year_or_a_name).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct Tag {

@@ -17,6 +17,10 @@ argv = ["./scripts/check-doc-claims.sh"]
 where = "any"
 
 [[validation]]
+argv = ["./scripts/ael.sh", "check", "--strict"]
+where = "any"
+
+[[validation]]
 argv = ["./scripts/set-version.sh", "--check"]
 where = "any"
 

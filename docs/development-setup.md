@@ -267,6 +267,21 @@ Residuals compare aligned PCM directly without fitting away gain or DC changes.
 An optional hashed `origin` binds a cropped negative to its raw PCM slice,
 derived packet timestamps and unchanged callback rows.
 
+## AEL spec
+
+`.ael/` holds design decisions and contracts in [AEL](https://ael.sh/), bound to the code and tests that carry them. It covers the current-track API, manual tags, idle suspension and the control size. The script runs a pinned release on Linux and Windows x86_64:
+
+```sh
+./scripts/ael.sh check --strict
+./scripts/ael.sh inspect --kind decision
+```
+
+The check fails when a bound signature or test changes, when a bound test disappears, or when a component imports one that it forbids. It does not run tests, and it does not notice a change inside a function body.
+
+After a `drift` failure, run the affected test and compare the statement in `.ael/` with the new behavior. Correct whichever is wrong. Then run `./scripts/ael.sh pin`, review each line it prints, and commit `.ael/ael.pins` with the change. Until you commit an edit under `.ael/`, the check needs `--allow-spec-edit`.
+
+Move a contract from Markdown to `.ael/` when code or a test can be bound to it, and delete the Markdown text. Name a claim without a test in an `impl.Gap`. Procedures, vocabulary, strategy and UI guidance stay in Markdown. State transition proofs stay in `verification/`.
+
 ## Playlist occurrence proof
 
 [The bounded Kani check](../verification/README.md) shares the production progress

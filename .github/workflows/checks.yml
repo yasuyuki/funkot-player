@@ -232,6 +232,9 @@ jobs:
       - name: Check doc claims
         run: ./scripts/check-doc-claims.sh
 
+      - name: Check the AEL spec against the code
+        run: ./scripts/ael.sh check --strict
+
       - name: Test core adoption checks
         run: ./scripts/check-funkot-core-commit.test.sh
 

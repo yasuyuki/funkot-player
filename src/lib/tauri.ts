@@ -86,7 +86,7 @@ export interface TrackRow {
   added_order: number | null;
 }
 
-/** A tag other than the year: only its value. Genre and user values are one kind (docs/adr/0002). */
+/** A tag other than the year: only its value. Genre and user values are one kind (AEL decision tags_are_a_year_or_a_name). */
 export type Tag = string;
 export type TagYear = { mode: "auto" } | { mode: "set"; value: number } | { mode: "unset" };
 export interface TagPatch { year_change?: TagYear; add?: Tag[]; remove?: Tag[] }

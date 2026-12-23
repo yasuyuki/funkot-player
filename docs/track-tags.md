@@ -116,7 +116,7 @@ store generation. A track includes nullable `content_hash`, `effective` tags
 `diagnostics`. Origin is `embedded`, `manual`, or `both`. Keys include their
 kind, for example `year:2024`, `tag:funkot`, and `tag:2024`. The only kinds are
 `year` and `tag`: an embedded genre and a value the user typed are the same tag
-([ADR 0002](adr/0002-tags-are-year-or-not.md)).
+([decision `tags_are_a_year_or_a_name`](../.ael/tags/tags.k)).
 
 The typed definitions in `src/lib/tauri.ts` and their corresponding Rust
 structures in `src-tauri/src/tag_service.rs` are the field-level contract.
@@ -134,21 +134,9 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
 }
 ```
 
-Omitted year means no change; `auto` removes the manual override and `unset`
-suppresses the automatic year. Add/remove are patches, not replacements. Every
-target must still belong to the committed library and match its expected hash
-before any write. A file whose modification time or size no longer matches the
-library is rehashed, so a copy or sync that keeps the content can still be
-edited, while a replaced file is refused. Duplicate hashes share
-one manual record. The response is `{ snapshot, changed, no_op }`; both counts
-refer to unique content hashes, not displayed paths. An unchanged transaction
-does not rewrite the manual JSON or increment its generation.
-
-Errors use stable codes: `invalid_input`, `identity_unavailable`,
-`identity_changed`, `stale_revision`, `store_read_only`, `persist_failed`, and
-`busy`. A batch error changes no target. A corrupt or unknown manual document
-remains untouched and automatic metadata can still be viewed. Manual-store
-recovery and backup boundaries are documented in [local data](local-data.md).
+The [AEL spec](../.ael/tags/tags.k) defines how an update checks its targets, what
+the patch and the response counts mean, and every error code. Manual-store
+recovery and backup are documented in [local data](local-data.md).
 
 The frontend keeps tags separate from analysis rows. Request generations reject
 late list responses; a scan reload during a save waits for the save, then reads
@@ -264,18 +252,7 @@ analysis facts. **Back to the list** returns focus to the same row.
 
 ## Identity and data protection
 
-Manual tags belong to the existing content hash, not a filename. Identical
-copies and renames share them. External metadata rewriting can change that
-hash; this release does not automatically transfer manual tags to a new hash.
-The player itself never writes embedded metadata. `track-tags.json` is user
-data and must survive cache cleanup and reanalysis. See [local data](local-data.md)
-for backup, corrupt/unknown-schema and stale-lock recovery.
-
-`track-tags.json` schema 2 stores each tag as its value. A schema 1 store, whose
-tags carried a `genre` or `custom` kind, is converted when it is loaded: both
-kinds become the same tag, and when an addition and a suppression of one track
-meet on one value, the addition stays. Loading does not rewrite the file. The
-first save keeps the schema 1 bytes as `track-tags.v1.json` beside it and then
-writes schema 2; if a different `track-tags.v1.json` already exists, the save
-fails and neither file changes. Tags are not
-exported/imported or added to the feedback ZIP by this feature.
+The [AEL spec](../.ael/tags/tags.k) defines how manual tags follow the content
+hash, how schema 1 converts to schema 2, and what happens to a damaged or
+unknown file. See [local data](local-data.md) for backup and stale-lock recovery.
+Tags are not exported, imported or added to the feedback ZIP.

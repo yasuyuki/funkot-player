@@ -113,7 +113,7 @@ classify() {
             verification/*)
                 enable_everything ;;
 
-            docs/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
+            docs/*|.ael/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
 
             package.json|package-lock.json|.npmrc|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
                 frontend=true ;;
@@ -134,7 +134,7 @@ classify() {
                 proof_output_guard=true ;;
             scripts/sync-core-mtimes.ps1)
                 native=true ;;
-            scripts/check-rust-toolchain.sh) ;;
+            scripts/check-rust-toolchain.sh|scripts/ael.sh) ;;
             dev.sh|scripts/dev_source_guard.py|scripts/test-dev-source-attribution.py|scripts/check-funkot-core-commit.sh)
                 native=true
                 dev_attribution=true ;;

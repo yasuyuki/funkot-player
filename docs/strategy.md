@@ -140,7 +140,7 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 
 画面は上端のナビ 1 行、pane ごとにスクロールする作業領域、下端の再生バーでできている
 （`src/App.svelte`、`src/components/PlaybackBar.svelte`）。再生バーはどの画面にも出るので、開始・一時停止・次の曲・フラグはどの画面からも 1 回で押せる。
-操作部の寸法は入力の種類で決まり、マウスで 28px、指で 44px である（`docs/adr/0001-control-size-follows-input-kind.md`）。
+操作部の寸法は入力の種類で決まり、マウスで 28px、指で 44px である（`.ael/system.k` の `control_size_follows_input_kind`）。
 
 ナビは Fk、ライブラリ・再生待ち・プレイリストの 3 タブ、⋯ メニューで、再生の履歴とつなぎの調整は ⋯ から開き「ライブラリに戻る」で返る（#201）。FlaggedDetail からの戻りは `backToList` で、
 どの画面からも上位へ返る道がある。

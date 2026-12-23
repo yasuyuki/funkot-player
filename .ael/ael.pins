@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "invariant.current_track_local_only": {
+      "verifier_symbols": {
+        "src-tauri::src::current_track_http::tests::request_filter_allows_only_local_host_get_without_origin": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "874f6255b92d68e9ae25fcaa50f61223febd21fd87ea0928217b235673daf8af",
+          "body_hash": "edca9192cf17f47d0fec0b200c4fe3e7a6c2958a7fdf7ebb4d7c881d996022c4"
+        }
+      }
+    },
+    "invariant.current_track_read_only": {
+      "verifier_symbols": {
+        "src-tauri::src::current_track_http::tests::snapshot_has_the_literal_consumer_json_shape": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "9bf84a55403c08af154000d47d01ca9e4dd47470bc1b6a42a0226e74fd212e71",
+          "body_hash": "c9961093af8742734e613feeca06d0a3b6f39e5e32e4061e90aaaae124650237"
+        }
+      }
+    },
+    "invariant.manual_tags_survive": {
+      "verifier_symbols": {
+        "src-tauri::src::track_tags::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "0cd0c5f02cf341e0d269fff232211509144871b2be71e7f295d79e9978302f4f",
+          "body_hash": "c8d74f4b2661d8fbc04af88048d0998ab1bc622c2bcad7bfd8b867642fe40fb7"
+        },
+        "src-tauri::src::track_tags::acceptance_tests::unknown_schema_is_distinguished_before_decoding_its_future_shape": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "3bb38ea4d7578f4590dae90d04153679e292b1d4650281019160d54503007c08",
+          "body_hash": "8a9d862a664bb3e16022c6235982cab48e50c58c56c9804decdf3e3cd49a354b"
+        },
+        "src-tauri::src::track_tags::tests::round_trip_corrupt_and_schema_are_fail_closed": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "3b7cbeffbce03b247014c8834ea5b72c6a46137b336fbee59c110f3014bd372e",
+          "body_hash": "49c457c9602c25a3c8237c1e7b5695f88c2fd32ef58155baea98bf2f4242a1ef"
+        }
+      }
+    },
+    "invariant.tag_batch_is_atomic": {
+      "verifier_symbols": {
+        "src-tauri::src::tag_service::tests::source_replacement_missing_and_wrong_identity_refuse_entire_batch": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "b521c4fc41731b42068c28e6f5d218ccae9000ee0dfe5e457f8a939a626a46c6",
+          "body_hash": "e23254a1efb9e5955533ca4a55106fda9738dc2a471496b6d5ae07ab0e191183"
+        },
+        "src-tauri::src::track_tags::tests::apply_patch_persistence_failure_keeps_disk_snapshot_and_revision": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "8f901d5e5df3dfd6687e5d98f7e9445167fa10b53d567268c9ea892db733a92c",
+          "body_hash": "0ccad5fd5b6d93cab674f1ecb4f5d91a1a15cd1ac7c8b63887e93cef678a6f96"
+        }
+      }
+    },
+    "invariant.tag_edits_leave_audio_unchanged": {
+      "verifier_symbols": {
+        "src-tauri::src::tag_service::tests::edits_survive_scan_restart_and_leave_sources_and_other_data_unchanged": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "644110dc3d5cc209d78b70c0cfefbb22b8a810b8b8fd11428af3b46ef8a2def7",
+          "body_hash": "394b53423fb80106cf86a64b32bbc2992020f10470000e3439e0b0938f0788d1"
+        }
+      }
+    },
+    "interface.now_playing": {
+      "signatures": {
+        "src-tauri::src::current_track_http::CurrentTrackSnapshot::from_state": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "37ce54f86f3b81062f2a06f0d9c4249412f01619c4dcd0811df67afe052ae352"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::current_track_http::tests::snapshot_has_the_literal_consumer_json_shape": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "9bf84a55403c08af154000d47d01ca9e4dd47470bc1b6a42a0226e74fd212e71",
+          "body_hash": "c9961093af8742734e613feeca06d0a3b6f39e5e32e4061e90aaaae124650237"
+        },
+        "src-tauri::src::current_track_http::tests::snapshot_mapping_handles_pause_stall_audition_and_no_track": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "51e7df68b30951def54e0864a7283ee4b62a562a07a236a4a9919c4be000d7b9",
+          "body_hash": "5348c6c027a11004909d3babcf5f0b614dc036bd5cabfc30e0248f92eeb9a11d"
+        }
+      }
+    },
+    "operation.current_track_api::answer_request": {
+      "signatures": {
+        "src-tauri::src::current_track_http::classify_request": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "6fedf5c7490bf5fba3cb761e7977058cab34ba056b72e3d02ada0f7e42dbeb65"
+        },
+        "src-tauri::src::current_track_http::serve_connection": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "b3a12eccca5930b0c3f86b259d2286b5f3feb5c2c2ebedd98f06860ddf6b1342"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::current_track_http::tests::listener_serves_json_over_the_documented_route": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "bac205be7295d12065259327082eacf15acfcebfab526ff4fc036559449b803e",
+          "body_hash": "818aec7c9ae3a06f34ecf297bebbc438486ff0c9b7206b0a3489feb7fe478d5b"
+        },
+        "src-tauri::src::current_track_http::tests::request_filter_allows_only_local_host_get_without_origin": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "874f6255b92d68e9ae25fcaa50f61223febd21fd87ea0928217b235673daf8af",
+          "body_hash": "edca9192cf17f47d0fec0b200c4fe3e7a6c2958a7fdf7ebb4d7c881d996022c4"
+        }
+      }
+    },
+    "operation.current_track_api::start": {
+      "signatures": {
+        "src-tauri::src::current_track_http::start": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "d2817c90981969881374b9c237e54fc543ffa151700b58ceb097b93491fadc07"
+        }
+      }
+    },
+    "operation.native_player::open_output": {
+      "signatures": {
+        "src-tauri::src::lib::output_buffer_sizes": {
+          "file": "src-tauri/src/lib.rs",
+          "signature_hash": "48a74ef46d17ddde4bb278f0381047e8a604ac132db80a85d15c3436bdb519c8"
+        }
+      }
+    },
+    "operation.output_suspension::suspend_stream": {
+      "signatures": {
+        "src-tauri::src::audio_power::should_suspend_stream": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "fe322264132504a3cec2c28b8578162f1e5b4a54ec94803edbc84d1a6e2fa434"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::audio_power::tests::suspends_only_when_paused_silent_and_unobserved": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "b417c17f0388afb2952eb78c214115c1e91e2a70c5066e705ea02309ecd50df4",
+          "body_hash": "475da8032ec8cda3ad7b990d08116a4eace45575acd47af911666d835a7b7aad"
+        }
+      }
+    },
+    "operation.output_suspension::wake_audio_thread": {
+      "signatures": {
+        "src-tauri::src::audio_power::StreamWake::notify": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "58f5eb9c805ad01799ab3455a5e6effedf8d927ffcaabe1bd73dab63be297fe6"
+        },
+        "src-tauri::src::audio_power::StreamWake::wait_since": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "ddc0311e3c9178136e91ab86b1d1b0e895eac9f5b0b11e85108919a6895b1469"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::audio_power::tests::stream_wake_does_not_lose_notify_before_wait": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "6d8658321abb37278d9f0e9964249c1620099051f2dc2333305a622a713f0673",
+          "body_hash": "0976cbcd6171badac6291719a51fe673b3e35193d036c01308f6429ae78a0357"
+        },
+        "src-tauri::src::audio_power::tests::stream_wake_returns_immediately_on_notify_during_wait": {
+          "file": "src-tauri/src/audio_power.rs",
+          "signature_hash": "4c98aa34eea60225ef5c1e0f2bfca490ac673396446a92b853ab799bc01fa665",
+          "body_hash": "c5d4107b7a802a91479188b6cd201d19494db7d03e12069acf760ff3998e5f15"
+        }
+      }
+    },
+    "operation.tag_service::update_track_tags": {
+      "signatures": {
+        "src-tauri::src::tag_service::store_error": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "7120a0f6527651a89aacebbb3e431bd901bc6f13f2d40f1bef03025a9a7d45e8"
+        },
+        "src-tauri::src::tag_service::update": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "caa37506cb8b7b30e80633249899defce87681d095a4584cacd29facf5cf72f4"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::tag_service::tests::automatic_changes_invalidate_revision_and_no_op_does_not": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "5759b25c9bbe342e3f2a6da112892a21d9e9b8185a9f7a9ebf3bdf328bc02abd",
+          "body_hash": "c81fd3fcf48e9a1a98145351922ef0c77b012e7813bb02d0287553eaf037166a"
+        },
+        "src-tauri::src::tag_service::tests::duplicate_paths_share_one_transaction_and_all_displays": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "250089e22fff220b84eaa4e2deaa0ddee2d2e86454c008930211c17d546aebe3",
+          "body_hash": "06eccd9d74e8a65eb95ed54e39f17e922a7a293821114334ae325beca95bd812"
+        },
+        "src-tauri::src::tag_service::tests::source_replacement_missing_and_wrong_identity_refuse_entire_batch": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "b521c4fc41731b42068c28e6f5d218ccae9000ee0dfe5e457f8a939a626a46c6",
+          "body_hash": "e23254a1efb9e5955533ca4a55106fda9738dc2a471496b6d5ae07ab0e191183"
+        },
+        "src-tauri::src::tag_service::tests::touched_source_with_same_content_can_still_be_edited": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "565e4e7c5b26b9d41b2a45c3f734846f0b5ea72a267411a282828d6690ddc5f0",
+          "body_hash": "0a753ca85fb963bab79c2487c2636850b528781a29a6b6f5fbbdd2ee2f6b2801"
+        }
+      }
+    },
+    "operation.tag_store::apply_patch": {
+      "signatures": {
+        "src-tauri::src::track_tags::TrackTagsStore::apply_patch_with_auto": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "0b8cbe51b9324433d30ab4bcbd0d7791b899b7f1f2572e6a223c0a3c54cefbb8"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::track_tags::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "0cd0c5f02cf341e0d269fff232211509144871b2be71e7f295d79e9978302f4f",
+          "body_hash": "c8d74f4b2661d8fbc04af88048d0998ab1bc622c2bcad7bfd8b867642fe40fb7"
+        },
+        "src-tauri::src::track_tags::acceptance_tests::concurrent_edit_conflicts_instead_of_losing_the_first_write": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "3ee4dc26d6399758c250aa54c0c685f0ba14856b3c833195f5961f904bb60a5a",
+          "body_hash": "31e59dd9d599365b38a71103271f5f77a724f80350a7b53705d4f8503d782fe4"
+        },
+        "src-tauri::src::track_tags::tests::year_and_batch_patch_are_atomic": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "46f05c7655788601c6bf600e824207469c562eff9a849f7a36e7e6d41d36a191",
+          "body_hash": "532a5236b9cbbbee7ff609d90ef9e714d9e94edcea595d3c73f088fe7ef1a350"
+        }
+      }
+    },
+    "operation.tag_store::load": {
+      "signatures": {
+        "src-tauri::src::track_tags::TrackTagsStore::load": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "339c2ed436da177120d6ecb643c16cce69cfb4c79f81be9b84c2a3353d97a3cb"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::tag_service::tests::damaged_store_keeps_embedded_reading_but_rejects_edit": {
+          "file": "src-tauri/src/tag_service.rs",
+          "signature_hash": "2cf76487b98dab10f0cd261647b34c6dacf04ec3bb823eb97227c7eeb5bbc832",
+          "body_hash": "c999459c490549899824add194a24550cbba6faaabf371d52c0bd86bda00a801"
+        },
+        "src-tauri::src::track_tags::acceptance_tests::a_v1_tag_without_a_known_kind_is_corrupt": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "e508d92a7d2889d35c68e36a291b4a60707241a488c2cdf91edeeb7701dedc46",
+          "body_hash": "cd7e3b765af59bb2d9ef617eb3dcfed9746c494c69a2e6074f256369c839d47a"
+        },
+        "src-tauri::src::track_tags::acceptance_tests::read_io_error_stays_read_only": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "1689131202d180dcf6b02dc0b550b9b796fe9f010066d57da9ec5ba5bf83f4ee",
+          "body_hash": "40131ad8e8e6737f788b00678f338efe5af06310dd00fd7b74d72299131274ff"
+        },
+        "src-tauri::src::track_tags::acceptance_tests::v1_genre_and_custom_become_one_tag_and_the_original_is_kept": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "c269aaa172ef996b04140f0e8178bd4e5fedcc01333f8df4b319131a89665f26",
+          "body_hash": "00ef59cc8251b0c5091787379ba34c01000c37bd5d2e4bd7b178b1c1c71a3dba"
+        },
+        "src-tauri::src::track_tags::tests::round_trip_corrupt_and_schema_are_fail_closed": {
+          "file": "src-tauri/src/track_tags.rs",
+          "signature_hash": "3b7cbeffbce03b247014c8834ea5b72c6a46137b336fbee59c110f3014bd372e",
+          "body_hash": "49c457c9602c25a3c8237c1e7b5695f88c2fd32ef58155baea98bf2f4242a1ef"
+        }
+      }
+    },
+    "operation.webview_ui::choose_control_size": {
+      "signatures": {
+        "src::lib::density::applyDensity": {
+          "file": "src/lib/density.ts",
+          "signature_hash": "25bce02a641bcf08334c169042b55fee91ffa827d0e8b7d1d4f0953d8b878dca"
+        },
+        "src::lib::density::readDensityPreference": {
+          "file": "src/lib/density.ts",
+          "signature_hash": "7c7aaa07731269ae06c4975edc99a5fec76867d18235aba27698f2747b987cc0"
+        }
+      },
+      "verifier_files": {
+        "src/lib/density.test.mjs": {
+          "content_hash": "04002ccd7d3f41cdc596081065e90160f18b4d99216b569e822259c3b8547ff9"
+        }
+      },
+      "verifier_symbols": {
+        "tests::ui::density.spec::lists_start_near_the_top_and_controls_match_the_input_kind": {
+          "file": "tests/ui/density.spec.mjs",
+          "body_hash": "432f6311ece9c975adc3ec2435ac1c017fe80a2db37d53039d55693f7441bc33"
+        },
+        "tests::ui::density.spec::the_control_size_override_replaces_the_pointer_default_and_persists": {
+          "file": "tests/ui/density.spec.mjs",
+          "body_hash": "534446fb753ac0ff0cfc05391b019b4cb2563d530d5b604e07fb9f05c244fbb8"
+        }
+      }
+    },
+    "operation.webview_ui::schedule_observation": {
+      "signatures": {
+        "src::lib::observation-policy::observationSchedule": {
+          "file": "src/lib/observation-policy.ts",
+          "signature_hash": "74328fd495161334144fa342c1a34a8bea7b6dc9c3264aaa346d453e6a752d75"
+        }
+      },
+      "verifier_files": {
+        "src/lib/observation-policy.test.mjs": {
+          "content_hash": "3492696adb9f4fb7781d6dd1af385628b64954f46affc9b6244d4dd830bfaf7c"
+        }
+      }
+    },
+    "config.current_track_api::port": {
+      "signatures": {
+        "src-tauri::src::current_track_http::configured_port_value": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "70fb80492f1d60f27c965a4dda905fe1c508ebd69e1c0cf5b9a7d44271a92f04"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::current_track_http::tests::port_configuration_is_opt_in_and_rejects_invalid_values": {
+          "file": "src-tauri/src/current_track_http.rs",
+          "signature_hash": "27bfb0aece80863fa908ace64e81af249e8e8c109e0c03397e6cb52640acb56a",
+          "body_hash": "a492616b302aeb135004646098ce9628e162ed00ff41195a793ab4ef18d286f4"
+        }
+      }
+    }
+  }
+}

@@ -141,6 +141,9 @@ classified rust-toolchain.toml \
 classified scripts/check-rust-toolchain.sh \
     | expect "$none" 'rust toolchain invariant script'
 
+classified .ael/system.k .ael/tags/tags.k .ael/ael.pins scripts/ael.sh \
+    | expect "$none" 'AEL spec and its runner'
+
 classified funkot-core.commit \
     | expect "$(flags frontend=true native=true cycle_reference=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'core commit pin'
 

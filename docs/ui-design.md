@@ -14,7 +14,7 @@ A change that adds permanent height outside the lists shows the `tests/ui/densit
 
 ## Size follows the input kind
 
-There are two sizes. The primary pointer chooses between them, not the screen width ([ADR 0001](adr/0001-control-size-follows-input-kind.md)).
+There are two sizes. The primary pointer chooses between them, not the screen width ([decision `control_size_follows_input_kind`](../.ael/system.k)).
 
 | | Mouse (`pointer: fine`) | Touch (`pointer: coarse`) |
 |---|---|---|
