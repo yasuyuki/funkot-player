@@ -721,7 +721,9 @@ fn playback(tracks: &[(usize, PathBuf)], frames: usize) -> crate::Playback {
     let observation = Arc::new(crate::engine_observation::EngineObservation::new(engine.current_index(), engine.is_finished()));
     crate::Playback { paused: Arc::new(AtomicBool::new(false)), nav_tx, observation, sample_rate: 48_000,
         render: Arc::new(Mutex::new(crate::RenderState { engine, audition: None,
-            stall: crate::StallWatch::new(48_000), was_in_transition: false })) }
+            stall: crate::StallWatch::new(48_000), was_in_transition: false,
+            #[cfg(debug_assertions)]
+            ready_after: None })) }
 }
 
 
@@ -751,7 +753,9 @@ fn geometry_playback(tracks: &[(usize, PathBuf)]) -> crate::Playback {
     let observation = Arc::new(crate::engine_observation::EngineObservation::new(engine.current_index(), engine.is_finished()));
     crate::Playback { paused: Arc::new(AtomicBool::new(false)), nav_tx, observation, sample_rate: SAMPLE_RATE,
         render: Arc::new(Mutex::new(crate::RenderState { engine, audition: None,
-            stall: crate::StallWatch::new(SAMPLE_RATE), was_in_transition: false })) }
+            stall: crate::StallWatch::new(SAMPLE_RATE), was_in_transition: false,
+            #[cfg(debug_assertions)]
+            ready_after: None })) }
 }
 
 fn publish_observation(player: &crate::Playback) {
@@ -1725,7 +1729,9 @@ fn waking_finite_tail_keeps_a_current_restore_that_has_not_started_yet() {
     let player = crate::Playback { paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         nav_tx: engine.nav_sender(), observation, sample_rate: 48_000,
         render: Arc::new(Mutex::new(crate::RenderState { engine, audition: None,
-            stall: crate::StallWatch::new(48_000), was_in_transition: false })) };
+            stall: crate::StallWatch::new(48_000), was_in_transition: false,
+            #[cfg(debug_assertions)]
+            ready_after: None })) };
     let request = fixture.request("append", Action::Append { tracks: vec![TrackTarget {
         path: path.to_string_lossy().into(), expected_hash: None }], mode: "single".into() });
     command_with(&fixture.service, request, Some(&player)).unwrap();

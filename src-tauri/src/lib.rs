@@ -1426,6 +1426,8 @@ enum Origin {
 }
 
 enum PlaybackEvent {
+    #[cfg(debug_assertions)]
+    NextRenderReady { unix_ms: u64, current_index: usize, path: PathBuf },
     Engine { event: EngineEvent, audition: bool },
     TransitionEnded { audition: bool },
 }
@@ -1685,6 +1687,26 @@ struct RenderState {
     audition: Option<Engine>,
     stall: StallWatch,
     was_in_transition: bool,
+    #[cfg(debug_assertions)]
+    ready_after: Option<(u64, usize)>,
+}
+
+#[cfg(debug_assertions)]
+impl RenderState {
+    fn next_ready_event(&mut self) -> Option<PlaybackEvent> {
+        let ready = self.engine.current_index().zip(self.engine.next_track_path());
+        let key = ready.map(|(index, _)| (self.engine.source_generation(), index));
+        if self.ready_after == key {
+            return None;
+        }
+        self.ready_after = key;
+        // Timestamp the first playable prefix, not the later log write or full render.
+        ready.map(|(current_index, path)| PlaybackEvent::NextRenderReady {
+            unix_ms: now_ms(),
+            current_index,
+            path: path.to_owned(),
+        })
+    }
 }
 
 static NAV_REQUESTED_MS: AtomicU64 = AtomicU64::new(0);
@@ -2295,6 +2317,10 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 }
                 log::info!("engine reports finished");
             }
+            #[cfg(debug_assertions)]
+            PlaybackEvent::NextRenderReady { unix_ms, current_index, path } => {
+                log::info!("next render ready: unix_ms={unix_ms} current_index={current_index} next={}", path.display());
+            }
             PlaybackEvent::TransitionEnded { audition } => {
                 let (completed, changed, now_path) = {
                     let Some(mut tracker) = lock_now_unless_stale(audition) else {
@@ -2505,6 +2531,14 @@ fn open_output_stream(
                     let render_diagnostics = (!audition).then(|| engine.render_diagnostics());
                     (events, in_transition, render_diagnostics, rendered_silence)
                 };
+                #[cfg(debug_assertions)]
+                if !audition {
+                    if let Some(event) = state.next_ready_event() {
+                        if event_tx.try_send(event).is_err() {
+                            EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
                 if let Some(render_diagnostics) = render_diagnostics {
                     if let Some(snapshot) = core_diagnostics.observe(render_diagnostics, || MAIN_FRAMES.load(Ordering::Relaxed), &diagnostics) {
                         if let Some(capture) = &capture {
@@ -2755,6 +2789,8 @@ fn audio_thread(
         audition: None,
         stall: StallWatch::new(sample_rate),
         was_in_transition: false,
+        #[cfg(debug_assertions)]
+        ready_after: None,
     }));
     let _ = PLAYBACK.set(Playback {
         paused: Arc::clone(&paused),
@@ -4005,9 +4041,28 @@ mod manual_next_discard_tests {
                 engine.current_index(), engine.is_finished())),
             render: Arc::new(Mutex::new(RenderState {
                 engine, audition: None, stall: StallWatch::new(RATE), was_in_transition: false,
+                #[cfg(debug_assertions)]
+                ready_after: None,
             })),
             sample_rate: RATE,
         }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn reports_next_render_once_when_the_second_track_is_available() {
+        let single = playback(1);
+        assert!(single.render.lock().unwrap().next_ready_event().is_none());
+        let pair = playback(2);
+        let mut state = pair.render.lock().unwrap();
+        let expected = state.engine.next_track_path().unwrap().to_owned();
+        let before = now_ms();
+        let Some(PlaybackEvent::NextRenderReady { unix_ms, current_index, path }) = state.next_ready_event()
+            else { panic!("missing next render timestamp") };
+        assert_eq!(current_index, 0);
+        assert_eq!(path, expected);
+        assert!((before..=now_ms()).contains(&unix_ms));
+        assert!(state.next_ready_event().is_none());
     }
 
     /// The main branch of the audio callback, without the device.

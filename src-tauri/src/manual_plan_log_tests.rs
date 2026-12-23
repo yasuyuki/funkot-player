@@ -43,6 +43,8 @@ fn callback_keeps_rendering_while_manual_plan_log_is_written() {
     let render = Arc::new(Mutex::new(RenderState {
         engine: Engine::from_prepared(EngineOptions::default(), vec![track]).unwrap(),
         audition: None, stall: StallWatch::new(44_100), was_in_transition: false,
+        #[cfg(debug_assertions)]
+        ready_after: None,
     }));
     let audible = Arc::new(AtomicBool::new(false));
     CALLBACK.with(|slot| *slot.borrow_mut() = Some((Arc::clone(&render), Arc::clone(&audible))));
