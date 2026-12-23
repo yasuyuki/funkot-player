@@ -335,17 +335,21 @@ fn platform_dirs() -> Result<AppDirs, String> {
                 &[],
             )?
             .l()?;
+        // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
         let s = unsafe { JString::from_raw(env, obj.into_raw()) };
         let path = String::from(s.mutf8_chars(env)?);
         Ok(path)
     }
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let (music, files): (String, String) = vm
         .attach_current_thread(|env: &mut Env<'_>| -> jni::errors::Result<(String, String)> {
+            // SAFETY: tao keeps this Application in a static global reference, valid on
+            // every thread, and dropping a JObject does not delete the reference.
             let context = unsafe { JObject::from_raw(env, raw_context) };
 
             let music_kind = env
@@ -8161,10 +8165,13 @@ fn service_call(method: &str) {
     use jni::{errors::Result as JResult, Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let result: JResult<()> = vm.attach_current_thread(|env: &mut Env<'_>| {
+        // SAFETY: tao keeps this Application in a static global reference, valid on
+        // every thread, and dropping a JObject does not delete the reference.
         let context = unsafe { JObject::from_raw(env, raw_context) };
         // `env.find_class` walks the calling thread's classloader, and this
         // command runs on Tauri's blocking-task thread pool (since `start`
@@ -8227,6 +8234,7 @@ fn android_device_model() -> String {
     use jni::{Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
 
     vm.attach_current_thread(|env: &mut Env<'_>| -> jni::errors::Result<String> {
@@ -8240,6 +8248,7 @@ fn android_device_model() -> String {
         if model_obj.is_null() {
             return Err(jni::errors::Error::NullPtr("Build.MODEL"));
         }
+        // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
         let s = unsafe { JString::from_raw(env, model_obj.into_raw()) };
         let model = String::from(s.mutf8_chars(env)?);
         Ok(model)
@@ -8253,11 +8262,14 @@ fn android_cache_dir() -> Result<PathBuf, String> {
     use jni::{Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let path: String = vm
         .attach_current_thread(|env: &mut Env<'_>| -> jni::errors::Result<String> {
+            // SAFETY: tao keeps this Application in a static global reference, valid on
+            // every thread, and dropping a JObject does not delete the reference.
             let context = unsafe { JObject::from_raw(env, raw_context) };
             let cache_file = env
                 .call_method(
@@ -8278,6 +8290,7 @@ fn android_cache_dir() -> Result<PathBuf, String> {
                     &[],
                 )?
                 .l()?;
+            // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
             let s = unsafe { JString::from_raw(env, obj.into_raw()) };
             let path = String::from(s.mutf8_chars(env)?);
             Ok(path)
@@ -8294,10 +8307,13 @@ fn feedback_share(absolute_path: &str, title: &str) -> Result<(), String> {
     use jni::{errors::Result as JResult, Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let result: JResult<()> = vm.attach_current_thread(|env: &mut Env<'_>| {
+        // SAFETY: tao keeps this Application in a static global reference, valid on
+        // every thread, and dropping a JObject does not delete the reference.
         let context = unsafe { JObject::from_raw(env, raw_context) };
         let loader = env
             .call_method(
@@ -8334,10 +8350,13 @@ fn android_import_has_in_flight() -> Result<bool, String> {
     use jni::{errors::Result as JResult, Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let result: JResult<bool> = vm.attach_current_thread(|env: &mut Env<'_>| {
+        // SAFETY: tao keeps this Application in a static global reference, valid on
+        // every thread, and dropping a JObject does not delete the reference.
         let context = unsafe { JObject::from_raw(env, raw_context) };
         let loader = env
             .call_method(
@@ -8372,10 +8391,13 @@ fn android_import_take_failed() -> Result<u32, String> {
     use jni::{errors::Result as JResult, Env, JavaVM};
 
     let ctx = ndk_context::android_context();
+    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
 
     let result: JResult<i32> = vm.attach_current_thread(|env: &mut Env<'_>| {
+        // SAFETY: tao keeps this Application in a static global reference, valid on
+        // every thread, and dropping a JObject does not delete the reference.
         let context = unsafe { JObject::from_raw(env, raw_context) };
         let loader = env
             .call_method(

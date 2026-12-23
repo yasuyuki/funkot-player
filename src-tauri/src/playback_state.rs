@@ -640,6 +640,7 @@ fn acquire_lock(dir: &Path) -> io::Result<File> {
         .open(dir.join(LOCK_NAME))?;
     #[cfg(target_os = "android")]
     {
+        // SAFETY: `file` owns an open descriptor for the whole call; flock takes no pointers.
         let result = unsafe {
             libc::flock(
                 std::os::fd::AsRawFd::as_raw_fd(&file),
