@@ -137,6 +137,11 @@
       <span class="what">{auditionLabel}</span>
       <button type="button" class="primary" disabled={resumeBusy} onclick={onResumeAutodj}>{t.resumeAction}</button>
     {:else}
+      {#snippet sourceAndTime()}
+        {#if store.nowTitle}<span class="source">{t.playbackFrom(store.destinationName)}</span>{/if}
+        <span class="time">{formatTime(elapsed)} / {formatTime(duration)}</span>
+        {#if store.labelingMode}<span class="time">{labelProgress.current} / {labelProgress.total}</span>{/if}
+      {/snippet}
       {#snippet nowInfo()}
         <span class="line">
           <span class={`badge ${phase}`}>{phaseText(t, phase)}</span>
@@ -144,14 +149,14 @@
         </span>
         <span class="line sub">
           <span class="artist">{store.nowArtist}</span>
-          {#if store.nowTitle}<span class="source">{t.playbackFrom(store.destinationName)}</span>{/if}
-          <span class="time">{formatTime(elapsed)} / {formatTime(duration)}</span>
-          {#if store.labelingMode}<span class="time">{labelProgress.current} / {labelProgress.total}</span>{/if}
+          {@render sourceAndTime()}
         </span>
       {/snippet}
       {#if nowPath && nowRow && !tagEditorSession.current}
-        <button type="button" class="quiet now" aria-label={`${t.detailHeading}: ${store.nowTitle}`}
+        <button type="button" class="quiet now" aria-label={`${t.detailHeading}: ${[phaseText(t, phase), store.nowTitle, store.nowArtist].filter(Boolean).join(", ")}`}
           onclick={() => nowPath && libraryView.openDetail(nowPath, true)}>{@render nowInfo()}</button>
+        <!-- The button's name hides its content. The time stays out of the name, which a screen reader repeats when it changes. -->
+        <span class="sr-only">{@render sourceAndTime()}</span>
       {:else}
         <div class="now">{@render nowInfo()}</div>
       {/if}

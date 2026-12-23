@@ -96,6 +96,27 @@ test("shared controls, dense browsing, history and playback retain readable targ
   await capture(page, testInfo, "queue-footer");
 });
 
+test("assistive technology reads the playback state, track, source and time", async ({ page }) => {
+  await page.goto("/tests/ui/");
+  await expect(page.locator("section.library li.row")).toHaveCount(6);
+  const bar = page.getByRole("toolbar", { name: "Playback controls" });
+  for (const [phase, paused, state] of [["playing", false, "Playing"], ["paused", true, "Paused"]]) {
+    await page.evaluate(async ({ phase, paused }) => {
+      const { store } = await import("/src/lib/state.svelte.ts");
+      store.player = { ...store.player, phase, paused, now_playing: "/fixture/music/track-1.mp3", playback_started_frames: 48000, duration_secs: 257, position_secs: 60 };
+      window.__uiFixture.setReply("player_state", store.player);
+    }, { phase, paused });
+    // The time stays out of the button's name: a focused button whose name changes every second is read again and again.
+    await expect(bar.getByRole("button", { name: `Track details: ${state}, Pulse, DJ Example`, exact: true })).toBeVisible();
+    // A button's own content is not exposed separately, so the rest has to sit beside it.
+    await expect(bar).toMatchAriaSnapshot(`
+      - toolbar "Playback controls":
+        - button /^Track details/
+        - text: /Night set with an intentionally very long name.* 1:\\d\\d \\/ 4:17/
+    `);
+  }
+});
+
 test("ja/en/id browsing and tag controls stay reachable with a short viewport", async ({ page }, testInfo) => {
   await page.goto("/tests/ui/");
   await expect(page.locator("section.library li.row")).toHaveCount(6);
