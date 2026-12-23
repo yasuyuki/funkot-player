@@ -73,10 +73,19 @@ impl Fixture {
         self.store_analysis(&path, true);
         path
     }
-    fn wav(&self, name: &str) -> PathBuf {
+    fn wav(&self, name: &str) -> PathBuf { self.write_wav(name, vec![0u8; 44_100 * 2]) }
+    /// Kicks at 180 BPM. The engine rejects tracks without onsets or shorter than 30 seconds.
+    fn beat_wav(&self, name: &str, seconds: usize) -> PathBuf {
+        const BEAT: usize = 44_100 / 3;
+        self.write_wav(name, (0..44_100 * seconds).flat_map(|frame| {
+            let t = (frame % BEAT) as f32 / 44_100.0;
+            let sample = (t * 60.0 * std::f32::consts::TAU).sin() * (-t * 30.0).exp() * 24_000.0;
+            (sample as i16).to_le_bytes()
+        }).collect())
+    }
+    fn write_wav(&self, name: &str, pcm: Vec<u8>) -> PathBuf {
         let path = self.data.path().join(name);
         let sample_rate = 44_100u32;
-        let pcm = vec![0u8; sample_rate as usize * 2];
         let data_len = pcm.len() as u32;
         let mut wav = Vec::with_capacity(44 + pcm.len());
         wav.extend_from_slice(b"RIFF");
@@ -1579,6 +1588,88 @@ fn append_after_terminal_service_restart_clears_ended_without_starting_playback(
     assert_eq!(reopened.catalog, after);
     assert!(!reopened.details(&id, false).unwrap().ended);
     assert!(reopened.restored.is_none() && reopened.current_index.is_none());
+}
+
+fn append_to_playlist(fixture: &Fixture, player: &crate::Playback, request_id: &str, path: &Path) {
+    let request = fixture.request(request_id, Action::Append {
+        tracks: vec![TrackTarget { path: path.to_string_lossy().into(), expected_hash: None }],
+        mode: "single".into(),
+    });
+    assert_eq!(command_with(&fixture.service, request, Some(player)).unwrap().added, 1);
+}
+
+fn play_to_end(fixture: &Fixture, player: &crate::Playback) -> Vec<PathBuf> {
+    use funkot_core::engine::EngineEvent;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut starts = Vec::new();
+    loop {
+        let mut render = player.render.lock().unwrap();
+        let rendered = render.engine.render(&mut [0.0; 4096]);
+        for event in render.engine.poll_events() {
+            match event {
+                EngineEvent::TrackStarted { index, .. } => starts.push(index),
+                EngineEvent::TrackFailed { path, message, .. } => panic!("{}: {message}", path.display()),
+                _ => {}
+            }
+        }
+        if render.engine.is_finished() { break; }
+        drop(render);
+        assert!(std::time::Instant::now() < deadline, "playlist never reached its end");
+        if rendered == 0 { std::thread::sleep(std::time::Duration::from_millis(1)); }
+    }
+    publish_observation(player);
+    let mut owner = fixture.service.lock().unwrap();
+    for index in &starts { owner.started(*index); }
+    owner.reconcile_with(Some(player));
+    starts.iter().map(|index| owner.claims[index].item.path.clone()).collect()
+}
+
+/// The engine receives prepared tracks while rendering, so this keeps the current track playing.
+fn play_until_next_is_prepared(player: &crate::Playback, path: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let mut render = player.render.lock().unwrap();
+        assert!(render.engine.render(&mut [0.0; 32]) > 0, "the current track ended before the append was prepared");
+        if render.engine.next_track_path() == Some(path) { return; }
+        assert!(std::time::Instant::now() < deadline, "appended track was never prepared: {} {:?}",
+            path.display(), render.engine.poll_events());
+        drop(render);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn exhausted_playlist_plays_a_tail_append_and_replays_only_after_explicit_resume() {
+    if isolated_source_fixture("playlist_service::tests::exhausted_playlist_plays_a_tail_append_and_replays_only_after_explicit_resume") { return; }
+    let fixture = Fixture::new();
+    let a = fixture.file("a.wav"); let b = fixture.beat_wav("b.wav", 31); let c = fixture.beat_wav("c.wav", 32);
+    let id = fixture.install("set", vec![Fixture::track(&a)]);
+    fixture.command("select", Action::Select { id: Some(id.clone()) }).unwrap();
+    let mut source = ManagedSource { service: fixture.service.clone(), epoch: 0 };
+    let first = source.next().unwrap(); assert!(source.next().is_none());
+    let player = playback(&[first], 48_000 * 4);
+    fixture.service.lock().unwrap().reconcile_with(Some(&player));
+
+    append_to_playlist(&fixture, &player, "append-while-last-plays", &b);
+    play_until_next_is_prepared(&player, &b);
+    assert_eq!(play_to_end(&fixture, &player), vec![a, b]);
+    assert!(fixture.service.lock().unwrap().details(&id, false).unwrap().ended);
+
+    append_to_playlist(&fixture, &player, "append-after-end", &c);
+    {
+        let owner = fixture.service.lock().unwrap();
+        let details = owner.details(&id, false).unwrap();
+        assert!(!details.ended);
+        assert_eq!((details.total, details.rows.len()), (3, 1));
+    }
+    assert_eq!(player.render.lock().unwrap().engine.render(&mut [0.0; 128]), 0, "appending alone stays silent");
+
+    player.resume_finished_engine();
+    assert_eq!(play_to_end(&fixture, &player), vec![c]);
+    let owner = fixture.service.lock().unwrap();
+    assert!(owner.details(&id, false).unwrap().ended);
+    assert_eq!(owner.catalog.definition(&id).unwrap().entries.len(), 3);
+    assert!(owner.catalog.run(&id).unwrap().failures.is_empty());
 }
 
 #[test]
