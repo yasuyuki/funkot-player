@@ -813,7 +813,7 @@ fn set_music_dir(
     #[cfg(mobile)]
     {
         let _ = (&app, &state, &title);
-        return Err("unsupported_platform".into());
+        Err("unsupported_platform".into())
     }
     #[cfg(desktop)]
     {
