@@ -219,6 +219,13 @@ jobs:
       - name: Check Rust toolchain pins agree
         run: ./scripts/check-rust-toolchain.sh
 
+      # Every tracked file, not `cargo fmt`: the proof drivers under verification/ belong to
+      # no Cargo package. To fix a failure, run the last command without --check.
+      - name: Check Rust formatting
+        run: |
+          rustup toolchain install "$(sed -n 's/^rust=//p' toolchain.versions)" --profile minimal --component rustfmt
+          git ls-files -z '*.rs' | xargs -0 rustfmt --edition 2021 --check
+
       - name: Check MSIX package languages match UI locales
         run: ./scripts/check-msix-languages.sh
 
