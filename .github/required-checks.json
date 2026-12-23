@@ -29,6 +29,10 @@
   },
   {
     "app": "github-actions",
+    "name": "Android Clippy"
+  },
+  {
+    "app": "github-actions",
     "name": "Windows frontend and native library"
   },
   {

@@ -471,6 +471,57 @@ jobs:
         working-directory: funkot-player
         run: python3 scripts/test-dev-source-attribution.py
 
+  # The Linux and Windows jobs never compile cfg(target_os = "android") or cfg(mobile) code.
+  # Clippy does not link, so it needs only the NDK compilers for the C++ dependency, which
+  # `tauri android build` would otherwise set. A build from nothing takes under a minute, so
+  # there is no Cargo cache.
+  android-clippy:
+    name: Android Clippy
+    runs-on: ubuntu-latest
+    needs: core-pin
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.core-pin.outputs.native == 'true'
+        with:
+          path: funkot-player
+      - uses: actions/checkout@v7
+        if: needs.core-pin.outputs.native == 'true'
+        with:
+          repository: yasuyuki/funkot-autodj
+          ref: ${{ needs.core-pin.outputs.sha }}
+          path: funkot-autodj-for-ui
+      - name: Prepare Android Docker image (GHCR cache)
+        if: needs.core-pin.outputs.native == 'true'
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/dev:${{ needs.core-pin.outputs.dev_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-dev
+          else
+            docker build -t funkot-player-dev funkot-player
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-dev "$img"
+              docker push "$img"
+            fi
+          fi
+      # The Tauri macro only needs dist/ to exist.
+      - name: Run Clippy for the Android target
+        if: needs.core-pin.outputs.native == 'true'
+        working-directory: funkot-player
+        run: |
+          ./dev.sh sh -ec '
+            mkdir -p dist
+            bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+            export CC_aarch64_linux_android=$bin/aarch64-linux-android26-clang
+            export CXX_aarch64_linux_android=$bin/aarch64-linux-android26-clang++
+            export AR_aarch64_linux_android=$bin/llvm-ar
+            CARGO_INCREMENTAL=0 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android --release --features custom-protocol,verified-capture --all-targets -- -D warnings'
+
   windows-build-and-test:
     name: Windows frontend and native library
     runs-on: windows-latest

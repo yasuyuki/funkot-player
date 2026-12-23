@@ -136,6 +136,8 @@ Notes:
   `scripts/ci-change-scope.sh` (unlisted paths select every check); skipped jobs
   still succeed under the same names. Linux `Frontend and native library` pulls
   the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
+  `Android Clippy` pulls the full image, because the other jobs never compile the code under
+  `cfg(target_os = "android")` or `cfg(mobile)`. Its command runs locally through `dev.sh` as is.
 - Checks also builds the Windows app, launches it on the runner and keeps a picture of its window.
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,
   `history.png` and `result.json`, so a change can be looked at on Windows without a Windows
