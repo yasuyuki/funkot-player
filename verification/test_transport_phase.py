@@ -85,6 +85,17 @@ class TransportPhaseSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"set_phase writers changed"):
             CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
 
+    def test_every_atomic_write_method_counts_and_a_load_does_not(self):
+        for call in ("try_update(Ordering::Relaxed, Ordering::Relaxed, |p| Some(p))",
+                     "update(Ordering::Relaxed, Ordering::Relaxed, |p| p)",
+                     "swap(0, Ordering::Relaxed)"):
+            with self.subTest(call=call):
+                self.source.write_text(SOURCE.replace("    let x = 1;\n", f"    let _ = PHASE.{call};\n"))
+                with self.assertRaisesRegex(RuntimeError, r"set_phase writers changed"):
+                    CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
+        self.source.write_text(SOURCE.replace("    let x = 1;\n", "    let x = PHASE.load(Ordering::Relaxed);\n"))
+        CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
+
     def test_config_keeps_only_the_named_rules(self):
         cfg = "SPECIFICATION Spec\nINVARIANTS\n  TypeOK\n  A\n  B\n"
         self.assertEqual(CHECK.config_for(cfg, ("B",)), "SPECIFICATION Spec\nINVARIANTS\n  TypeOK\n  B\n")

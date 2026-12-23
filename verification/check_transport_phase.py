@@ -40,11 +40,12 @@ PHASE_WRITERS = {
     "audio_thread": 8,
     "start_impl": 2,
 }
-SOURCE_REFERENCE_COUNT = 36
+SOURCE_REFERENCE_COUNT = 37
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
-PHASE_WRITE = re.compile(r"\bset_phase\(|\bPHASE\.(?:store|swap|fetch_\w+|compare_exchange\w*)\(")
+# Any atomic method other than load counts as a write.
+PHASE_WRITE = re.compile(r"\bset_phase\(|\bPHASE\s*\.\s*(?!load\b)\w+\(")
 FUNCTION = re.compile(r"^(?P<indent>\s*)(?:pub(?:\([^)]*\))?\s+)?(?:extern \"C\"\s+)?fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b")
 
 

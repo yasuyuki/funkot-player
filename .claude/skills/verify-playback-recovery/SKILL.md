@@ -12,14 +12,14 @@ durable current identity or silently select one of two divergent saved queues.
 
 ## Coverage record
 
-`sync_commit` is `c702f87024049cf65d9aa5baddac552056669b33`.
+`sync_commit` is `440715daf49a0116be8ffe74a2cbb3daf125aa38`.
 
 `source_sha256` is
 `5665267d99787f396f81fde8022ee4935c63d5ee2c16f542a1475e413033d3b8` for
 `src-tauri/src/playback_recovery.rs` at that commit.
 
 `playback_state_sha256` is
-`821f06bc47955de7f22ae0d3f7718b684853743b683ee4c49854174c0463692f` for
+`ccab02d70289382690f9f5e34789e419b9e92f957d2e974c2181cd4bbe020c58` for
 `src-tauri/src/playback_state.rs` at that commit.
 
 Production `playback_state.rs` calls `classify_legacy_normal` while reading

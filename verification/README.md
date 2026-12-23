@@ -27,6 +27,9 @@ Timeout, solver/unsupported reachability failure, absent harnesses or unreached
 covers fail the check. Kani can warn about unsupported *unreachable* panic
 machinery; reaching it must still fail verification.
 
+The proof last matched `playlist_progress.rs` and `queue_progress.rs` at
+`440715daf49a0116be8ffe74a2cbb3daf125aa38`.
+
 ## Property and scope
 
 For any catalog occurrence and any progress state, a newly consumed
@@ -269,7 +272,7 @@ does not introduce a fallible operation after a successful rename.
 | `Publish`, `CoreCommit` | Publish exact queue/catalog/session candidate, cancel affected claims, advance service epoch, commit prepared source. `real_source_switch_cancels_all_future_claims_and_retains_normal_order` checks their connection. |
 | `Receipt`, `Reply`, `Retry`, stale target rejection | `command_with` receipt lookup, fingerprint and target checks. `request_receipt_replays_only_the_identical_source_and_revision_command` covers same request, changed payload/target and post-restart receipt loss. Rejection preservation is measured after reconciliation. |
 | Favorite commands | `SetFavorite(false)` resolves a content hash to the unique Favorites entry, then follows `Remove` for an active list. `active_favorites_use_the_existing_source_fence_and_keep_started_membership` checks save failure, retry and cancellation of that future. `SetFavorite(true)` uses the existing append transaction, which is outside this finite model. Native tests cover hash uniqueness, missing-file removal, receipt replay and persistence; this model does not prove favorite membership or append-after-exhaustion. |
-| Manual priority retry | The playback loop calls `retry_manual_priority` each second. While no playlist is active and a manual item waits behind a reserved automatic one, it submits the internal `PrioritizeManual` request: a normal-queue reorder (manual before automatic) that follows the `Move` transaction. It returns `busy` instead of preserving the claim when the swap is unsafe or the fence is refused, so it leaves no receipt and retries on the next tick. `a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards` checks the deferred swap and the saved order. |
+| Manual priority retry | The playback loop calls `retry_manual_priority` each second, or at least once a minute while the paused output stream is suspended; Play wakes it at once. While no playlist is active and a manual item waits behind a reserved automatic one, it submits the internal `PrioritizeManual` request: a normal-queue reorder (manual before automatic) that follows the `Move` transaction. It returns `busy` instead of preserving the claim when the swap is unsafe or the fence is refused, so it leaves no receipt and retries on the next tick. `a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards` checks the deferred swap and the saved order. |
 | Delete of the active playlist | `Catalog::delete` clears the active source before removing the definition, and `command_with` then follows the `Select(None)` source transaction in the same request. `deleting_the_source_playlist_returns_to_the_normal_queue_in_one_command` checks the normal tail, saved deletion and audible current. Deleting an inactive playlist changes no source and is outside this model. |
 | `Crash`, `RestartProcess`, `NormalizeStartup`, `NormalizeFailure` | Real subprocess cuts before and after rename in `source_switch_crash_cuts_recover_the_durable_current_without_silent_consumption`; `restore_saved_queue` from synchronous preload and again before Play. `failed_startup_restore_then_select_preserves_the_durable_normal_tail` checks failed preload followed by an accepted command. OFF retains a valid saved normal/playlist current via `failed_startup_restore_then_idle_off_retains_saved_current_before_play`; offline Move/OFF regressions check reservation retirement across reopening. `online_idle_off_before_first_loader_next_retains_playlist_current` covers configured control before the loader selects its first restore. |
 
@@ -309,7 +312,11 @@ are outside this model. The last boundary has a real busy-refusal regression.
 Preparation failure is not a model action either. An automatic pick that fails
 to prepare leaves the queue under the membership proof's `PreparationFailed`
 cause; `automatic_picks_that_fail_to_prepare_leave_the_queue_instead_of_piling_up`
-checks that repeated failures add no second copy.
+checks that repeated failures add no second copy. `release_overtaken` is outside
+the model too, because it needs two loaded futures: when a track starts, it frees
+the reservation of an older normal claim that the engine dropped without an event.
+`a_manual_item_the_engine_dropped_unannounced_is_selected_again_after_the_next_start`
+checks that the item is selected again.
 
 This proof does not establish audio quality, click freedom, actual device output,
 Android lifecycle, storage hardware guarantees, or the complete preview/full

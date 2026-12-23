@@ -12,6 +12,9 @@
 
    Abstractions. The output device and the audio content are free choices:
    any callback may hear silence, end the engine, or find a long silence.
+   While paused and silent, audio_thread suspends the stream (#236). That
+   only stops the callbacks, which no rule requires to run, so a suspended
+   stream is not a separate state.
    AUDITION_LOCK lets at most one pause/play command run at a time; audition
    itself, skip, persistence and the UI poll are outside this model.
 
@@ -94,7 +97,7 @@ StartSpawnFails ==
                    tpc, cpc, cbPhase, kpc, kDesired, presses>>
 
 ----------------------------------------------------------------------------
-\* audio_thread: setup, first open, and the once-a-second watchdog loop
+\* audio_thread: setup, first open, and the watchdog loop
 
 \* No device, no default config, a non-stereo device, Engine::new_with_source
 \* or the navigation capture preflight fails, all before PLAYBACK is set.
@@ -151,10 +154,12 @@ ReopenFails ==
     /\ UNCHANGED <<phase, paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>
 
-\* CallbackWatch finds the callback stuck, or the stream error callback ran.
+\* CallbackWatch finds the callback stuck, the stream error callback ran, or
+\* a suspended stream does not resume.
 WatchdogLosesStream ==
     /\ tpc = "loop" /\ stream
     /\ phase' = "disconnected"           \* lib.rs:audio_thread | if lost {
+                                         \* lib.rs:audio_thread | let lost = if resume_failed {
     /\ tpc' = "dropping"
     /\ UNCHANGED <<paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>

@@ -40,14 +40,12 @@ VARIANTS = (
 # Every write to the shared state outside #[cfg(test)] modules, by enclosing
 # function. A new, moved or removed writer fails the check until the model
 # accounts for it.
-WRITES = (
-    "MANUAL_NEXT_PENDING.store(",
-    "MANUAL_NEXT_IN_FLIGHT.store(",
-    "MANUAL_NEXT_EXPECTED_INDEX.store(",
-    "NEXT_PREPARED.store(",
-    "LIBRARY_ANALYSIS_BUSY.store(",
-    "LIBRARY_ANALYSIS_BUSY.fetch_add(",
-    "LIBRARY_ANALYSIS_BUSY.fetch_sub(",
+# Any atomic method other than load counts as a write.
+ATOMIC_WRITE = re.compile(
+    r"\b(MANUAL_NEXT_PENDING|MANUAL_NEXT_IN_FLIGHT|MANUAL_NEXT_EXPECTED_INDEX|NEXT_PREPARED"
+    r"|LIBRARY_ANALYSIS_BUSY)\s*\.\s*(?!load\b)(\w+)\("
+)
+CALLS = (
     "claim_analysis()",
     "nav_tx.try_send(",
     "forget_discarded_manual_next()",
@@ -111,7 +109,11 @@ def validate_writers(tree, expected=WRITERS):
     found = {}
     for name, texts in bodies.items():
         counts = {}
-        for write in WRITES:
+        for body in texts:
+            for atomic, method in ATOMIC_WRITE.findall(body):
+                write = f"{atomic}.{method}("
+                counts[write] = counts.get(write, 0) + 1
+        for write in CALLS:
             # A function's own name in its signature is not a call.
             count = sum(body.count(write) for body in texts)
             if write == "dispatch_manual_next(" and name == "dispatch_manual_next":

@@ -8,7 +8,7 @@ Use the selected `funkot-player` working-set member. The shared editing source
 is `agent-rules/skills/verify-funkot-test-cache/SKILL.md`; the player's
 `verification/cache_lifecycle/SKILL.md` is its byte-identical distribution.
 Update both together. The last product synchronization is
-`49597f0062ebda6abe5395397133713934376b73`, which isolates fixture working directories.
+`440715daf49a0116be8ffe74a2cbb3daf125aa38`.
 Advance that anchor only after checking every intervening change to the covered
 code and confirming that the model still describes it.
 
@@ -50,9 +50,9 @@ isolated checkout if a cache already exists.
 `TempDir`, sets the child's cwd, waits for process exit, and explicitly closes
 the directory. `ReturnFromTest` permits a detached loader to write after the
 test body returns. Process exit terminates those threads; Engine drop alone
-does not. The adopted core's `EngineOptions::default`, `loader_main_mode`,
-`prepare_first_live`, and `Engine::drop` supply those adapter facts.
-Those core facts were checked at `a5fa36a399c9f09ecbd7638ce4f144b016d059f7`.
+does not. The adopted core's `EngineOptions::default`, `forward_loader`,
+`loader_main_mode`, `prepare_first_live`, and `Engine::drop` supply those adapter facts.
+Those core facts were checked at `7b4c1920884b757c1e6a72905f456e41e9be9f40`.
 Recheck them when `funkot-core.commit` changes.
 
 The bound is two simultaneous child fixtures, distinct temporary directories,

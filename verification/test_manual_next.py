@@ -75,6 +75,17 @@ class ManualNextSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"manual Next writers changed"):
             CHECK.validate_writers(self.tree, expected=WRITERS)
 
+    def test_every_atomic_write_method_counts_and_a_load_does_not(self):
+        for call in ("MANUAL_NEXT_PENDING.swap(false, Ordering::AcqRel)",
+                     "MANUAL_NEXT_IN_FLIGHT.fetch_or(true, Ordering::SeqCst)",
+                     "LIBRARY_ANALYSIS_BUSY.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n))"):
+            with self.subTest(call=call):
+                self.source.write_text(SOURCE.replace("    let x = 1;\n", f"    let _ = {call};\n"))
+                with self.assertRaisesRegex(RuntimeError, r"manual Next writers changed"):
+                    CHECK.validate_writers(self.tree, expected=WRITERS)
+        self.source.write_text(SOURCE.replace("    let x = 1;\n", "    let x = NEXT_PREPARED.load(Ordering::Acquire);\n"))
+        self.assertEqual(CHECK.validate_writers(self.tree, expected=WRITERS), WRITERS)
+
     def test_config_selects_rules_and_break(self):
         cfg = 'SPECIFICATION Spec\nCONSTANTS\n  Break = "none"\nINVARIANTS\n  TypeOK\n  PressNotLost\n'
         self.assertEqual(

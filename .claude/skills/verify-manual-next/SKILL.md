@@ -77,11 +77,11 @@ or `commit_future_update` in funkot-core do with a queued
 `TransitionToNext`. Line moves alone do not need a run: model references are
 scoped by function name, not line number.
 
-Sync commit: `135f346346ff2d1ebb91ccda21594ce6ec1b8382` (core pin
-`32222994d9dd72fc5c57972f32a73711d77365e6`). To see what changed since:
+Sync commit: `440715daf49a0116be8ffe74a2cbb3daf125aa38` (core pin
+`7b4c1920884b757c1e6a72905f456e41e9be9f40`). To see what changed since:
 
 ```sh
-git diff 135f346346ff2d1ebb91ccda21594ce6ec1b8382 -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
+git diff 440715daf49a0116be8ffe74a2cbb3daf125aa38 -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
@@ -127,7 +127,7 @@ shortest path in plain words, one region for each thread.
 - `expects fn X to contain ...` or `no longer defines`: the cited code changed.
   Read the function. Moved text with the same behavior needs only the fragment
   updated. Changed behavior needs the action updated first.
-- `manual Next writers changed`: a write was added, removed or moved. Model it
+- `manual Next writers changed`: a write (any atomic method except `load`) was added, removed or moved. Model it
   as its own action (one atomic load, store or send per action), then update
   `WRITERS`. Do not edit the count alone.
 - `missing the required checked counterexample` on a rule in `FINDINGS`: that
@@ -172,7 +172,8 @@ matter of the test
 Left out: pause (a paused, silent callback renders nothing), audition (skip is
 refused), labeling mode, the wait thread's phase check, a full or disconnected
 navigation channel, the error paths of `request_skip_next`, `wait_out_startup`,
-the preview upgrade in core (it re-accepts a queued request since `e6d4916`),
+the upgrades that extend a streamed track in core (each re-accepts a queued
+request in `replan_pending_nav`),
 and the memory ordering of the atomics. TLC explores sequentially consistent
 interleavings only. `LIBRARY_ANALYSIS_BUSY` is SeqCst, but the `MANUAL_NEXT_*`
 flags use Release stores and Acquire loads, so the order of a store to one and

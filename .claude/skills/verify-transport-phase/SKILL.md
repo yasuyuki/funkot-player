@@ -48,10 +48,10 @@ Run when a diff touches any name in the description, adds or removes a
 `playback_session_alive` returns. Line moves alone do not need a run: model
 references are scoped by function name, not line number.
 
-Sync commit: `d02c86b962070c156cb165959f754427f706928c`. To see what changed since:
+Sync commit: `440715daf49a0116be8ffe74a2cbb3daf125aa38`. To see what changed since:
 
 ```sh
-git diff d02c86b962070c156cb165959f754427f706928c -- src-tauri/src/lib.rs
+git diff 440715daf49a0116be8ffe74a2cbb3daf125aa38 -- src-tauri/src/lib.rs
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
@@ -95,7 +95,7 @@ violation as its shortest path in plain words.
   Read the function. Moved text with the same behavior needs only the fragment
   updated. Changed behavior needs the action updated first.
 - `set_phase writers changed`: a write to PHASE (`set_phase(` or a direct
-  atomic write) was added, removed or moved to another function. Model it as its own action (one atomic store per action),
+  atomic write, meaning any method except `load`) was added, removed or moved to another function. Model it as its own action (one atomic store per action),
   then update `PHASE_WRITERS`. Do not edit the count alone.
 - `missing the required checked counterexample` on a variant in `VARIANTS`:
   a broken pause write no longer breaks its rule, so the model or a rule
@@ -126,6 +126,10 @@ Bounds: one start, at most three pause/play presses (toggle, set pause, set
 play, in any mix), at most one output-device loss and return, both initial pause
 states, and every interleaving of the four threads. Silence, the engine
 running out of tracks, and long silence are free choices at each callback.
+
+A stream suspended while paused is covered only as callbacks that do not run,
+and a failed resume as a lost stream. When the stream suspends and wakes is not
+checked.
 
 Left out: audition (see `verify-audition`; pause is refused while
 `AUDITIONING` or `AUDITION_PREPARING`), skip and the manual-Next wait thread,
