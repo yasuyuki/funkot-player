@@ -60,6 +60,7 @@ class TransportPhaseSourceTests(unittest.TestCase):
     def test_reference_survives_rewrapped_code(self):
         self.source.write_text(SOURCE.replace("set_phase(Phase::Paused);", "set_phase(\n            Phase::Paused,\n        );"))
         self.assertEqual(CHECK.validate_source_references(self.tree, expected_count=1), 1)
+        self.assertEqual(CHECK.layout_free("initial_paused: bool,"), CHECK.layout_free("initial_paused: bool"))
 
     def test_fragment_outside_its_function_is_rejected(self):
         self.source.write_text(SOURCE.replace(

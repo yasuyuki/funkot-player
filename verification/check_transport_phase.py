@@ -67,7 +67,7 @@ def test_module_lines(lines):
 
 def layout_free(text):
     """Drop what rustfmt changes when it wraps a line: whitespace and trailing commas."""
-    return re.sub(r"\s+|,(?=\s*[)\]}])", "", text)
+    return re.sub(r"\s+|,(?=\s*(?:[)\]}]|$))", "", text)
 
 
 def function_bodies(text):
