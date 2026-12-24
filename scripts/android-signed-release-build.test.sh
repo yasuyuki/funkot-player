@@ -106,6 +106,12 @@ set -eu
 printf '%s\n' "$*" >> "$FUNKOT_TEST_ADB_CALLS"
 case "${1:-}" in
     connect)
+        # The real adb exits 0 for all of these.
+        case "${FUNKOT_TEST_CONNECT:-ok}" in
+            ok) printf 'connected to %s\n' "$2" ;;
+            unreachable) printf "failed to connect to '%s': Connection refused\n" "$2" ;;
+            refused) printf 'failed to connect to %s\n' "$2" ;;
+        esac
         exit 0
         ;;
 esac
@@ -400,6 +406,14 @@ role_install_rejects() {
                 export FUNKOT_ADB_ADDR=10.0.0.2:5555
                 export FUNKOT_TEST_ACTUAL_SERIAL=wrong-serial
                 ;;
+            address-unreachable)
+                export FUNKOT_ADB_ADDR=10.0.0.9:5555
+                export FUNKOT_TEST_CONNECT=unreachable
+                ;;
+            address-not-paired)
+                export FUNKOT_ADB_ADDR=10.0.0.9:5555
+                export FUNKOT_TEST_CONNECT=refused
+                ;;
             unregistered-role)
                 export FUNKOT_TEST_ROLE_REGISTERED=0
                 ;;
@@ -445,13 +459,31 @@ role_install_rejects() {
             fail "$label hid the adb error"
         }
     fi
-    echo "PASS install refuses $label"
+    rejection=$label
+    case "$rejection" in
+        address-unreachable)
+            must_have 'not a pairing problem' "$case_dir/release.log" "$rejection did not name the network"
+            must_not_have 'adb pair' "$case_dir/release.log" "$rejection asked for pairing"
+            ;;
+        address-not-paired)
+            must_have 'adb pair <pairing-ip:port>' "$case_dir/release.log" "$rejection did not show how to pair"
+            ;;
+    esac
+    case "$rejection" in
+        address-*)
+            must_not_have ' shell ' "$case_dir/adb-calls" "$rejection went on after the failed connection"
+            [ "$(grep -c '^connect ' "$case_dir/adb-calls")" = 1 ] || fail "$rejection connected more than once"
+            ;;
+    esac
+    echo "PASS install refuses $rejection"
 }
 
 role_install_accepts_matching_serial
 role_install_accepts_named_role
 role_install_accepts_explicit_address
 role_install_rejects direct-address-mismatch
+role_install_rejects address-unreachable
+role_install_rejects address-not-paired
 role_install_rejects unregistered-role
 role_install_rejects expected-serial-unavailable
 role_install_rejects empty-expected-serial

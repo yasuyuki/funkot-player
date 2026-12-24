@@ -88,11 +88,43 @@ CHECK_AND_INSTALL='
     "$adb" -s "$sel" install -r "$apk"
 '
 
+# `adb connect` exits 0 when it fails, so its message decides. A network failure
+# carries the reason after "'address': "; a phone that answers and refuses has none.
+# shellcheck disable=SC2016
+CONNECT='
+    set -eu
+    sel="$1"
+    said=$(adb connect "$sel" 2>&1) || true
+    printf "%s\n" "$said"
+    case "$said" in
+        *"already connected to "* | *"connected to $sel"*) exit 0 ;;
+        *"failed to connect to "*": "*)
+            echo "cannot reach $sel. This is not a pairing problem." >&2
+            echo "On the phone, open Developer options > Wireless debugging and keep that" >&2
+            echo "screen open. Use the \"IP address & Port\" it shows now: the port changes" >&2
+            echo "each time wireless debugging is turned on. Both must be on one network." >&2
+            ;;
+        *)
+            echo "$sel answered but did not accept this computer. Do not retry the same command." >&2
+            echo "Either the address is the pairing port, or the phone is not paired." >&2
+            echo "1. On the phone: Developer options > Wireless debugging > Pair device with" >&2
+            echo "   pairing code. It shows a code and a pairing address." >&2
+            echo "2. On this computer, in this directory, run this with the pairing address" >&2
+            echo "   and type the code when asked:" >&2
+            echo "     ADB=1 ./dev.sh adb pair <pairing-ip:port>" >&2
+            echo "   It ends with \"Successfully paired\"." >&2
+            echo "3. Install again with the \"IP address & Port\" of the Wireless debugging" >&2
+            echo "   screen itself, not the pairing address." >&2
+            ;;
+    esac
+    exit 1
+'
+
 if [ -n "$ADDR" ]; then
     # Wireless, only when an address is given: through the shared adb server container.
     # shellcheck disable=SC2016
-    ADB=1 ./dev.sh sh -c 'check=$1; shift; adb connect "$2" && sh -c "$check" -- "$@"' -- \
-        "$CHECK_AND_INSTALL" adb "$ADDR" "$ROLE" "$MODEL" "$SERIAL" "$APK"
+    ADB=1 ./dev.sh sh -c 'connect=$1; check=$2; shift 2; sh -c "$connect" -- "$2" && sh -c "$check" -- "$@"' -- \
+        "$CONNECT" "$CHECK_AND_INSTALL" adb "$ADDR" "$ROLE" "$MODEL" "$SERIAL" "$APK"
     exit
 fi
 
