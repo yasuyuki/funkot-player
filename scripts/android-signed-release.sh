@@ -151,6 +151,52 @@ verify_cert() {
     echo "cert ok ($EXPECTED_CERT_SHA256)"
 }
 
+config_value() {
+    sed -n '1,10s/^  "'"$2"'": "\([^"]*\)",$/\1/p' "$1/src-tauri/tauri.conf.json"
+}
+
+# Prints "<package> <version> (<version code>)" when the APK is the requested app and version.
+verify_identity() {
+    want="$(config_value "$1" identifier) $(config_value "$1" version)"
+    badging=$(
+        CDPATH= cd "$1" && ./dev.sh sh -c '
+            set -eu
+            aapt=$(ls /opt/android-sdk/build-tools/*/aapt | tail -1)
+            "$aapt" dump badging "$1"
+        ' -- "$2"
+    ) || die "cannot read the APK package and version"
+    line=$(printf '%s\n' "$badging" | grep '^package: ' | tr -d '\r')
+    got=$(printf '%s\n' "$line" | sed -n "s/^package: name='\([^']*\)'.* versionName='\([^']*\)'.*/\1 \2/p")
+    code=$(printf '%s\n' "$line" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")
+    [ -n "$code" ] && [ "$got" = "$want" ] || die "APK is '$got' (code '$code'), expected '$want'"
+    printf '%s (%s)\n' "$got" "$code"
+}
+
+# The last lines of a build. Each value is set only after that step was observed.
+build_report() {
+    status=$1
+    set +e
+    echo "== signed build result =="
+    if [ "$status" -eq 0 ]; then
+        echo "result:      ready"
+    else
+        echo "result:      FAILED during: $stage (exit $status)"
+    fi
+    echo "player:      ${r_player:-not checked}"
+    echo "core:        ${r_core:-not checked}"
+    echo "apk:         ${r_apk:-not built}"
+    echo "package:     ${r_package:-not checked}"
+    echo "certificate: ${r_cert:-not checked}"
+    echo "copied:      ${r_copy:-no}"
+    echo "install:     not run (build never touches a device)"
+    echo "playback:    not checked"
+    if [ "$status" -eq 0 ]; then
+        echo "next:        from the agent tree: ./scripts/android-signed-release.sh install [role]"
+    else
+        echo "next:        return these lines; the error is above them"
+    fi
+}
+
 install_apk() {
     player=$1
     apk=$2
@@ -189,12 +235,16 @@ EOF
     chmod 755 "$handoff/apk.sh"
 
     echo "bundle $(git rev-parse --short "$player_sha") engine $(git -C "$core" rev-parse --short HEAD)"
-    echo "owner (success: copied / cert ok / Success):"
+    echo "owner (return the last block, == signed build result ==):"
     echo "  $handoff/apk.sh build"
 }
 
 cmd_build() {
     require_owner_user
+    stage="reading the handoff"
+    trap 'status=$?; echo; build_report "$status"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     load_meta
     player=$(owner_player)
     [ -d "$player" ] || die "missing $player"
@@ -208,12 +258,15 @@ cmd_build() {
     handoff=$(handoff_dir)
     [ -f "$handoff/p.bundle" ] || die "missing $handoff/p.bundle — agent must run prepare"
 
+    stage="syncing the player source"
     require_clean_player "$player"
     echo "sync player $(printf '%.12s' "$PLAYER_SHA")"
     git fetch "$handoff/p.bundle" HEAD
     git merge --ff-only FETCH_HEAD
     require_clean_player "$player" "$PLAYER_SHA"
+    r_player="$PLAYER_SHA (clean checkout)"
 
+    stage="syncing the core source"
     core=$player/../funkot-autodj-for-ui
     [ -e "$core/.git" ] || die "missing $core — clone funkot-autodj as funkot-autodj-for-ui"
     echo "sync engine $(printf '%.12s' "$ENGINE_SHA")"
@@ -221,22 +274,41 @@ cmd_build() {
     git -C "$core" checkout "$ENGINE_SHA"
 
     require_official_core "$player"
+    r_core="$ENGINE_SHA (matches the pin)"
+
+    stage="checking release invariants"
     ./scripts/check-release-invariants.sh
+    stage="building the signed APK"
     # The fast-forward above can change package-lock.json; node_modules must follow it.
     ./dev.sh npm ci
     ./dev.sh npx tauri android build --apk --target aarch64
     [ -f "$APK_REL" ] || die "signed APK not produced (unsigned-only cannot be installed)"
+    apk_sha=$(sha256sum "$APK_REL" | cut -d' ' -f1)
+    r_apk="built, SHA-256 $apk_sha"
 
+    stage="verifying the certificate"
+    r_cert=FAILED
+    verify_cert "$player" "$APK_REL"
+    r_cert="verified, SHA-256 $EXPECTED_CERT_SHA256"
+    stage="verifying the package and version"
+    r_package=FAILED
+    package=$(verify_identity "$player" "$APK_REL")
+    r_package=$package
+
+    stage="copying the APK"
     drop=$(drop_apk)
     mkdir -p "$(dirname "$drop")"
+    rm -f "$drop.identity" "$drop.result"
     cp -f "$APK_REL" "$drop"
+    [ "$(sha256sum "$drop" | cut -d' ' -f1)" = "$apk_sha" ] || die "the copy at $drop differs from the built APK"
     chmod 644 "$drop"
     printf 'PLAYER_SHA=%s\nENGINE_SHA=%s\n' "$PLAYER_SHA" "$ENGINE_SHA" > "$drop.identity"
-    echo "copied $drop"
-    # The install runs from the agent tree, which reaches the host adb; the
-    # owner's user may be unable to start Windows programs from WSL.
-    echo "APK is ready. From the agent tree, verify and install it with:"
-    echo "  ./scripts/android-signed-release.sh install [role]"
+    r_copy="$drop (same SHA-256)"
+    # The agent tree reads this instead of asking the owner to paste a log. The
+    # install runs there too: the owner's user may be unable to start Windows
+    # programs from WSL.
+    build_report 0 > "$drop.result"
+    chmod 644 "$drop.result"
 }
 
 cmd_install() {
@@ -259,6 +331,7 @@ cmd_install() {
         fi
     fi
     install_apk "$player" "$APK_REL" "$role"
+    echo "installed on $role: SHA-256 $(sha256sum "$player/$APK_REL" | cut -d' ' -f1), certificate verified; playback not checked"
 }
 
 cmd_pair() {

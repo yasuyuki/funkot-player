@@ -37,6 +37,7 @@ must_not_have() {
 
 mkdir -p "$tmp/bin" "$seed/src" "$seed/src-tauri" "$seed/scripts"
 : > "$seed/src-tauri/Cargo.toml"
+printf '{\n  "productName": "Fixture",\n  "version": "1.2.3",\n  "identifier": "app.fixture",\n}\n' > "$seed/src-tauri/tauri.conf.json"
 printf 'fn main() {}\n' > "$seed/src/main.rs"
 printf '%s\n' '/.secrets/' '/src-tauri/gen/android/' > "$seed/.gitignore"
 cp "$script" "$seed/scripts/android-signed-release.sh"
@@ -158,6 +159,7 @@ set -eu
 printf '%s\n' "$*" >> "$FUNKOT_TEST_CALLS"
 case "${1:-}" in
     npx)
+        [ "${FUNKOT_TEST_BUILD:-ok}" = ok ] || exit 7
         mkdir -p src-tauri/gen/android/app/build/outputs/apk/universal/release
         : > src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
         ;;
@@ -169,6 +171,10 @@ case "${1:-}" in
                 else
                     printf '%s\n' 'SHA-256 digest: b02a1ea592bb55da0502c37fa9d6d26870e05d2fd3b6ab79d8aad1c56a01a9e3'
                 fi
+                ;;
+            *aapt*)
+                printf "package: name='%s' versionCode='1002003' versionName='%s' platformBuildVersionName='16'\n" \
+                    app.fixture "${FUNKOT_TEST_APK_VERSION:-1.2.3}"
                 ;;
             *)
                 shell=$3
@@ -201,7 +207,7 @@ chmod +x "$seed/scripts/check-release-invariants.sh"
 "$real_git" -C "$seed" config user.name 'Signed release test'
 "$real_git" -C "$seed" config user.email 'signed-release-test@example.invalid'
 "$real_git" -C "$seed" config core.hooksPath .git/hooks
-"$real_git" -C "$seed" add .gitignore src src-tauri/Cargo.toml dev.sh scripts
+"$real_git" -C "$seed" add .gitignore src src-tauri/Cargo.toml src-tauri/tauri.conf.json dev.sh scripts
 "$real_git" -C "$seed" -c commit.gpgsign=false commit -qm 'Fixture base'
 base_sha=$("$real_git" -C "$seed" rev-parse HEAD)
 printf 'requested revision\n' > "$seed/release.txt"
@@ -259,11 +265,23 @@ run_release prepare
 must_have "^PLAYER_SHA=$player_sha$" "$handoff/p.meta" 'prepare did not export the fixed player SHA'
 "$real_git" -C "$player" bundle verify "$handoff/p.bundle" > /dev/null 2>&1
 
-run_release build
+run_release build > "$case_dir/build.log"
 must_have '^npx tauri android build --apk --target aarch64$' "$calls" 'build did not run the signed build command'
 must_not_have '^adb ' "$calls" 'build probed or installed a connected device'
 must_have "^PLAYER_SHA=$player_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve player identity'
 must_have "^ENGINE_SHA=$engine_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve engine identity'
+
+apk_sha=$(sha256sum "$case_dir/drop/app.apk" | cut -d' ' -f1)
+last_block() { sed -n '/^== signed build result ==$/,$p' "$1"; }
+last_block "$case_dir/build.log" > "$case_dir/build.result"
+cmp "$case_dir/drop/app.apk.result" "$case_dir/build.result" ||
+    fail 'the saved result differs from the last block of the build log'
+for line in 'result:      ready' "player:      $player_sha (clean checkout)" \
+    "core:        $engine_sha (matches the pin)" "apk:         built, SHA-256 $apk_sha" \
+    'package:     app.fixture 1.2.3 (1002003)' 'certificate: verified, ' \
+    "copied:      $case_dir/drop/app.apk (same SHA-256)" 'install:     not run'; do
+    must_have "^$line" "$case_dir/build.result" "build result lacks: $line"
+done
 
 : > "$calls"
 run_release install
@@ -282,6 +300,29 @@ must_have '^sh ' "$calls" 'invalid certificate was not checked'
 must_not_have '^adb ' "$calls" 'invalid certificate reached adb'
 
 echo 'PASS clean fixed-SHA prepare/build, build/install separation and invalid certificate'
+
+# A failed build ends with the same block, keeps its exit status and leaves no ready APK.
+refuse_build() {
+    refused=$1
+    want_status=$2
+    want_stage=$3
+    want_line=$4
+    shift 4
+    new_fixture "$refused"
+    release_status=0
+    (export "$@"; run_release build) > "$case_dir/build.log" 2>&1 || release_status=$?
+    [ "$release_status" -eq "$want_status" ] || fail "$refused exited $release_status, expected $want_status"
+    last_block "$case_dir/build.log" > "$case_dir/build.result"
+    must_have "^result:      FAILED during: $want_stage (exit $want_status)$" "$case_dir/build.result" "$refused result"
+    must_have "^$want_line$" "$case_dir/build.result" "$refused detail"
+    must_have '^copied:      no$' "$case_dir/build.result" "$refused copy state"
+    [ -z "$(ls "$case_dir/drop")" ] || fail "$refused published an APK"
+    echo "PASS build reports $refused at the end"
+}
+
+refuse_build build-failure 7 'building the signed APK' 'apk:         not built' FUNKOT_TEST_BUILD=broken
+refuse_build invalid-certificate 1 'verifying the certificate' 'certificate: FAILED' FUNKOT_TEST_CERT=invalid
+refuse_build other-version 1 'verifying the package and version' 'package:     FAILED' FUNKOT_TEST_APK_VERSION=1.2.2
 
 role_install_fixture() {
     new_fixture "$1"

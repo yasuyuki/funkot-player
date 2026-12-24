@@ -291,6 +291,11 @@ The install runs from this tree, not as the owner: the owner only builds.
 This tree reaches the host adb, and the owner's user may be unable to
 start Windows programs from WSL.
 
+The build verifies the certificate, package and version before it copies the
+APK. Its last lines, `== signed build result ==`, say what was checked, also
+after a failure, and hold no secret. The same lines are saved as `.result`
+next to a copied APK, so nobody has to search or paste the log.
+
 `plan` reads `FUNKOT_OWNER_PLAYER` or `owner.path` in the handoff directory.
 It does not fall back to `$HOME/Projects/funkot-player`. A drop whose
 `.identity` matches `p.meta` is `next=reuse`. Pairing is `apk.sh pair` as the
