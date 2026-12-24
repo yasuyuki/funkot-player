@@ -86,7 +86,9 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", 
 [profile.dev.package."*"]
 opt-level = 2
 
+# No cross-crate LTO: analysis and time stretch take the same CPU time and write the same
+# samples with "thin", which adds more than half to the build (#262). "off" also drops LTO
+# within each crate and makes analysis slower.
 [profile.release]
 opt-level = 3
-lto = "thin"
 codegen-units = 16

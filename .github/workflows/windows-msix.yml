@@ -85,20 +85,26 @@ jobs:
       - name: Assert pinned toolchain versions
         run: ./scripts/assert-toolchain-versions.ps1
 
+      # rust-cache saves again only when a file it hashes changes. This file makes a new
+      # core commit one of those changes; Cargo sees an empty configuration.
+      - name: Tie the Cargo output cache to the core commit
+        working-directory: .
+        shell: bash
+        run: mkdir -p .cargo && echo '# ${{ steps.core.outputs.sha }}' > .cargo/config.toml
+
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: funkot-player/src-tauri
-          prefix-key: v2-rust
+          prefix-key: v3-rust
           shared-key: windows-release
           add-job-id-key: false
-          key: ${{ steps.core.outputs.sha }}
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
       - name: Sync core source timestamps for Rust cache
-        run: ./scripts/sync-core-mtimes.ps1 -CoreDir ../funkot-autodj-for-ui
+        run: python scripts/sync_core_mtimes.py ../funkot-autodj-for-ui src-tauri/target
 
       - name: Ensure LLVM for bindgen
         run: |

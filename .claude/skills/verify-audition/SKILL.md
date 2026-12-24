@@ -59,7 +59,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib audition
 
 The Rust tests need the core sibling at `funkot-core.commit`
 (`scripts/check-funkot-core-commit.sh` checks it). CI runs the TLC check in the
-`Source switch model` job and uploads `audition-proof`.
+`Playback models` job and uploads `audition-proof`.
 
 PASS means `summary.json` has `"status": "PASS"`: the baseline explored the whole
 graph with no violation, and each mutation in `MUTATIONS` produced its expected

@@ -46,5 +46,9 @@
   {
     "app": "github-actions",
     "name": "Source switch model"
+  },
+  {
+    "app": "github-actions",
+    "name": "Playback models"
   }
 ]

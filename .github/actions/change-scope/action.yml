@@ -1,0 +1,82 @@
+name: Change scope
+description: >-
+  Read the pinned versions and decide which checks the change needs. Every Checks job runs
+  it on its own checkout, made with fetch-depth 0, instead of waiting for another job.
+outputs:
+  build:
+    description: true when the app itself has to be built
+    value: ${{ steps.scope.outputs.frontend == 'true' || steps.scope.outputs.native == 'true' }}
+  other_tlc:
+    description: true when a model other than the source switch has to be checked
+    value: ${{ steps.scope.outputs.proof_tlc_manual_next == 'true' || steps.scope.outputs.proof_tlc_audition == 'true' || steps.scope.outputs.proof_tlc_transport_phase == 'true' || steps.scope.outputs.proof_tlc_cache_lifecycle == 'true' }}
+  frontend:
+    value: ${{ steps.scope.outputs.frontend }}
+  native:
+    value: ${{ steps.scope.outputs.native }}
+  cycle_reference:
+    value: ${{ steps.scope.outputs.cycle_reference }}
+  dev_attribution:
+    value: ${{ steps.scope.outputs.dev_attribution }}
+  proof_kani:
+    value: ${{ steps.scope.outputs.proof_kani }}
+  proof_loom:
+    value: ${{ steps.scope.outputs.proof_loom }}
+  proof_output_guard:
+    value: ${{ steps.scope.outputs.proof_output_guard }}
+  proof_tlc_source_switch:
+    value: ${{ steps.scope.outputs.proof_tlc_source_switch }}
+  proof_tlc_manual_next:
+    value: ${{ steps.scope.outputs.proof_tlc_manual_next }}
+  proof_tlc_audition:
+    value: ${{ steps.scope.outputs.proof_tlc_audition }}
+  proof_tlc_transport_phase:
+    value: ${{ steps.scope.outputs.proof_tlc_transport_phase }}
+  proof_tlc_cache_lifecycle:
+    value: ${{ steps.scope.outputs.proof_tlc_cache_lifecycle }}
+  proofs:
+    value: ${{ steps.scope.outputs.proofs }}
+  sha:
+    value: ${{ steps.pins.outputs.sha }}
+  rust:
+    value: ${{ steps.pins.outputs.rust }}
+  node:
+    value: ${{ steps.pins.outputs.node }}
+  npm:
+    value: ${{ steps.pins.outputs.npm }}
+  dev_image_tag:
+    value: ${{ steps.pins.outputs.dev_image_tag }}
+  kani_image_tag:
+    value: ${{ steps.pins.outputs.kani_image_tag }}
+  playwright:
+    value: ${{ steps.pins.outputs.playwright }}
+runs:
+  using: composite
+  steps:
+    - name: Select checks from the changed files
+      id: scope
+      shell: bash
+      env:
+        BEFORE: ${{ github.event.before }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.."
+        ./scripts/ci-change-scope.sh
+    # build-and-test fails when the Docker image reports other versions than toolchain.versions.
+    - name: Read the pinned versions
+      id: pins
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.."
+        dev_tag=$(sha256sum Dockerfile | cut -c1-12)
+        kani_tag=$(sha256sum verification/Dockerfile | cut -c1-12)
+        pw_ver=$(sed -n 's/.*"@playwright\/test": *"[^0-9]*\([0-9.]*\)".*/\1/p' package.json | head -n 1)
+        test -n "$dev_tag"
+        test -n "$kani_tag"
+        test -n "$pw_ver"
+        {
+          echo "sha=$(tr -d '\r\n' < funkot-core.commit)"
+          grep -E '^(rust|node|npm)=[0-9.]+$' toolchain.versions
+          echo "dev_image_tag=$dev_tag"
+          echo "kani_image_tag=$kani_tag"
+          echo "playwright=$pw_ver"
+        } >> "$GITHUB_OUTPUT"

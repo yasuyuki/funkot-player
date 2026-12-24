@@ -72,7 +72,7 @@ python3 -B verification/check_transport_phase.py --output "$(mktemp -d)/transpor
 
 `--setup` downloads the pinned TLC 1.7.4 jar into `~/.cache/funkot-verification`.
 Pass `--jar` and `--java` when they live elsewhere. The run takes a few seconds.
-CI runs it in the `Source switch model` job and uploads `transport-phase-proof`.
+CI runs it in the `Playback models` job and uploads `transport-phase-proof`.
 
 Read `summary.json`:
 

@@ -132,7 +132,7 @@ classify() {
                 proof_loom=true ;;
             scripts/check-output-guard.sh)
                 proof_output_guard=true ;;
-            scripts/sync-core-mtimes.ps1)
+            scripts/sync_core_mtimes.py)
                 native=true ;;
             scripts/check-rust-toolchain.sh|scripts/ael.sh) ;;
             dev.sh|scripts/dev_source_guard.py|scripts/test-dev-source-attribution.py|scripts/check-funkot-core-commit.sh)

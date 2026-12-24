@@ -104,7 +104,7 @@ python3 -B verification/check_manual_next.py --output "$(mktemp -d)/manual-next-
 Pass `--jar` and `--java` when they live elsewhere. Each rule explores the
 whole graph (about 1.8 million distinct states, seconds with 8 workers); the
 variants stop at their counterexample. CI runs it in the
-`Source switch model` job and uploads `manual-next-proof`.
+`Playback models` job and uploads `manual-next-proof`.
 
 Read `summary.json`:
 

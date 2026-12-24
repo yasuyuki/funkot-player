@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+# Reading the core must not touch its index: Cargo would rebuild the core.
+export GIT_OPTIONAL_LOCKS=0
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 pin_file="$root/funkot-core.commit"
