@@ -9245,7 +9245,7 @@ fn platform_dirs(app: &tauri::AppHandle) -> Result<AppDirs, String> {
     })
 }
 
-// `cargo test --examples` would also build this library without its tests, for nothing.
+// The example's tests run with the library's, so they do not need a second test binary.
 #[cfg(test)]
 #[allow(dead_code, clippy::duplicate_mod)]
 #[path = "../examples/diagnostic_cycle_reference.rs"]

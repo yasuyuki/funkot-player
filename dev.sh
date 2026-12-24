@@ -143,6 +143,8 @@ if [ "${GUI:-0}" = 1 ]; then
         -e RUST_LOG=${RUST_LOG:-info}"
 fi
 
+# Keep the Android release library without cross-crate LTO, as it shipped before. Cargo
+# would apply the profile's LTO now that the library has no rlib.
 # shellcheck disable=SC2086
 exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
     -v "$PWD":"$PLAYER_MOUNT" \
@@ -155,6 +157,7 @@ exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
     -v "$FUNKOT_CARGO_TARGET":"$STORE_MOUNT" \
     -e CARGO_TARGET_DIR="$STORE_MOUNT" \
     -e CARGO_TERM_COLOR=never \
+    -e CARGO_PROFILE_RELEASE_LTO=false \
     -e GIT_CONFIG_COUNT=1 \
     -e GIT_CONFIG_KEY_0=safe.directory \
     -e GIT_CONFIG_VALUE_0="$CORE_MOUNT" \

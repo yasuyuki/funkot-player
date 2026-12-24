@@ -89,7 +89,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: funkot-player/src-tauri
-          prefix-key: v1-rust
+          prefix-key: v2-rust
           shared-key: windows-release
           add-job-id-key: false
           key: ${{ steps.core.outputs.sha }}

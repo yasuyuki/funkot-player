@@ -824,7 +824,7 @@ jobs:
         if: env.BUILD == 'true'
         with:
           workspaces: funkot-player/src-tauri
-          prefix-key: v1-rust
+          prefix-key: v2-rust
           shared-key: windows-release
           add-job-id-key: false
           key: ${{ needs.core-pin.outputs.sha }}

@@ -5,9 +5,17 @@ edition = "2021"
 license = "MIT"
 description = "Auto-DJ music player for Funkot, built on funkot-core"
 
+# The library is for Android (cdylib) and iOS (staticlib). Without an rlib the desktop binary
+# cannot link it, so `cargo build --bins` does not compile it; src/main.rs includes its source.
 [lib]
 name = "funkot_player_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["staticlib", "cdylib"]
+
+# The library target runs the tests.
+[[bin]]
+name = "funkot-player"
+path = "src/main.rs"
+test = false
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
