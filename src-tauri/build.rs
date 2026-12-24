@@ -98,7 +98,10 @@ fn emit_funkot_build_env() {
     }
 
     let git_sha = git_sha.unwrap_or_else(|| "unknown".to_string());
+    // `git status` would otherwise refresh the index, which changes `.git` after this script
+    // ran and makes the next build compile funkot-core and this crate again.
     let core_dirty = Command::new("git")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .args([
             "-C",
             autodj_dir

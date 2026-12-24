@@ -832,7 +832,7 @@ mod tests {
             let mut buffer = vec![0.0; 65_536 * 2];
             fade.render(&mut buffer, false, |out| {
                 let mut count = 0;
-                for frame in out.chunks_exact_mut(2) {
+                for frame in out.as_chunks_mut::<2>().0 {
                     if engine.render(frame) == 0 {
                         break;
                     }

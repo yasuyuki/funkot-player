@@ -2,6 +2,11 @@ mod audio_metadata;
 mod audio_power;
 #[cfg(any(target_os = "windows", test))]
 mod current_track_http;
+// `cargo test --examples` would also build this library without its tests, for nothing.
+#[cfg(test)]
+#[allow(dead_code, clippy::duplicate_mod)]
+#[path = "../examples/diagnostic_cycle_reference.rs"]
+mod diagnostic_cycle_reference;
 mod engine_observation;
 #[cfg(test)]
 mod library_scan_tests;
