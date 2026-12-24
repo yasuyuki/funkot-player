@@ -9,6 +9,18 @@ inputs:
   rust:
     description: Rust version to install; empty for none
     default: ''
+  core-sha:
+    description: funkot-core commit used to key the Cargo cache
+    default: ''
+  shell-tree:
+    description: Git tree hash of shell/; defaults to HEAD:shell when rust-cache-key is set
+    default: ''
+  rust-cache-prefix:
+    description: Swatinem/rust-cache prefix-key
+    default: ''
+  rust-cache-key:
+    description: Swatinem/rust-cache shared-key; empty skips Cargo cache and LLVM setup
+    default: ''
 runs:
   using: composite
   steps:
@@ -98,3 +110,44 @@ runs:
       with:
         path: ${{ runner.temp }}\npm-cache
         key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+    # rust-cache saves again only when a file it hashes changes. This file makes a new core
+    # commit or shell one of those changes; Cargo sees an empty configuration.
+    - name: Tie the Cargo output cache to the core and shell
+      if: inputs.rust != '' && inputs.rust-cache-key != ''
+      shell: bash
+      env:
+        CORE_SHA: ${{ inputs.core-sha }}
+        SHELL_TREE: ${{ inputs.shell-tree }}
+      run: |
+        mkdir -p .cargo
+        shell_tree="${SHELL_TREE:-$(git -C funkot-player rev-parse HEAD:shell)}"
+        echo "# ${CORE_SHA} ${shell_tree}" > .cargo/config.toml
+    - name: Rust cache
+      if: inputs.rust != '' && inputs.rust-cache-key != ''
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: funkot-player/src-tauri
+        prefix-key: ${{ inputs.rust-cache-prefix }}
+        shared-key: ${{ inputs.rust-cache-key }}
+        add-job-id-key: false
+        cache-all-crates: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+        cache-on-failure: false
+    - name: Keep the built core and shell
+      if: inputs.rust != '' && inputs.rust-cache-key != ''
+      working-directory: funkot-player
+      shell: pwsh
+      run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
+    - name: Ensure LLVM for bindgen
+      if: inputs.rust != '' && inputs.rust-cache-key != ''
+      shell: pwsh
+      run: |
+        $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+        if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+          choco install llvm -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
+            throw "libclang.dll not found at $env:LIBCLANG_PATH"
+          }
+        }
+        "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append

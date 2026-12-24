@@ -5709,25 +5709,6 @@ fn prepared_automatic_next(fixture: &Fixture) -> (ManagedSource, crate::Playback
     (source, player, automatic)
 }
 
-fn append_manual(fixture: &Fixture, player: &crate::Playback, path: &Path) {
-    let request = fixture.request(
-        "add-manual",
-        Action::Append {
-            tracks: vec![TrackTarget {
-                path: path.to_string_lossy().into(),
-                expected_hash: None,
-            }],
-            mode: "single".into(),
-        },
-    );
-    assert_eq!(
-        command_with(&fixture.service, request, Some(player))
-            .unwrap()
-            .added,
-        1
-    );
-}
-
 #[test]
 fn a_manual_addition_replaces_a_prepared_automatic_next() {
     if isolated_source_fixture(
@@ -5747,7 +5728,7 @@ fn a_manual_addition_replaces_a_prepared_automatic_next() {
     let fixture = Fixture::new();
     let (_source, player, _) = prepared_automatic_next(&fixture);
     let manual = fixture.file("manual.wav");
-    append_manual(&fixture, &player, &manual);
+    append_to_playlist(&fixture, &player, "add-manual", &manual);
     assert_eq!(wait_for_live_future_claim(&fixture.service).2.path, manual);
 }
 
@@ -5767,7 +5748,7 @@ fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards()
     let (_source, player, automatic) = prepared_automatic_next(&fixture);
     let manual = fixture.file("manual.wav");
     crate::AUDITIONING.store(true, std::sync::atomic::Ordering::Relaxed);
-    append_manual(&fixture, &player, &manual);
+    append_to_playlist(&fixture, &player, "add-manual", &manual);
     retry_manual_priority(&fixture.service, Some(&player));
     assert_eq!(
         wait_for_live_future_claim(&fixture.service).2.path,

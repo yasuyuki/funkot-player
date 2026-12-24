@@ -323,71 +323,41 @@ fn platform_dirs() -> Result<AppDirs, String> {
         return Ok(cached.clone());
     }
 
-    use jni::objects::{JObject, JString};
-    use jni::{Env, JavaVM};
-
-    fn absolute_path<'j>(env: &mut Env<'j>, file: &JObject<'j>) -> jni::errors::Result<String> {
-        let obj = env
+    let (music, files): (String, String) = android_with_context(|env, context| {
+        let music_kind = env
+            .get_static_field(
+                jni::jni_str!("android/os/Environment"),
+                jni::jni_str!("DIRECTORY_MUSIC"),
+                jni::jni_sig!("Ljava/lang/String;"),
+            )?
+            .l()?;
+        let music_file = env
             .call_method(
-                file,
-                jni::jni_str!("getAbsolutePath"),
-                jni::jni_sig!("()Ljava/lang/String;"),
+                context,
+                jni::jni_str!("getExternalFilesDir"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/io/File;"),
+                &[(&music_kind).into()],
+            )?
+            .l()?;
+        if music_file.is_null() {
+            return Err(jni::errors::Error::NullPtr("getExternalFilesDir"));
+        }
+
+        let files_file = env
+            .call_method(
+                context,
+                jni::jni_str!("getFilesDir"),
+                jni::jni_sig!("()Ljava/io/File;"),
                 &[],
             )?
             .l()?;
-        // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
-        let s = unsafe { JString::from_raw(env, obj.into_raw()) };
-        let path = String::from(s.mutf8_chars(env)?);
-        Ok(path)
-    }
 
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context() as jni::sys::jobject;
-
-    let (music, files): (String, String) = vm
-        .attach_current_thread(
-            |env: &mut Env<'_>| -> jni::errors::Result<(String, String)> {
-                // SAFETY: tao keeps this Application in a static global reference, valid on
-                // every thread, and dropping a JObject does not delete the reference.
-                let context = unsafe { JObject::from_raw(env, raw_context) };
-
-                let music_kind = env
-                    .get_static_field(
-                        jni::jni_str!("android/os/Environment"),
-                        jni::jni_str!("DIRECTORY_MUSIC"),
-                        jni::jni_sig!("Ljava/lang/String;"),
-                    )?
-                    .l()?;
-                let music_file = env
-                    .call_method(
-                        &context,
-                        jni::jni_str!("getExternalFilesDir"),
-                        jni::jni_sig!("(Ljava/lang/String;)Ljava/io/File;"),
-                        &[(&music_kind).into()],
-                    )?
-                    .l()?;
-                if music_file.is_null() {
-                    return Err(jni::errors::Error::NullPtr("getExternalFilesDir"));
-                }
-
-                let files_file = env
-                    .call_method(
-                        &context,
-                        jni::jni_str!("getFilesDir"),
-                        jni::jni_sig!("()Ljava/io/File;"),
-                        &[],
-                    )?
-                    .l()?;
-
-                Ok((
-                    absolute_path(env, &music_file)?,
-                    absolute_path(env, &files_file)?,
-                ))
-            },
-        )
-        .map_err(|e: jni::errors::Error| format!("cannot resolve Android app dirs: {e}"))?;
+        Ok((
+            android_file_path(env, &music_file)?,
+            android_file_path(env, &files_file)?,
+        ))
+    })
+    .map_err(|e: jni::errors::Error| format!("cannot resolve Android app dirs: {e}"))?;
 
     let data = PathBuf::from(&files);
     let cache = data.join("funkot-cache");
@@ -802,8 +772,8 @@ struct SetMusicDirResult {
 /// layer takes the string rather than holding a second, unreachable copy of
 /// it per language.
 ///
-/// Always `async`: `FileDialog::pick_folder` blocks, so it must never run
-/// on the main thread.
+/// Runs on a worker thread (`commands!`): `FileDialog::pick_folder` blocks,
+/// so it must never run on the main thread.
 #[tauri::command]
 fn set_music_dir(
     app: tauri::AppHandle,
@@ -8586,21 +8556,68 @@ fn spawn_analysis_worker(
 /// notification. Failure here must not be fatal: playback continues either
 /// way, just without a notification.
 #[cfg(target_os = "android")]
-fn service_call(method: &str) {
-    use jni::objects::{JClassLoader, JObject};
-    use jni::refs::LoaderContext;
-    use jni::strings::JNIString;
-    use jni::{errors::Result as JResult, Env, JavaVM};
-
+fn android_with_context<T>(
+    f: impl for<'j> FnOnce(&mut jni::Env<'j>, &jni::objects::JObject<'j>) -> jni::errors::Result<T>,
+) -> jni::errors::Result<T> {
     let ctx = ndk_context::android_context();
     // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
     let raw_context = ctx.context() as jni::sys::jobject;
-
-    let result: JResult<()> = vm.attach_current_thread(|env: &mut Env<'_>| {
+    vm.attach_current_thread(|env| {
         // SAFETY: tao keeps this Application in a static global reference, valid on
         // every thread, and dropping a JObject does not delete the reference.
-        let context = unsafe { JObject::from_raw(env, raw_context) };
+        let context = unsafe { jni::objects::JObject::from_raw(env, raw_context) };
+        f(env, &context)
+    })
+}
+
+#[cfg(target_os = "android")]
+fn android_app_loader<'j>(
+    env: &mut jni::Env<'j>,
+    context: &jni::objects::JObject<'_>,
+) -> jni::errors::Result<jni::objects::JClassLoader<'j>> {
+    let loader = env
+        .call_method(
+            context,
+            jni::jni_str!("getClassLoader"),
+            jni::jni_sig!("()Ljava/lang/ClassLoader;"),
+            &[],
+        )?
+        .l()?;
+    env.cast_local::<jni::objects::JClassLoader>(loader)
+}
+
+#[cfg(target_os = "android")]
+fn android_jstring(
+    env: &mut jni::Env<'_>,
+    obj: jni::objects::JObject<'_>,
+) -> jni::errors::Result<String> {
+    let s = env.cast_local::<jni::objects::JString>(obj)?;
+    Ok(String::from(s.mutf8_chars(env)?))
+}
+
+#[cfg(target_os = "android")]
+fn android_file_path(
+    env: &mut jni::Env<'_>,
+    file: &jni::objects::JObject<'_>,
+) -> jni::errors::Result<String> {
+    let obj = env
+        .call_method(
+            file,
+            jni::jni_str!("getAbsolutePath"),
+            jni::jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )?
+        .l()?;
+    android_jstring(env, obj)
+}
+
+#[cfg(target_os = "android")]
+fn service_call(method: &str) {
+    use jni::refs::LoaderContext;
+    use jni::strings::JNIString;
+
+    let result = android_with_context(|env, context| {
         // `env.find_class` walks the calling thread's classloader, and this
         // command runs on Tauri's blocking-task thread pool (`start` is an
         // `on_worker_thread` command), not the JVM's main thread that
@@ -8615,15 +8632,7 @@ fn service_call(method: &str) {
         // the context object for its *class* and then that class's loader gives
         // the loader of `android.app.Application` — a framework class, so that
         // is the boot classloader, which cannot see app classes either.
-        let loader = env
-            .call_method(
-                &context,
-                jni::jni_str!("getClassLoader"),
-                jni::jni_sig!("()Ljava/lang/ClassLoader;"),
-                &[],
-            )?
-            .l()?;
-        let loader = env.cast_local::<JClassLoader>(loader)?;
+        let loader = android_app_loader(env, context)?;
         let class = LoaderContext::Loader(&loader).load_class(
             env,
             jni::jni_str!("jp.hatsuboshi.funkotplayer.PlaybackService"),
@@ -8633,7 +8642,7 @@ fn service_call(method: &str) {
             &class,
             JNIString::new(method),
             jni::jni_sig!("(Landroid/content/Context;)V"),
-            &[(&context).into()],
+            &[context.into()],
         )?;
         Ok(())
     });
@@ -8658,14 +8667,7 @@ fn service_sync_state() {
 
 #[cfg(target_os = "android")]
 fn android_device_model() -> String {
-    use jni::objects::JString;
-    use jni::{Env, JavaVM};
-
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-
-    vm.attach_current_thread(|env: &mut Env<'_>| -> jni::errors::Result<String> {
+    android_with_context(|env, _context| {
         let model_obj = env
             .get_static_field(
                 jni::jni_str!("android/os/Build"),
@@ -8676,82 +8678,38 @@ fn android_device_model() -> String {
         if model_obj.is_null() {
             return Err(jni::errors::Error::NullPtr("Build.MODEL"));
         }
-        // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
-        let s = unsafe { JString::from_raw(env, model_obj.into_raw()) };
-        let model = String::from(s.mutf8_chars(env)?);
-        Ok(model)
+        android_jstring(env, model_obj)
     })
     .unwrap_or_else(|_| "android".into())
 }
 
 #[cfg(target_os = "android")]
 fn android_cache_dir() -> Result<PathBuf, String> {
-    use jni::objects::{JObject, JString};
-    use jni::{Env, JavaVM};
-
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context() as jni::sys::jobject;
-
-    let path: String = vm
-        .attach_current_thread(|env: &mut Env<'_>| -> jni::errors::Result<String> {
-            // SAFETY: tao keeps this Application in a static global reference, valid on
-            // every thread, and dropping a JObject does not delete the reference.
-            let context = unsafe { JObject::from_raw(env, raw_context) };
-            let cache_file = env
-                .call_method(
-                    &context,
-                    jni::jni_str!("getCacheDir"),
-                    jni::jni_sig!("()Ljava/io/File;"),
-                    &[],
-                )?
-                .l()?;
-            if cache_file.is_null() {
-                return Err(jni::errors::Error::NullPtr("getCacheDir"));
-            }
-            let obj = env
-                .call_method(
-                    &cache_file,
-                    jni::jni_str!("getAbsolutePath"),
-                    jni::jni_sig!("()Ljava/lang/String;"),
-                    &[],
-                )?
-                .l()?;
-            // SAFETY: a String local reference of this frame; into_raw gave up its only owner.
-            let s = unsafe { JString::from_raw(env, obj.into_raw()) };
-            let path = String::from(s.mutf8_chars(env)?);
-            Ok(path)
-        })
-        .map_err(|e: jni::errors::Error| format!("cannot resolve getCacheDir: {e}"))?;
+    let path: String = android_with_context(|env, context| {
+        let cache_file = env
+            .call_method(
+                context,
+                jni::jni_str!("getCacheDir"),
+                jni::jni_sig!("()Ljava/io/File;"),
+                &[],
+            )?
+            .l()?;
+        if cache_file.is_null() {
+            return Err(jni::errors::Error::NullPtr("getCacheDir"));
+        }
+        android_file_path(env, &cache_file)
+    })
+    .map_err(|e: jni::errors::Error| format!("cannot resolve getCacheDir: {e}"))?;
     Ok(PathBuf::from(path))
 }
 
 #[cfg(target_os = "android")]
 fn feedback_share(absolute_path: &str, title: &str) -> Result<(), String> {
-    use jni::objects::{JClassLoader, JObject};
     use jni::refs::LoaderContext;
     use jni::strings::JNIString;
-    use jni::{errors::Result as JResult, Env, JavaVM};
 
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context() as jni::sys::jobject;
-
-    let result: JResult<()> = vm.attach_current_thread(|env: &mut Env<'_>| {
-        // SAFETY: tao keeps this Application in a static global reference, valid on
-        // every thread, and dropping a JObject does not delete the reference.
-        let context = unsafe { JObject::from_raw(env, raw_context) };
-        let loader = env
-            .call_method(
-                &context,
-                jni::jni_str!("getClassLoader"),
-                jni::jni_sig!("()Ljava/lang/ClassLoader;"),
-                &[],
-            )?
-            .l()?;
-        let loader = env.cast_local::<JClassLoader>(loader)?;
+    android_with_context(|env, context| {
+        let loader = android_app_loader(env, context)?;
         let class = LoaderContext::Loader(&loader).load_class(
             env,
             jni::jni_str!("jp.hatsuboshi.funkotplayer.FeedbackShare"),
@@ -8763,38 +8721,20 @@ fn feedback_share(absolute_path: &str, title: &str) -> Result<(), String> {
             &class,
             JNIString::new("shareFrom"),
             jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-            &[(&context).into(), (&path).into(), (&title).into()],
+            &[context.into(), (&path).into(), (&title).into()],
         )?;
         Ok(())
-    });
-    result.map_err(|e| format!("FeedbackShare.shareFrom: {e}"))
+    })
+    .map_err(|e| format!("FeedbackShare.shareFrom: {e}"))
 }
 
 #[cfg(target_os = "android")]
 fn android_import_has_in_flight() -> Result<bool, String> {
-    use jni::objects::{JClassLoader, JObject};
     use jni::refs::LoaderContext;
     use jni::strings::JNIString;
-    use jni::{errors::Result as JResult, Env, JavaVM};
 
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context() as jni::sys::jobject;
-
-    let result: JResult<bool> = vm.attach_current_thread(|env: &mut Env<'_>| {
-        // SAFETY: tao keeps this Application in a static global reference, valid on
-        // every thread, and dropping a JObject does not delete the reference.
-        let context = unsafe { JObject::from_raw(env, raw_context) };
-        let loader = env
-            .call_method(
-                &context,
-                jni::jni_str!("getClassLoader"),
-                jni::jni_sig!("()Ljava/lang/ClassLoader;"),
-                &[],
-            )?
-            .l()?;
-        let loader = env.cast_local::<JClassLoader>(loader)?;
+    android_with_context(|env, context| {
+        let loader = android_app_loader(env, context)?;
         let class = LoaderContext::Loader(&loader).load_class(
             env,
             jni::jni_str!("jp.hatsuboshi.funkotplayer.Import"),
@@ -8807,35 +8747,17 @@ fn android_import_has_in_flight() -> Result<bool, String> {
             &[],
         )?
         .z()
-    });
-    result.map_err(|e| format!("Import.hasInFlight: {e}"))
+    })
+    .map_err(|e| format!("Import.hasInFlight: {e}"))
 }
 
 #[cfg(target_os = "android")]
 fn android_import_take_failed() -> Result<u32, String> {
-    use jni::objects::{JClassLoader, JObject};
     use jni::refs::LoaderContext;
     use jni::strings::JNIString;
-    use jni::{errors::Result as JResult, Env, JavaVM};
 
-    let ctx = ndk_context::android_context();
-    // SAFETY: android_context panics unless tao has stored the JavaVM, which lives as long as the process.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context() as jni::sys::jobject;
-
-    let result: JResult<i32> = vm.attach_current_thread(|env: &mut Env<'_>| {
-        // SAFETY: tao keeps this Application in a static global reference, valid on
-        // every thread, and dropping a JObject does not delete the reference.
-        let context = unsafe { JObject::from_raw(env, raw_context) };
-        let loader = env
-            .call_method(
-                &context,
-                jni::jni_str!("getClassLoader"),
-                jni::jni_sig!("()Ljava/lang/ClassLoader;"),
-                &[],
-            )?
-            .l()?;
-        let loader = env.cast_local::<JClassLoader>(loader)?;
+    let result: jni::errors::Result<i32> = android_with_context(|env, context| {
+        let loader = android_app_loader(env, context)?;
         let class = LoaderContext::Loader(&loader).load_class(
             env,
             jni::jni_str!("jp.hatsuboshi.funkotplayer.Import"),
@@ -9098,7 +9020,7 @@ mod desktop_window_default_tests {
 macro_rules! commands {
     (on_receiving_thread: [$($here:ident),* $(,)?], on_worker_thread: [$($worker:ident),* $(,)?] $(,)?) => {
         |invoke: tauri::ipc::Invoke| {
-            if ![$(stringify!($worker)),*].contains(&invoke.message.command()) {
+            if !matches!(invoke.message.command(), $(stringify!($worker)) | *) {
                 let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![$($here),*];
                 return handler(invoke);
             }

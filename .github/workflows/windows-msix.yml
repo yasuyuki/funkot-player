@@ -43,42 +43,12 @@ jobs:
           node: ${{ steps.core.outputs.node }}
           npm: ${{ steps.core.outputs.npm }}
           rust: ${{ steps.core.outputs.rust }}
+          core-sha: ${{ steps.core.outputs.sha }}
+          rust-cache-prefix: v4-rust
+          rust-cache-key: windows-release
 
       - name: Assert pinned toolchain versions
         run: ./scripts/assert-toolchain-versions.ps1
-
-      # rust-cache saves again only when a file it hashes changes. This file makes a new
-      # core commit or shell one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core and shell
-        working-directory: .
-        shell: bash
-        run: mkdir -p .cargo && echo "# ${{ steps.core.outputs.sha }} $(git -C funkot-player rev-parse HEAD:shell)" > .cargo/config.toml
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: funkot-player/src-tauri
-          prefix-key: v4-rust
-          shared-key: windows-release
-          add-job-id-key: false
-          cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: false
-
-      - name: Keep the built core and shell
-        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
-
-      - name: Ensure LLVM for bindgen
-        run: |
-          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-            choco install llvm -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-              throw "libclang.dll not found at $env:LIBCLANG_PATH"
-            }
-          }
-          "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build and pack unsigned MSIX
         env:

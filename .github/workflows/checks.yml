@@ -266,20 +266,14 @@ jobs:
         uses: ./.github/actions/change-scope
       - name: Prepare fixed verifier (GHCR cache)
         if: steps.scope.outputs.proof_kani == 'true'
-        run: |
-          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          img="ghcr.io/$repo/kani:${{ steps.scope.outputs.kani_image_tag }}"
-          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
-             && docker pull "$img"; then
-            docker tag "$img" funkot-player-kani:0.68.0
-          else
-            docker build -t funkot-player-kani:0.68.0 -f verification/Dockerfile verification
-            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-              docker tag funkot-player-kani:0.68.0 "$img"
-              docker push "$img" || docker pull "$img"
-            fi
-          fi
+        uses: ./.github/actions/docker-image
+        with:
+          image: kani
+          tag: ${{ steps.scope.outputs.kani_image_tag }}
+          local-tag: funkot-player-kani:0.68.0
+          dockerfile: verification/Dockerfile
+          context: verification
+          token: ${{ github.token }}
       - name: Verify production occurrence progress
         if: steps.scope.outputs.proof_kani == 'true'
         run: ./scripts/check-playlist-progress.sh "$RUNNER_TEMP/playlist-proof"
@@ -306,20 +300,14 @@ jobs:
         uses: ./.github/actions/change-scope
       - name: Prepare fixed verifier (GHCR cache)
         if: steps.scope.outputs.proof_loom == 'true'
-        run: |
-          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          img="ghcr.io/$repo/kani:${{ steps.scope.outputs.kani_image_tag }}"
-          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
-             && docker pull "$img"; then
-            docker tag "$img" funkot-player-kani:0.68.0
-          else
-            docker build -t funkot-player-kani:0.68.0 -f verification/Dockerfile verification
-            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-              docker tag funkot-player-kani:0.68.0 "$img"
-              docker push "$img" || docker pull "$img"
-            fi
-          fi
+        uses: ./.github/actions/docker-image
+        with:
+          image: kani
+          tag: ${{ steps.scope.outputs.kani_image_tag }}
+          local-tag: funkot-player-kani:0.68.0
+          dockerfile: verification/Dockerfile
+          context: verification
+          token: ${{ github.token }}
       - name: Verify engine snapshot coherence
         if: steps.scope.outputs.proof_loom == 'true'
         run: ./scripts/check-engine-snapshot.sh "$RUNNER_TEMP/engine-snapshot-proof"
@@ -412,20 +400,14 @@ jobs:
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Prepare desktop Docker image (GHCR cache)
         if: steps.scope.outputs.native == 'true'
-        run: |
-          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          img="ghcr.io/$repo/dev-desktop:${{ steps.scope.outputs.dev_image_tag }}"
-          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
-             && docker pull "$img"; then
-            docker tag "$img" funkot-player-dev
-          else
-            docker build --target desktop -t funkot-player-dev funkot-player
-            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-              docker tag funkot-player-dev "$img"
-              docker push "$img"
-            fi
-          fi
+        uses: ./funkot-player/.github/actions/docker-image
+        with:
+          image: dev-desktop
+          tag: ${{ steps.scope.outputs.dev_image_tag }}
+          local-tag: funkot-player-dev
+          target: desktop
+          context: funkot-player
+          token: ${{ github.token }}
       - name: Check the Windows jobs use the Docker toolchain
         if: steps.scope.outputs.native == 'true'
         working-directory: funkot-player
@@ -467,20 +449,14 @@ jobs:
           path: funkot-autodj-for-ui
       - name: Prepare desktop Docker image (GHCR cache)
         if: steps.scope.outputs.native == 'true'
-        run: |
-          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          img="ghcr.io/$repo/dev-desktop:${{ steps.scope.outputs.dev_image_tag }}"
-          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
-             && docker pull "$img"; then
-            docker tag "$img" funkot-player-dev
-          else
-            docker build --target desktop -t funkot-player-dev funkot-player
-            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-              docker tag funkot-player-dev "$img"
-              docker push "$img"
-            fi
-          fi
+        uses: ./funkot-player/.github/actions/docker-image
+        with:
+          image: dev-desktop
+          tag: ${{ steps.scope.outputs.dev_image_tag }}
+          local-tag: funkot-player-dev
+          target: desktop
+          context: funkot-player
+          token: ${{ github.token }}
       - name: Restore the Cargo output
         id: cargo-target
         if: steps.scope.outputs.native == 'true'
@@ -574,20 +550,13 @@ jobs:
           path: funkot-autodj-for-ui
       - name: Prepare Android Docker image (GHCR cache)
         if: steps.scope.outputs.native == 'true'
-        run: |
-          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
-          img="ghcr.io/$repo/dev:${{ steps.scope.outputs.dev_image_tag }}"
-          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
-             && docker pull "$img"; then
-            docker tag "$img" funkot-player-dev
-          else
-            docker build -t funkot-player-dev funkot-player
-            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-              docker tag funkot-player-dev "$img"
-              docker push "$img"
-            fi
-          fi
+        uses: ./funkot-player/.github/actions/docker-image
+        with:
+          image: dev
+          tag: ${{ steps.scope.outputs.dev_image_tag }}
+          local-tag: funkot-player-dev
+          context: funkot-player
+          token: ${{ github.token }}
       - name: Restore the Cargo output
         id: cargo-target
         if: steps.scope.outputs.native == 'true'
@@ -658,39 +627,11 @@ jobs:
         with:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
-          rust: ${{ steps.scope.outputs.rust }}
-      # rust-cache saves again only when a file it hashes changes. This file makes a new core
-      # commit or shell one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core and shell
-        if: steps.scope.outputs.native == 'true'
-        working-directory: .
-        shell: bash
-        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }} ${{ steps.scope.outputs.shell }}' > .cargo/config.toml
-      - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.native == 'true'
-        with:
-          workspaces: funkot-player/src-tauri
-          prefix-key: v1-rust
-          shared-key: windows-test
-          add-job-id-key: false
-          cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Keep the built core and shell
-        if: steps.scope.outputs.native == 'true'
-        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
-      - name: Ensure LLVM for bindgen
-        if: steps.scope.outputs.native == 'true'
-        shell: pwsh
-        run: |
-          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-            choco install llvm -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-              throw "libclang.dll not found at $env:LIBCLANG_PATH"
-            }
-          }
-          "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
+          rust: ${{ steps.scope.outputs.native == 'true' && steps.scope.outputs.rust || '' }}
+          core-sha: ${{ steps.scope.outputs.sha }}
+          shell-tree: ${{ steps.scope.outputs.shell }}
+          rust-cache-prefix: v1-rust
+          rust-cache-key: windows-test
       - name: Verify the official core selection
         if: steps.scope.outputs.build == 'true'
         shell: bash
@@ -806,38 +747,10 @@ jobs:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
           rust: ${{ steps.scope.outputs.rust }}
-      # rust-cache saves again only when a file it hashes changes. This file makes a new core
-      # commit or shell one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core and shell
-        if: steps.scope.outputs.build == 'true'
-        working-directory: .
-        shell: bash
-        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }} ${{ steps.scope.outputs.shell }}' > .cargo/config.toml
-      - uses: Swatinem/rust-cache@v2
-        if: steps.scope.outputs.build == 'true'
-        with:
-          workspaces: funkot-player/src-tauri
-          prefix-key: v4-rust
-          shared-key: windows-release
-          add-job-id-key: false
-          cache-all-crates: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Keep the built core and shell
-        if: steps.scope.outputs.build == 'true'
-        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
-      - name: Ensure LLVM for bindgen
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        run: |
-          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-          if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-            choco install llvm -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if (-not (Test-Path -LiteralPath (Join-Path $env:LIBCLANG_PATH 'libclang.dll'))) {
-              throw "libclang.dll not found at $env:LIBCLANG_PATH"
-            }
-          }
-          "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
+          core-sha: ${{ steps.scope.outputs.sha }}
+          shell-tree: ${{ steps.scope.outputs.shell }}
+          rust-cache-prefix: v4-rust
+          rust-cache-key: windows-release
       - name: Build the app that ships
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
