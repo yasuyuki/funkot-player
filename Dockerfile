@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libclang-dev \
     pkg-config \
     libasound2-dev \
-    nodejs npm python3 \
+    python3 \
     curl unzip ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -32,6 +32,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # zenity. The portal is not in this container; without zenity the
     # dialog never appears and the UI only toasts 「変更しませんでした」.
     zenity \
+    # Playwright's Chromium (npm run ui:capture) loads NSS.
+    libnss3 \
     fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
@@ -46,6 +48,17 @@ ENV MAGICK_CONFIGURE_PATH=/etc/imagemagick-permissive
 # ALSA has no default device here, and cpal asks for "default". Without this the
 # desktop build fails to open a stream instead of reaching PulseAudio.
 RUN printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > /etc/asound.conf
+
+# Debian stable's Node stays on an ended major. Keep toolchain.versions equal;
+# npm is the one in this archive.
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
+RUN curl -fsSL -o /tmp/node.tar.gz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude='*.md' --exclude=LICENSE \
+ && rm /tmp/node.tar.gz
 
 WORKDIR /work/funkot-player
 
