@@ -1765,10 +1765,6 @@ impl RenderState {
     }
 }
 
-static NAV_REQUESTED_MS: AtomicU64 = AtomicU64::new(0);
-
-const NAV_MARK_TTL: Duration = Duration::from_secs(10);
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1926,7 +1922,6 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
         MANUAL_NEXT_PENDING.store(false, Ordering::Release);
         return Ok(false);
     }
-    NAV_REQUESTED_MS.store(now_ms(), Ordering::Relaxed);
     MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
     match playback.nav_tx.try_send(NavAction::TransitionToNext) {
         Ok(()) => {
@@ -1935,7 +1930,6 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
         }
         Err(error) => {
             MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
-            NAV_REQUESTED_MS.store(0, Ordering::Relaxed);
             match error {
                 TrySendError::Full(_) => Ok(false),
                 TrySendError::Disconnected(_) => {
@@ -1947,11 +1941,13 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
     }
 }
 
-fn nav_origin(marked_ms: u64, now_ms: u64) -> Origin {
-    if marked_ms != 0 && now_ms.saturating_sub(marked_ms) <= NAV_MARK_TTL.as_millis() as u64 {
-        Origin::Manual
-    } else {
-        Origin::Automatic
+/// The request that started a transition decides its origin, however long the
+/// engine took to carry it out (#171).
+fn transition_origin(audition: bool, navigation: Option<NavAction>) -> Origin {
+    match navigation {
+        _ if audition => Origin::Audition,
+        Some(_) => Origin::Manual,
+        None => Origin::Automatic,
     }
 }
 
@@ -1964,24 +1960,8 @@ fn origin_label(origin: Origin) -> &'static str {
 }
 
 #[cfg(test)]
-mod nav_origin_tests {
+mod manual_next_state_tests {
     use super::*;
-
-    #[test]
-    fn no_mark_is_automatic() {
-        assert_eq!(nav_origin(0, 1_000), Origin::Automatic);
-    }
-
-    #[test]
-    fn a_mark_within_the_ttl_is_manual() {
-        assert_eq!(nav_origin(1_000, 6_000), Origin::Manual);
-    }
-
-    #[test]
-    fn a_mark_past_the_ttl_is_automatic() {
-        let ttl_ms = NAV_MARK_TTL.as_millis() as u64;
-        assert_eq!(nav_origin(1_000, 1_000 + ttl_ms + 1), Origin::Automatic);
-    }
 
     #[test]
     fn current_index_releases_next_without_a_transition_event() {
@@ -1991,24 +1971,11 @@ mod nav_origin_tests {
     }
 
     #[test]
-    fn analysis_yields_for_a_sent_next_even_after_attribution_mark_expires() {
-        let ttl_ms = NAV_MARK_TTL.as_millis() as u64;
-        assert_eq!(nav_origin(1_000, 1_000 + ttl_ms + 1), Origin::Automatic);
+    fn analysis_yields_for_a_pending_or_sent_next() {
         assert!(manual_next_owns_analysis(false, true));
         assert!(manual_next_owns_analysis(true, false));
         assert!(!manual_next_owns_analysis(false, false));
     }
-
-    #[test]
-    fn a_mark_exactly_at_the_ttl_boundary_is_still_manual() {
-        let ttl_ms = NAV_MARK_TTL.as_millis() as u64;
-        assert_eq!(nav_origin(1_000, 1_000 + ttl_ms), Origin::Manual);
-    }
-}
-
-fn resolve_nav_origin() -> Origin {
-    let marked = NAV_REQUESTED_MS.swap(0, Ordering::Relaxed);
-    nav_origin(marked, now_ms())
 }
 
 fn file_name_str(path: &Path) -> String {
@@ -2351,14 +2318,11 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                         from,
                         to,
                         entry_frame_out,
+                        navigation,
                     },
                 audition,
             } => {
-                let origin = if audition {
-                    Origin::Audition
-                } else {
-                    resolve_nav_origin()
-                };
+                let origin = transition_origin(audition, navigation);
                 let at_frames = MAIN_FRAMES.load(Ordering::Relaxed);
                 if origin == Origin::Manual {
                     if let Some(playback) = PLAYBACK.get() {
@@ -4453,6 +4417,63 @@ mod manual_next_discard_tests {
             "the next press is accepted, not swallowed by the discarded one"
         );
         assert!(!MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst));
+    }
+
+    fn next_transition_origin(playback: &Playback) -> Origin {
+        let mut out = vec![0.0; 512];
+        for _ in 0..200_000 {
+            let mut state = playback.render.lock().unwrap();
+            state.engine.render(&mut out);
+            publish_next_state(&state.engine);
+            for event in state.engine.poll_events() {
+                if let EngineEvent::TransitionStarted { navigation, .. } = event {
+                    return transition_origin(false, navigation);
+                }
+            }
+        }
+        panic!("no transition started");
+    }
+
+    #[test]
+    fn only_the_transition_a_next_started_is_manual() {
+        let _serial = reset();
+        let playback = playback(4);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        assert_eq!(next_transition_origin(&playback), Origin::Manual);
+        assert_eq!(next_transition_origin(&playback), Origin::Automatic);
+        reset_flags();
+    }
+
+    #[test]
+    fn a_discarded_next_leaves_the_following_transition_automatic() {
+        let _serial = reset();
+        let playback = playback(3);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        callback(&playback);
+        assert_eq!(
+            current(&playback),
+            Some(0),
+            "the skip was accepted, not started"
+        );
+        assert!(playback
+            .render
+            .lock()
+            .unwrap()
+            .engine
+            .revoke_next()
+            .is_some());
+        forget_discarded_manual_next();
+        assert_eq!(next_transition_origin(&playback), Origin::Automatic);
+        reset_flags();
+    }
+
+    #[test]
+    fn an_audition_is_never_a_manual_or_automatic_transition() {
+        for navigation in [None, Some(NavAction::TransitionToNext)] {
+            assert_eq!(transition_origin(true, navigation), Origin::Audition);
+        }
     }
 }
 
