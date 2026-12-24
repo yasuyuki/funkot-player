@@ -1,41 +1,52 @@
 name: Experiment
 on: { push: { branches: [exp-263] } }
 permissions: { contents: read }
+env: { CARGO_INCREMENTAL: 0 }
 jobs:
-  disk:
+  seed:
     runs-on: windows-latest
-    env: { CARGO_INCREMENTAL: 0, CARGO_TERM_COLOR: always }
     steps:
       - uses: actions/checkout@v7
         with: { path: funkot-player }
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: 1.100.1 }
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: funkot-player/src-tauri
-          prefix-key: v4-rust
-          shared-key: windows-release
-          add-job-id-key: false
-          cache-all-crates: true
-          save-if: false
       - shell: pwsh
         run: |
-          Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusEnabled | Format-List
-          Get-PSDrive C,D | ft; Get-PhysicalDisk | ft FriendlyName,MediaType,Size; "$env:NUMBER_OF_PROCESSORS cpus"
+          Rename-Item 'C:\Program Files\Git\usr\bin\tar.exe' 'git-tar.exe'
+          rustup toolchain install 1.100.1 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: funkot-player/src-tauri, prefix-key: v4-rust, shared-key: windows-release, add-job-id-key: false, cache-all-crates: true, save-if: false }
+      - shell: pwsh
+        run: |
+          function S($p){ $f=Get-ChildItem $p -Recurse -File -Force -EA 0; "{0}: {1} files {2:n0} MB" -f $p,$f.Count,(($f|Measure-Object Length -Sum).Sum/1MB) }
           $t='funkot-player/src-tauri/target'
-          Get-ChildItem $t -Recurse -File | Group-Object Extension | % { [pscustomobject]@{ext=$_.Name;n=$_.Count;MB=[int](($_.Group|Measure-Object Length -Sum).Sum/1MB)} } | Sort MB -Desc | Select -First 12 | ft
-          Get-ChildItem $t/release/build -Directory | % { [pscustomobject]@{n=$_.Name;MB=[int]((Get-ChildItem $_ -Recurse -File|Measure-Object Length -Sum).Sum/1MB)} } | Sort MB -Desc | Select -First 20 | ft
-          $g='C:\Program Files\Git\usr\bin\tar.exe'; $env:PATH="C:\Program Files\Git\usr\bin;$env:PATH"
-          function M($n,$b){ $s=[Diagnostics.Stopwatch]::StartNew(); & $b | Out-Host; "{0,-28}{1:n1}s exit {2}" -f $n,$s.Elapsed.TotalSeconds,$LASTEXITCODE }
-          M 'pack' { & $g --force-local -cf D:/a.tzst --use-compress-program 'zstd -T0' -C $t . }
-          (Get-Item D:/a.tzst).Length/1MB
-          M 'zstd only' { zstd -d -q -f D:/a.tzst -o D:/a.tar }
-          mkdir D:/x1,D:/x2,D:/x3,C:/x4 | Out-Null
-          M 'gnu tar D' { & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C D:/x1 }
-          M 'bsdtar D' { C:\Windows\System32\tar.exe -xf D:/a.tzst -C D:/x2 }
-          M 'bsdtar plain tar D' { C:\Windows\System32\tar.exe -xf D:/a.tar -C D:/x3 }
-          M 'gnu tar C' { & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C C:/x4 }
-          M 'devdrive' { $v=New-VHD -Path D:/dev.vhdx -SizeBytes 60GB -Dynamic -ErrorAction Continue; if(!$v){ "create vdisk file=D:\dev.vhdx maximum=60000 type=expandable`nattach vdisk`ncreate partition primary`nformat quick fs=refs`nassign letter=V" | Set-Content d.txt; diskpart /s d.txt } else { $v|Mount-VHD -Passthru|Initialize-Disk -Passthru|New-Partition -DriveLetter V -UseMaximumSize|Format-Volume -DevDrive -Confirm:$false -Force } }
-          M 'gnu tar V' { mkdir V:/x|Out-Null; & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C V:/x }
-          M 'bsdtar V' { mkdir V:/y|Out-Null; C:\Windows\System32\tar.exe -xf D:/a.tzst -C V:/y }
+          S $t; S "$HOME/.cargo/registry"; S "$HOME/.cargo/registry/src"; S "$HOME/.cargo/registry/index"; S "$HOME/.cargo/registry/cache"; S "$HOME/.cargo/bin"
+          Get-ChildItem $t/* -Directory | % { S $_.FullName }
+          Get-ChildItem $t/release/build -Directory | ? Name -match 'funkot|^windows$|tauri' | % { S $_.FullName }
+          New-Item -ItemType Directory full,lean,reg | Out-Null
+          robocopy $t full /E /NFL /NDL /NJH /NP | Out-Null
+          robocopy $t lean /E /NFL /NDL /NJH /NP /XF *.pdb /XD funkot-player | Out-Null
+          robocopy "$HOME/.cargo/registry" reg /E /NFL /NDL /NJH /NP | Out-Null
+          S full; S lean; S reg
+          New-Item -ItemType Directory C:\reg | Out-Null; robocopy reg C:\reg /E /NFL /NDL /NJH /NP | Out-Null
           exit 0
+      - { uses: actions/cache/save@v5, with: { path: full, key: "x-full-${{ github.run_id }}" } }
+      - { uses: actions/cache/save@v5, with: { path: lean, key: "x-lean-${{ github.run_id }}" } }
+      - { uses: actions/cache/save@v5, with: { path: reg, key: "x-reg-${{ github.run_id }}" } }
+      - { uses: actions/cache/save@v5, with: { path: 'C:\reg', key: "x-regc-${{ github.run_id }}" } }
+  cold:
+    needs: seed
+    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { k: [full, lean, reg, regc], n: [1, 2] } }
+    steps:
+      - shell: pwsh
+        run: Rename-Item 'C:\Program Files\Git\usr\bin\tar.exe' 'git-tar.exe'
+      - uses: actions/cache/restore@v5
+        with: { path: "${{ matrix.k == 'regc' && 'C:\\reg' || matrix.k }}", key: "x-${{ matrix.k }}-${{ github.run_id }}", fail-on-cache-miss: true }
+  disk:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          function M($n,$b){ $s=[Diagnostics.Stopwatch]::StartNew(); & $b; "{0,-20}{1:n1}s" -f $n,$s.Elapsed.TotalSeconds }
+          $buf=[byte[]]::new(4MB); [Random]::new(1).NextBytes($buf)
+          foreach($d in 'D:\w','C:\w'){ 1..3|%{ M "$d 1GB" { $f=[IO.File]::Create("$d$_"); 1..256|%{ $f.Write($buf) }; $f.Flush($true); $f.Close() } } }
+          Get-CimInstance Win32_ComputerSystem | select TotalPhysicalMemory | fl
