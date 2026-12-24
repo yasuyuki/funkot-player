@@ -86,9 +86,13 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", 
 [profile.dev.package."*"]
 opt-level = 2
 
-# No cross-crate LTO: analysis and time stretch take the same CPU time and write the same
-# samples with "thin", which adds more than half to the build (#262). "off" also drops LTO
-# within each crate and makes analysis slower.
+# LTO is off because it was about half of this crate's build (#262). Dependencies,
+# funkot-core included, are compiled whole instead of in 16 parts, so they need none:
+# analysis and time stretch keep their speed and write the same samples.
 [profile.release]
 opt-level = 3
+lto = "off"
 codegen-units = 16
+
+[profile.release.package."*"]
+codegen-units = 1

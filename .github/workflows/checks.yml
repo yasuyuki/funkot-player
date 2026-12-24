@@ -857,7 +857,7 @@ jobs:
         if: steps.scope.outputs.build == 'true'
         with:
           workspaces: funkot-player/src-tauri
-          prefix-key: v3-rust
+          prefix-key: v4-rust
           shared-key: windows-release
           add-job-id-key: false
           cache-all-crates: true
