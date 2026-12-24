@@ -8593,7 +8593,8 @@ fn android_jstring(
     obj: jni::objects::JObject<'_>,
 ) -> jni::errors::Result<String> {
     let s = env.cast_local::<jni::objects::JString>(obj)?;
-    Ok(String::from(s.mutf8_chars(env)?))
+    let text = String::from(s.mutf8_chars(env)?);
+    Ok(text)
 }
 
 #[cfg(target_os = "android")]
