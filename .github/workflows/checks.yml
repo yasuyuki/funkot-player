@@ -430,34 +430,78 @@ jobs:
         working-directory: funkot-player
         run: |
           ./dev.sh sh -ec 'npm ci; npm test; npm run check; npm run build'
-      # The container builds into this host directory instead of a Docker volume, so the
-      # compiled dependencies survive between runs. Only main saves it.
+      - name: Verify Cargo source attribution through dev.sh
+        if: steps.scope.outputs.dev_attribution == 'true'
+        working-directory: funkot-player
+        run: python3 scripts/test-dev-source-attribution.py
+
+  native-library:
+    name: Native library
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # The container builds into these host directories instead of Docker volumes, so the
+      # crates and the compiled dependencies survive between runs. Only main saves them.
+      FUNKOT_CARGO_TARGET: ${{ github.workspace }}/.cargo-target
+      FUNKOT_CARGO_REGISTRY: ${{ github.workspace }}/.cargo-registry
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: funkot-player
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        uses: ./funkot-player/.github/actions/change-scope
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.native == 'true'
+        with:
+          repository: yasuyuki/funkot-autodj
+          ref: ${{ steps.scope.outputs.sha }}
+          path: funkot-autodj-for-ui
+      - name: Prepare desktop Docker image (GHCR cache)
+        if: steps.scope.outputs.native == 'true'
+        run: |
+          repo=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          img="ghcr.io/$repo/dev-desktop:${{ steps.scope.outputs.dev_image_tag }}"
+          if printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin 2>/dev/null \
+             && docker pull "$img"; then
+            docker tag "$img" funkot-player-dev
+          else
+            docker build --target desktop -t funkot-player-dev funkot-player
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+              docker tag funkot-player-dev "$img"
+              docker push "$img"
+            fi
+          fi
       - name: Restore the Cargo output
         id: cargo-target
         if: steps.scope.outputs.native == 'true'
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/cargo-target
-          key: linux-cargo-dev-${{ steps.scope.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ steps.scope.outputs.sha }}
-          restore-keys: linux-cargo-dev-${{ steps.scope.outputs.rust }}-
-      - name: Sync core source timestamps for Rust cache
+          path: |
+            .cargo-target
+            .cargo-registry
+          key: linux-cargo-v2-${{ steps.scope.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ steps.scope.outputs.sha }}-${{ steps.scope.outputs.shell }}
+          restore-keys: linux-cargo-v2-${{ steps.scope.outputs.rust }}-
+      - name: Keep the built core and shell
         if: steps.scope.outputs.native == 'true'
         working-directory: funkot-player
-        run: python3 scripts/sync_core_mtimes.py ../funkot-autodj-for-ui "$RUNNER_TEMP/cargo-target"
+        run: python3 scripts/keep_built_crates.py ../funkot-autodj-for-ui "$FUNKOT_CARGO_TARGET"
+      # The Tauri macro only needs dist/ to exist.
       - name: Run Clippy in the normal Docker toolchain
         if: steps.scope.outputs.native == 'true'
         working-directory: funkot-player
-        env:
-          FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target
         run: |
-          mkdir -p "$FUNKOT_CARGO_TARGET"
-          ./dev.sh sh -ec 'CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,verified-capture --all-targets -- -D warnings'
+          mkdir -p "$FUNKOT_CARGO_TARGET" "$FUNKOT_CARGO_REGISTRY"
+          ./dev.sh sh -ec 'mkdir -p dist; CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,verified-capture --all-targets -- -D warnings'
       - name: Test native library in the normal Docker toolchain
         if: steps.scope.outputs.native == 'true'
         working-directory: funkot-player
         env:
           CYCLE_REFERENCE: ${{ steps.scope.outputs.cycle_reference }}
-          FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target
         run: |
           if [ "$CYCLE_REFERENCE" = true ]; then
             ./dev.sh sh -ec 'CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol,verified-capture --lib'
@@ -467,11 +511,11 @@ jobs:
       - name: Prepare Cargo output cache from container root
         if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         run: |
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target"
-          rm -rf "$RUNNER_TEMP/cargo-target/release" \
-            "$RUNNER_TEMP/cargo-target/debug/build/funkot-player" \
-            "$RUNNER_TEMP/cargo-target/debug/.fingerprint"/funkot-player-*
-          for dir in "$RUNNER_TEMP/cargo-target/debug/deps" "$RUNNER_TEMP/cargo-target/debug/examples"; do
+          sudo chown -R "$(id -u):$(id -g)" "$FUNKOT_CARGO_TARGET" "$FUNKOT_CARGO_REGISTRY"
+          rm -rf "$FUNKOT_CARGO_REGISTRY/src" "$FUNKOT_CARGO_TARGET/release" \
+            "$FUNKOT_CARGO_TARGET/debug/build/funkot-player" \
+            "$FUNKOT_CARGO_TARGET/debug/.fingerprint"/funkot-player-*
+          for dir in "$FUNKOT_CARGO_TARGET/debug/deps" "$FUNKOT_CARGO_TARGET/debug/examples"; do
             [ -d "$dir" ] && find "$dir" -maxdepth 1 \
               \( -name 'funkot_player*' -o -name 'libfunkot_player*' -o -name 'diagnostic_cycle_reference*' \) \
               -delete
@@ -480,23 +524,23 @@ jobs:
         if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
-          path: ${{ runner.temp }}/cargo-target
+          path: |
+            .cargo-target
+            .cargo-registry
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
-      - name: Verify Cargo source attribution through dev.sh
-        if: steps.scope.outputs.dev_attribution == 'true'
-        working-directory: funkot-player
-        run: python3 scripts/test-dev-source-attribution.py
 
   # The Linux and Windows jobs never compile cfg(target_os = "android") or cfg(mobile) code.
   # Clippy does not link, so it needs only the NDK compilers for the C++ dependency, which
-  # `tauri android build` would otherwise set. A build from nothing takes a minute or two, so
-  # there is no Cargo cache.
+  # `tauri android build` would otherwise set.
   android-clippy:
     name: Android Clippy
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      FUNKOT_CARGO_TARGET: ${{ github.workspace }}/.cargo-target
+      FUNKOT_CARGO_REGISTRY: ${{ github.workspace }}/.cargo-registry
     steps:
       - uses: actions/checkout@v7
         with:
@@ -527,6 +571,22 @@ jobs:
               docker push "$img"
             fi
           fi
+      - name: Restore the Cargo output
+        id: cargo-target
+        if: steps.scope.outputs.native == 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            .cargo-target
+            .cargo-registry
+          key: android-clippy-${{ steps.scope.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ steps.scope.outputs.sha }}-${{ steps.scope.outputs.shell }}
+          restore-keys: android-clippy-${{ steps.scope.outputs.rust }}-
+      - name: Keep the built core and shell
+        if: steps.scope.outputs.native == 'true'
+        working-directory: funkot-player
+        run: |
+          mkdir -p "$FUNKOT_CARGO_TARGET" "$FUNKOT_CARGO_REGISTRY"
+          python3 scripts/keep_built_crates.py ../funkot-autodj-for-ui "$FUNKOT_CARGO_TARGET"
       # The Tauri macro only needs dist/ to exist.
       - name: Run Clippy for the Android target
         if: steps.scope.outputs.native == 'true'
@@ -539,6 +599,20 @@ jobs:
             export CXX_aarch64_linux_android=$bin/aarch64-linux-android26-clang++
             export AR_aarch64_linux_android=$bin/llvm-ar
             CARGO_INCREMENTAL=0 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android --release --features custom-protocol,verified-capture --all-targets -- -D warnings'
+      - name: Prepare Cargo output cache from container root
+        if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$FUNKOT_CARGO_TARGET" "$FUNKOT_CARGO_REGISTRY"
+          rm -rf "$FUNKOT_CARGO_REGISTRY/src"
+          find "$FUNKOT_CARGO_TARGET" -type d -path '*/build/funkot-player' -prune -exec rm -rf {} +
+      - name: Save the Cargo output
+        if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .cargo-target
+            .cargo-registry
+          key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
   windows-build-and-test:
     name: Windows frontend and native library
@@ -569,13 +643,13 @@ jobs:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
           rust: ${{ steps.scope.outputs.rust }}
-      # rust-cache saves again only when a file it hashes changes. This file makes a new
-      # core commit one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core commit
+      # rust-cache saves again only when a file it hashes changes. This file makes a new core
+      # commit or shell one of those changes; Cargo sees an empty configuration.
+      - name: Tie the Cargo output cache to the core and shell
         if: steps.scope.outputs.native == 'true'
         working-directory: .
         shell: bash
-        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }}' > .cargo/config.toml
+        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }} ${{ steps.scope.outputs.shell }}' > .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.native == 'true'
         with:
@@ -585,9 +659,9 @@ jobs:
           add-job-id-key: false
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Sync core source timestamps for Rust cache
+      - name: Keep the built core and shell
         if: steps.scope.outputs.native == 'true'
-        run: python scripts/sync_core_mtimes.py ../funkot-autodj-for-ui src-tauri/target
+        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
       - name: Ensure LLVM for bindgen
         if: steps.scope.outputs.native == 'true'
         shell: pwsh
@@ -605,7 +679,14 @@ jobs:
         if: steps.scope.outputs.build == 'true'
         shell: bash
         run: ./scripts/check-funkot-core-commit.sh
-      # Windows browser UI regressions runs the frontend's tests.
+      - name: Test frontend
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build frontend
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
@@ -631,8 +712,12 @@ jobs:
           }
 
   windows-ui:
-    name: Windows browser UI regressions
+    name: Windows browser UI regressions (${{ matrix.width }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [desktop, narrow]
     defaults:
       run:
         working-directory: funkot-player
@@ -644,15 +729,8 @@ jobs:
           filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
-      # The frontend's tests of the verified capture build read the core checkout.
-      - uses: actions/checkout@v7
-        if: steps.scope.outputs.build == 'true'
-        with:
-          repository: yasuyuki/funkot-autodj
-          ref: ${{ steps.scope.outputs.sha }}
-          path: funkot-autodj-for-ui
       - uses: ./funkot-player/.github/actions/windows-setup
-        if: steps.scope.outputs.build == 'true'
+        if: steps.scope.outputs.frontend == 'true'
         with:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
@@ -663,14 +741,6 @@ jobs:
         with:
           path: ${{ runner.temp }}\ms-playwright
           key: playwright-win-shell-${{ steps.scope.outputs.playwright }}
-      - name: Test frontend
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        run: |
-          npm test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check browser UI regressions
         if: steps.scope.outputs.frontend == 'true'
         shell: pwsh
@@ -682,16 +752,16 @@ jobs:
             npx --no-install playwright install --only-shell chromium
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          npx --no-install playwright test --workers=4
+          npx --no-install playwright test --project=${{ matrix.width }} --workers=4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Preserve Windows UI failure report
         if: failure() && steps.scope.outputs.frontend == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: windows-ui-report-${{ github.run_attempt }}
+          name: windows-ui-report-${{ matrix.width }}-${{ github.run_attempt }}
           path: funkot-player/artifacts/ui-review/report/
       - name: Save Playwright browser
-        if: steps.scope.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.pw-cache.outputs.cache-hit != 'true'
+        if: steps.scope.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && matrix.width == 'desktop' && steps.pw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}\ms-playwright
@@ -726,13 +796,13 @@ jobs:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
           rust: ${{ steps.scope.outputs.rust }}
-      # rust-cache saves again only when a file it hashes changes. This file makes a new
-      # core commit one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core commit
+      # rust-cache saves again only when a file it hashes changes. This file makes a new core
+      # commit or shell one of those changes; Cargo sees an empty configuration.
+      - name: Tie the Cargo output cache to the core and shell
         if: steps.scope.outputs.build == 'true'
         working-directory: .
         shell: bash
-        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }}' > .cargo/config.toml
+        run: mkdir -p .cargo && echo '# ${{ steps.scope.outputs.sha }} ${{ steps.scope.outputs.shell }}' > .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         if: steps.scope.outputs.build == 'true'
         with:
@@ -742,9 +812,9 @@ jobs:
           add-job-id-key: false
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Sync core source timestamps for Rust cache
+      - name: Keep the built core and shell
         if: steps.scope.outputs.build == 'true'
-        run: python scripts/sync_core_mtimes.py ../funkot-autodj-for-ui src-tauri/target
+        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
       - name: Ensure LLVM for bindgen
         if: steps.scope.outputs.build == 'true'
         shell: pwsh

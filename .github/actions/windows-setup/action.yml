@@ -1,7 +1,6 @@
 name: Windows setup
 description: >-
   Put the pinned Node, npm and Rust on a Windows runner and install the npm dependencies.
-  Rust downloads while the Node steps run.
 inputs:
   node:
     required: true
@@ -17,21 +16,15 @@ runs:
     # Cargo output in a fraction of the time.
     - name: Let caches use the tar in Windows
       shell: pwsh
-      env:
-        RUST: ${{ inputs.rust }}
-      run: |
-        Rename-Item 'C:\Program Files\Git\usr\bin\tar.exe' 'git-tar.exe'
-        if ($env:RUST) {
-          $log = Join-Path $env:RUNNER_TEMP 'rustup'
-          $rustup = Start-Process rustup -ArgumentList 'toolchain', 'install', $env:RUST, '--profile', 'minimal', '--no-self-update' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
-          "RUSTUP_PID=$($rustup.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
-        }
-    - name: Restore pinned Node and npm
+      run: Rename-Item 'C:\Program Files\Git\usr\bin\tar.exe' 'git-tar.exe'
+    - name: Restore pinned tools
       id: tools
       uses: actions/cache/restore@v5
       with:
-        path: ${{ runner.temp }}\node-npm
-        key: win-node-${{ inputs.node }}-npm-${{ inputs.npm }}
+        path: |
+          ${{ runner.temp }}\node-npm
+          ${{ inputs.rust && format('~\.rustup\toolchains\{0}-x86_64-pc-windows-msvc', inputs.rust) }}
+        key: win-tools-node-${{ inputs.node }}-npm-${{ inputs.npm }}-rust-${{ inputs.rust }}
     - name: Ensure pinned Node and npm
       shell: pwsh
       env:
@@ -53,11 +46,29 @@ runs:
         }
         # Later lines come first in PATH.
         $node, $npm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-    - name: Save pinned Node and npm
+    - name: Ensure pinned Rust
+      if: inputs.rust != ''
+      shell: pwsh
+      env:
+        RUST: ${{ inputs.rust }}
+        CACHED: ${{ steps.tools.outputs.cache-hit }}
+      run: |
+        if ($env:CACHED -ne 'true') {
+          rustup toolchain install $env:RUST --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        rustup default $env:RUST
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $found = rustc --version
+        if ($found -notlike "rustc $env:RUST *") { throw "found $found" }
+        $found
+    - name: Save pinned tools
       if: github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
       uses: actions/cache/save@v5
       with:
-        path: ${{ runner.temp }}\node-npm
+        path: |
+          ${{ runner.temp }}\node-npm
+          ${{ inputs.rust && format('~\.rustup\toolchains\{0}-x86_64-pc-windows-msvc', inputs.rust) }}
         key: ${{ steps.tools.outputs.cache-primary-key }}
     - name: Restore npm cache
       id: npm-cache
@@ -84,20 +95,3 @@ runs:
       with:
         path: ${{ runner.temp }}\npm-cache
         key: ${{ steps.npm-cache.outputs.cache-primary-key }}
-    - name: Finish the Rust install
-      if: inputs.rust != ''
-      shell: pwsh
-      env:
-        RUST: ${{ inputs.rust }}
-      run: |
-        Wait-Process -Id $env:RUSTUP_PID -ErrorAction SilentlyContinue
-        Get-Content (Join-Path $env:RUNNER_TEMP 'rustup.err')
-        $found = rustup run $env:RUST rustc --version
-        if ($LASTEXITCODE -ne 0) {
-          rustup toolchain install $env:RUST --profile minimal --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $found = rustup run $env:RUST rustc --version
-        }
-        $found
-        rustup default $env:RUST
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

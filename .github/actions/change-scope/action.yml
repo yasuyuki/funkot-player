@@ -38,6 +38,9 @@ outputs:
     value: ${{ steps.scope.outputs.proofs }}
   sha:
     value: ${{ steps.pins.outputs.sha }}
+  shell:
+    description: the Git tree of shell/
+    value: ${{ steps.pins.outputs.shell }}
   rust:
     value: ${{ steps.pins.outputs.rust }}
   node:
@@ -76,6 +79,7 @@ runs:
         test -n "$pw_ver"
         {
           echo "sha=$(tr -d '\r\n' < funkot-core.commit)"
+          echo "shell=$(git rev-parse HEAD:shell)"
           grep -E '^(rust|node|npm)=[0-9.]+$' toolchain.versions
           echo "dev_image_tag=$dev_tag"
           echo "kani_image_tag=$kani_tag"

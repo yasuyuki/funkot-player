@@ -59,16 +59,18 @@ def snapshot_player(root: Path) -> dict[str, str]:
         root / "src-tauri" / "build.rs",
         root / "src-tauri" / ".cargo" / "config",
         root / "src-tauri" / ".cargo" / "config.toml",
+        root / "shell" / "Cargo.toml",
+        root / "shell" / "build.rs",
     ):
         if path.is_file():
             result[f"player/{path.relative_to(root)}"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    source = root / "src-tauri" / "src"
-    for directory, subdirectories, filenames in os.walk(source):
-        subdirectories[:] = [name for name in subdirectories if name != "target"]
-        for filename in filenames:
-            path = Path(directory) / filename
-            if path.is_file():
-                result[f"player/{path.relative_to(root)}"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for source in (root / "src-tauri" / "src", root / "shell" / "src"):
+        for directory, subdirectories, filenames in os.walk(source):
+            subdirectories[:] = [name for name in subdirectories if name != "target"]
+            for filename in filenames:
+                path = Path(directory) / filename
+                if path.is_file():
+                    result[f"player/{path.relative_to(root)}"] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
 
 

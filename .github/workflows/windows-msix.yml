@@ -86,11 +86,11 @@ jobs:
         run: ./scripts/assert-toolchain-versions.ps1
 
       # rust-cache saves again only when a file it hashes changes. This file makes a new
-      # core commit one of those changes; Cargo sees an empty configuration.
-      - name: Tie the Cargo output cache to the core commit
+      # core commit or shell one of those changes; Cargo sees an empty configuration.
+      - name: Tie the Cargo output cache to the core and shell
         working-directory: .
         shell: bash
-        run: mkdir -p .cargo && echo '# ${{ steps.core.outputs.sha }}' > .cargo/config.toml
+        run: mkdir -p .cargo && echo "# ${{ steps.core.outputs.sha }} $(git -C funkot-player rev-parse HEAD:shell)" > .cargo/config.toml
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -103,8 +103,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 
-      - name: Sync core source timestamps for Rust cache
-        run: python scripts/sync_core_mtimes.py ../funkot-autodj-for-ui src-tauri/target
+      - name: Keep the built core and shell
+        run: python scripts/keep_built_crates.py ../funkot-autodj-for-ui src-tauri/target
 
       - name: Ensure LLVM for bindgen
         run: |

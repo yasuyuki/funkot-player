@@ -93,6 +93,9 @@ classified package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.l
 classified src-tauri/Cargo.lock src-tauri/Cargo.toml src-tauri/deny.toml src-tauri/.cargo/config.toml \
     | expect "$native_only" 'cargo lock and manifest only'
 
+classified shell/Cargo.toml shell/build.rs shell/src/lib.rs scripts/keep_built_crates.py \
+    | expect "$native_only" 'app shell crate'
+
 classified src-tauri/tauri.conf.json src-tauri/capabilities/default.json src-tauri/icons/icon.png src-tauri/tests/a.rs \
     | expect "$native_only" 'tauri config and non-src native files'
 

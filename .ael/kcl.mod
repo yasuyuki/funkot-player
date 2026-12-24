@@ -15,6 +15,7 @@ ignore = [
     "playwright.config.mjs",
     "svelte.config.js",
     "src-tauri/build.rs",
+    "shell/build.rs",
     "scripts/**",
     "verification/**",
 ]

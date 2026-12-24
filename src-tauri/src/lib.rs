@@ -714,7 +714,7 @@ fn resolve_dirs(#[allow(unused)] app: &tauri::AppHandle) -> Result<AppDirs, Stri
     dirs
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn app_dirs(app: tauri::AppHandle) -> Result<AppDirs, String> {
     let dirs = resolve_dirs(&app);
     if let Ok(d) = &dirs {
@@ -738,7 +738,7 @@ fn app_dirs(app: tauri::AppHandle) -> Result<AppDirs, String> {
 /// Android arm is left as a path-returning no-op rather than an error: it
 /// stays honest if something else ever calls it, and the folder is created
 /// by `ensure_dirs` on every launch regardless.
-#[tauri::command(async)]
+#[tauri::command]
 fn open_music_dir(app: tauri::AppHandle) -> Result<String, String> {
     let dirs = resolve_dirs(&app)?;
     if dirs.music_dir_needed {
@@ -804,7 +804,7 @@ struct SetMusicDirResult {
 ///
 /// Always `async`: `FileDialog::pick_folder` blocks, so it must never run
 /// on the main thread.
-#[tauri::command(async)]
+#[tauri::command]
 fn set_music_dir(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
@@ -855,7 +855,7 @@ struct ShareFeedbackResult {
     path: String,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackResult, String> {
     let dirs = resolve_dirs(&app)?;
 
@@ -918,7 +918,7 @@ struct ImportResult {
     in_flight: bool,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
     #[cfg(not(target_os = "android"))]
     {
@@ -3630,7 +3630,7 @@ fn start_impl(
     Ok(found)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn start(
     music_dir: String,
     cache_dir: String,
@@ -3739,7 +3739,7 @@ fn install_audition(engine: Engine) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn audition_transition(
     from_path: String,
     to_path: String,
@@ -3840,7 +3840,7 @@ fn resume_autodj() -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn audition_again(
     music_dir: String,
     cache_dir: String,
@@ -4100,13 +4100,13 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
     })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn flag_last_transition(app: tauri::AppHandle) -> Result<FlagResult, String> {
     let dirs = resolve_dirs(&app)?;
     flag_last_transition_impl(Path::new(&dirs.data_dir), true)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackRow>, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -4167,7 +4167,7 @@ fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackR
     Ok(store::aggregate_flags(&flags, &meta_by_hash, &dismissed))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn dismiss_flags(app: tauri::AppHandle, track_hash: String, role: String) -> Result<u32, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -4192,7 +4192,7 @@ fn dismiss_flags(app: tauri::AppHandle, track_hash: String, role: String) -> Res
     Ok(1)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_last_dismiss(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -4217,7 +4217,7 @@ fn undo_last_dismiss(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_last_flag(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -4517,7 +4517,7 @@ struct QueueSnapshot {
     folder_len: usize,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn get_allow_non_funkot(app: tauri::AppHandle) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
     let _saving = SAVE_LOCK
@@ -4528,7 +4528,7 @@ fn get_allow_non_funkot(app: tauri::AppHandle) -> Result<bool, String> {
     Ok(allow)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_allow_non_funkot(
     app: tauri::AppHandle,
     allow: bool,
@@ -4547,13 +4547,13 @@ fn set_allow_non_funkot(
     Ok(allow)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn get_labeling_mode(app: tauri::AppHandle) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
     Ok(store::load_settings(Path::new(&dirs.data_dir)).labeling_mode)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
     let data = Path::new(&dirs.data_dir);
@@ -4563,7 +4563,7 @@ fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     Ok(on)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn get_locale(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let dirs = resolve_dirs(&app)?;
     let locale = store::load_settings(Path::new(&dirs.data_dir)).locale;
@@ -4571,7 +4571,7 @@ fn get_locale(app: tauri::AppHandle) -> Result<Option<String>, String> {
     Ok(locale)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
     let dirs = resolve_dirs(&app)?;
     let data = Path::new(&dirs.data_dir);
@@ -4612,7 +4612,7 @@ fn with_settings_rmw_then<R>(
     Ok(after_save(&settings))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn queue_state(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
@@ -7173,7 +7173,7 @@ struct ScannedLibrary {
     pending_analysis: Vec<PathBuf>,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn refresh_library(
     app: tauri::AppHandle,
     kick_analysis: bool,
@@ -7384,7 +7384,7 @@ fn scan_library_under_index_lock(
     })
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_track_tags(
     app: tauri::AppHandle,
 ) -> Result<tag_service::Snapshot, tag_service::CommandError> {
@@ -7395,7 +7395,7 @@ fn list_track_tags(
     Ok(tag_service::list(Path::new(&dirs.data_dir)))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn playback_recovery_status(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
@@ -7419,7 +7419,7 @@ struct PlaybackRecoveryRequest {
     choice: playback_state::LegacyNormalChoice,
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn resolve_playback_recovery(
     request: PlaybackRecoveryRequest,
     app: tauri::AppHandle,
@@ -7455,7 +7455,7 @@ fn resolve_playback_recovery(
     Ok(owner.recovery_status())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn playlist_catalog(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
@@ -7603,7 +7603,7 @@ mod playlist_mix_durations_tests {
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn playlist_entries(
     id: String,
     app: tauri::AppHandle,
@@ -7623,8 +7623,8 @@ fn playlist_entries(
     owner.inspect_entries(&id)
 }
 
-#[tauri::command(async)]
-async fn playlist_command(
+#[tauri::command]
+fn playlist_command(
     request: playlist_service::Request,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -7638,15 +7638,16 @@ async fn playlist_command(
         Path::new(&dirs.cache_dir),
         &state.queue,
     );
-    tauri::async_runtime::spawn_blocking(move || playlist_service::command(&service, request))
-        .await
-        .map_err(|e| playlist_service::CommandError {
-            code: "busy".into(),
-            message: e.to_string(),
-        })?
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        playlist_service::command(&service, request)
+    }))
+    .map_err(|_| playlist_service::CommandError {
+        code: "busy".into(),
+        message: "the playlist command panicked".into(),
+    })?
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn update_track_tags(
     app: tauri::AppHandle,
     request: tag_service::UpdateRequest,
@@ -7698,7 +7699,7 @@ fn apply_override(
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_bars(
     app: tauri::AppHandle,
     path: String,
@@ -7786,7 +7787,7 @@ fn set_bars_impl(
     ))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_label(
     app: tauri::AppHandle,
     path: String,
@@ -7859,7 +7860,7 @@ fn set_label_impl(
     ))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn set_folder_label(app: tauri::AppHandle, dir: String, verdict: bool) -> Result<usize, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -7915,7 +7916,7 @@ fn set_folder_label_impl(
     Ok((count, undo))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn undo_last_folder_label(app: tauri::AppHandle) -> Result<usize, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -7974,7 +7975,7 @@ fn undo_folder_label_impl(
     Ok(entries.len())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn label_stats(app: tauri::AppHandle) -> Result<LabelStats, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8006,7 +8007,7 @@ fn label_stats_impl(data_dir: &std::path::Path, music_dir: Option<&Path>) -> Lab
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn clear_labels(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8033,7 +8034,7 @@ fn clear_labels_impl(data_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn clear_play_log(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8050,7 +8051,7 @@ fn clear_play_log_impl(data_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn clear_play_counts(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8084,7 +8085,7 @@ fn clear_play_counts_with_index_save(
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn remove_play_log_entry(app: tauri::AppHandle, at_ms: u64) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8102,7 +8103,7 @@ fn remove_play_log_entry_impl(data_dir: &std::path::Path, at_ms: u64) -> Result<
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn clear_track_play_count(app: tauri::AppHandle, hash: String) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
@@ -8144,7 +8145,7 @@ fn clear_track_play_count_with_index_save(
     Ok(())
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_play_history(app: tauri::AppHandle, limit: usize) -> Result<store::PlayHistory, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = Path::new(&dirs.data_dir);
@@ -8162,7 +8163,7 @@ fn list_play_history(app: tauri::AppHandle, limit: usize) -> Result<store::PlayH
     Ok(store::build_play_history(&log, &history, &index, limit))
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn list_new_arrivals(app: tauri::AppHandle) -> Result<Vec<store::NewArrival>, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = Path::new(&dirs.data_dir);
@@ -8601,8 +8602,8 @@ fn service_call(method: &str) {
         // every thread, and dropping a JObject does not delete the reference.
         let context = unsafe { JObject::from_raw(env, raw_context) };
         // `env.find_class` walks the calling thread's classloader, and this
-        // command runs on Tauri's blocking-task thread pool (since `start`
-        // became `#[tauri::command(async)]`), not the JVM's main thread that
+        // command runs on Tauri's blocking-task thread pool (`start` is an
+        // `on_worker_thread` command), not the JVM's main thread that
         // `System.loadLibrary` attached originally. A thread JNI attaches on
         // the fly gets the *system* classloader, which cannot see app classes
         // like `PlaybackService` — so `find_class` fails there even though it
@@ -9091,6 +9092,25 @@ mod desktop_window_default_tests {
     }
 }
 
+/// The handler for the named commands. A command that reads files or waits for a lock belongs
+/// on a worker thread. `#[tauri::command(async)]` would do that too, but it compiles a
+/// Tokio task for each command, and those took much of the build of this crate (#263).
+macro_rules! commands {
+    (on_receiving_thread: [$($here:ident),* $(,)?], on_worker_thread: [$($worker:ident),* $(,)?] $(,)?) => {
+        |invoke: tauri::ipc::Invoke| {
+            if ![$(stringify!($worker)),*].contains(&invoke.message.command()) {
+                let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![$($here),*];
+                return handler(invoke);
+            }
+            tauri::async_runtime::spawn_blocking(move || {
+                let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![$($worker),*];
+                handler(invoke);
+            });
+            true
+        }
+    };
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -9102,8 +9122,8 @@ pub fn run() {
     #[cfg(not(target_os = "android"))]
     env_logger::init();
 
-    let builder = tauri::Builder::default().manage(AppState::default());
-    builder
+    let builder = funkot_shell::builder()
+        .manage(AppState::default())
         .setup(|app| {
             #[cfg(all(target_os = "windows", feature = "verified-capture"))]
             let capture_control =
@@ -9150,58 +9170,63 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            app_dirs,
-            open_music_dir,
-            set_music_dir,
-            start,
-            poll_log,
-            toggle_pause,
-            skip_next,
-            is_paused,
-            player_state,
-            audition_transition,
-            resume_autodj,
-            audition_again,
-            flag_last_transition,
-            undo_last_flag,
-            list_flagged_tracks,
-            dismiss_flags,
-            undo_last_dismiss,
-            refresh_library,
-            playback_recovery_status,
-            resolve_playback_recovery,
-            list_track_tags,
-            playlist_catalog,
-            playlist_entries,
-            playlist_command,
-            update_track_tags,
-            set_bars,
-            set_label,
-            set_folder_label,
-            undo_last_folder_label,
-            label_stats,
-            reset_analysis,
-            clear_labels,
-            clear_play_log,
-            clear_play_counts,
-            clear_track_play_count,
-            remove_play_log_entry,
-            list_new_arrivals,
-            list_play_history,
-            queue_state,
-            get_allow_non_funkot,
-            set_allow_non_funkot,
-            get_labeling_mode,
-            set_labeling_mode,
-            get_locale,
-            set_locale,
-            share_feedback,
-            take_pending_import
-        ])
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|app, event| {
+        .invoke_handler(commands! {
+            on_receiving_thread: [
+                poll_log,
+                toggle_pause,
+                skip_next,
+                is_paused,
+                player_state,
+                resume_autodj,
+                reset_analysis,
+            ],
+            on_worker_thread: [
+                app_dirs,
+                open_music_dir,
+                set_music_dir,
+                start,
+                audition_transition,
+                audition_again,
+                flag_last_transition,
+                undo_last_flag,
+                list_flagged_tracks,
+                dismiss_flags,
+                undo_last_dismiss,
+                refresh_library,
+                playback_recovery_status,
+                resolve_playback_recovery,
+                list_track_tags,
+                playlist_catalog,
+                playlist_entries,
+                playlist_command,
+                update_track_tags,
+                set_bars,
+                set_label,
+                set_folder_label,
+                undo_last_folder_label,
+                label_stats,
+                clear_labels,
+                clear_play_log,
+                clear_play_counts,
+                clear_track_play_count,
+                remove_play_log_entry,
+                list_new_arrivals,
+                list_play_history,
+                queue_state,
+                get_allow_non_funkot,
+                set_allow_non_funkot,
+                get_labeling_mode,
+                set_labeling_mode,
+                get_locale,
+                set_locale,
+                share_feedback,
+                take_pending_import,
+            ],
+        });
+    funkot_shell::run(
+        builder,
+        tauri::generate_context!(),
+        Box::new(|app, event| {
             #[cfg(target_os = "ios")]
             let _ = (app, event);
             #[cfg(desktop)]
@@ -9223,7 +9248,8 @@ pub fn run() {
                     unsafe { libc::_exit(0) }
                 }
             }
-        });
+        }),
+    );
 }
 
 #[cfg(target_os = "ios")]

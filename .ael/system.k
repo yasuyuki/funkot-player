@@ -13,7 +13,7 @@ ael.Component("native_player") {
 }
 
 impl.Bind(ref.component("webview_ui")) {owns = [impl.glob("src/**"), impl.glob("public/**")]}
-impl.Bind(ref.component("native_player")) {owns = [impl.glob("src-tauri/src/**")]}
+impl.Bind(ref.component("native_player")) {owns = [impl.glob("src-tauri/src/**"), impl.glob("shell/src/**")]}
 
 ael.Operation(ref.component("webview_ui"), "choose_control_size") {
     title = "Choose control size"

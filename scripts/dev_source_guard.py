@@ -151,6 +151,26 @@ def units(target, roots):
     return result
 
 
+def repository_state(path, states):
+    """Name the commit and the uncommitted changes behind a path in a repository's .git.
+
+    Build scripts watch .git to learn the commit. Its bytes differ in every clone of the
+    same commit. A linked worktree's metadata is left to the hash of its bytes.
+    """
+    root = next((parent.parent for parent in (path, *path.parents) if parent.name == '.git'), None)
+    if root is None or not (root / '.git').is_dir() or inside(path, root / '.git' / 'worktrees'):
+        return None
+    if root not in states:
+        states[root] = None
+        git = ['git', '-c', 'safe.directory=*', '-C', str(root)]
+        env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
+        runs = [subprocess.run([*git, *args], env=env, capture_output=True)
+                for args in (['rev-parse', '--verify', 'HEAD'], ['status', '--porcelain', '--untracked-files=all'])]
+        if not any(run.returncode for run in runs):
+            states[root] = hashlib.sha256(b'\0'.join(run.stdout for run in runs)).hexdigest()
+    return states[root]
+
+
 class Hashes:
     def __init__(self):
         self.files = 0
@@ -160,12 +180,16 @@ class Hashes:
     def read(self, names):
         started = time.monotonic()
         cache = {}
+        states = {}
 
         def digest(path):
             name = str(path)
             if name in cache:
                 return cache[name]
-            if path.is_dir():
+            state = repository_state(path, states)
+            if state is not None:
+                value = state
+            elif path.is_dir():
                 entries = [(str(child.relative_to(path)), digest(child)) for child in sorted(path.rglob('*')) if child.is_file()]
                 value = hashlib.sha256(json.dumps(entries, separators=(',', ':')).encode()).hexdigest()
             elif path.is_file():

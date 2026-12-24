@@ -37,7 +37,15 @@
   },
   {
     "app": "github-actions",
-    "name": "Windows browser UI regressions"
+    "name": "Windows browser UI regressions (desktop)"
+  },
+  {
+    "app": "github-actions",
+    "name": "Windows browser UI regressions (narrow)"
+  },
+  {
+    "app": "github-actions",
+    "name": "Native library"
   },
   {
     "app": "github-actions",

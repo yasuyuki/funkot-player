@@ -134,7 +134,7 @@ Notes:
   own workspace tests and any real-audio acceptance required by its development instructions.
 - Checks runs only the steps reachable from the changed files via
   `scripts/ci-change-scope.sh` (unlisted paths select every check); skipped jobs
-  still succeed under the same names. Linux `Frontend and native library` pulls
+  still succeed under the same names. Linux `Frontend and native library` and `Native library` pull
   the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
   `Android Clippy` pulls the full image, because the other jobs never compile the code under
   `cfg(target_os = "android")` or `cfg(mobile)`. Its command runs locally through `dev.sh` as is.

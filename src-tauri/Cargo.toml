@@ -50,6 +50,7 @@ symphonia = { version = "0.6", default-features = false, features = [
 zip = { version = "9", default-features = false }
 
 funkot-core = { path = "../../funkot-autodj-for-ui/funkot-core" }
+funkot-shell = { path = "../shell" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
