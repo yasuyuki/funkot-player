@@ -1,0 +1,41 @@
+name: Experiment
+on: { push: { branches: [exp-263] } }
+permissions: { contents: read }
+jobs:
+  disk:
+    runs-on: windows-latest
+    env: { CARGO_INCREMENTAL: 0, CARGO_TERM_COLOR: always }
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: funkot-player }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: 1.100.1 }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: funkot-player/src-tauri
+          prefix-key: v4-rust
+          shared-key: windows-release
+          add-job-id-key: false
+          cache-all-crates: true
+          save-if: false
+      - shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusEnabled | Format-List
+          Get-PSDrive C,D | ft; Get-PhysicalDisk | ft FriendlyName,MediaType,Size; "$env:NUMBER_OF_PROCESSORS cpus"
+          $t='funkot-player/src-tauri/target'
+          Get-ChildItem $t -Recurse -File | Group-Object Extension | % { [pscustomobject]@{ext=$_.Name;n=$_.Count;MB=[int](($_.Group|Measure-Object Length -Sum).Sum/1MB)} } | Sort MB -Desc | Select -First 12 | ft
+          Get-ChildItem $t/release/build -Directory | % { [pscustomobject]@{n=$_.Name;MB=[int]((Get-ChildItem $_ -Recurse -File|Measure-Object Length -Sum).Sum/1MB)} } | Sort MB -Desc | Select -First 20 | ft
+          $g='C:\Program Files\Git\usr\bin\tar.exe'; $env:PATH="C:\Program Files\Git\usr\bin;$env:PATH"
+          function M($n,$b){ $s=[Diagnostics.Stopwatch]::StartNew(); & $b | Out-Host; "{0,-28}{1:n1}s exit {2}" -f $n,$s.Elapsed.TotalSeconds,$LASTEXITCODE }
+          M 'pack' { & $g --force-local -cf D:/a.tzst --use-compress-program 'zstd -T0' -C $t . }
+          (Get-Item D:/a.tzst).Length/1MB
+          M 'zstd only' { zstd -d -q -f D:/a.tzst -o D:/a.tar }
+          mkdir D:/x1,D:/x2,D:/x3,C:/x4 | Out-Null
+          M 'gnu tar D' { & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C D:/x1 }
+          M 'bsdtar D' { C:\Windows\System32\tar.exe -xf D:/a.tzst -C D:/x2 }
+          M 'bsdtar plain tar D' { C:\Windows\System32\tar.exe -xf D:/a.tar -C D:/x3 }
+          M 'gnu tar C' { & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C C:/x4 }
+          M 'devdrive' { $v=New-VHD -Path D:/dev.vhdx -SizeBytes 60GB -Dynamic -ErrorAction Continue; if(!$v){ "create vdisk file=D:\dev.vhdx maximum=60000 type=expandable`nattach vdisk`ncreate partition primary`nformat quick fs=refs`nassign letter=V" | Set-Content d.txt; diskpart /s d.txt } else { $v|Mount-VHD -Passthru|Initialize-Disk -Passthru|New-Partition -DriveLetter V -UseMaximumSize|Format-Volume -DevDrive -Confirm:$false -Force } }
+          M 'gnu tar V' { mkdir V:/x|Out-Null; & $g --force-local -xf D:/a.tzst --use-compress-program 'zstd -d' -C V:/x }
+          M 'bsdtar V' { mkdir V:/y|Out-Null; C:\Windows\System32\tar.exe -xf D:/a.tzst -C V:/y }
+          exit 0
