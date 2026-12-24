@@ -12,6 +12,7 @@ const {
   frontendConfigPath,
   readPin,
   readVerifiedPlayerBuild,
+  run,
   verifyPlayerBuild,
   verifyPinnedCore
 } = require('./verified-player-build.cjs');
@@ -118,4 +119,55 @@ test('only this process can read an issued build witness', () => {
   assert.throws(() => readVerifiedPlayerBuild(JSON.parse(JSON.stringify(forged))), /not issued by this process/);
   assert.throws(() => readVerifiedPlayerBuild({ binary: { file: 'old.exe', sha256: 'forged' } }), /not issued by this process/);
   assert.throws(() => verifyPlayerBuild(forged), /not issued by this process/);
+});
+
+test('a failed build command leaves its cause and output for a later reader', t => {
+  const child = script => [process.execPath, ['-e', `process.stdout.write('child-out'); process.stderr.write('child-err'); ${script}`]];
+  const cases = [
+    { name: 'exit', command: child('process.exitCode = 17'), message: /exited with status 17/, output: true },
+    { name: 'spawn', command: ['funkot-no-such-command', []], message: /could not run \(ENOENT\)/, code: 'ENOENT' },
+    { name: 'overflow', command: child("process.stdout.write('x'.repeat(4 * 1024 * 1024))"), message: /ENOBUFS/, code: 'ENOBUFS', output: true },
+    { name: 'deadline', command: child('setTimeout(() => {}, 60000)'), message: /deadline/, code: 'ETIMEDOUT', output: true, limit: 3000 }
+  ];
+  for (const { name, command: [file, args], message, code, output, limit = 60000 } of cases) {
+    const failureDirectory = temporaryRoot(t, '.verified-player-failure-');
+    assert.throws(() => run(file, args, { ...execution(), deadline: Date.now() + limit, failureDirectory }), error => {
+      assert.ok(error instanceof PlayerBuildVerificationError, name);
+      assert.match(error.message, message, name);
+      assert.equal(error.cause?.code, code, name);
+      const log = path.join(failureDirectory, 'failed-command.log');
+      assert.ok(error.message.includes(log), name);
+      const saved = fs.readFileSync(log, 'utf8');
+      assert.match(saved, message, name);
+      if (output) assert.match(saved, /--- stdout ---\nchild-out/, name);
+      if (output && name !== 'overflow') assert.match(saved, /--- stderr ---\nchild-err/, name);
+      return true;
+    });
+  }
+});
+
+test('unsaved failure output is reported as unsaved, and stderr reaches a caller without a directory', t => {
+  const failing = ['-e', "process.stderr.write('child-err'); process.exitCode = 1"];
+  const missing = path.join(temporaryRoot(t, '.verified-player-failure-'), 'missing');
+  assert.throws(() => run(process.execPath, failing, { ...execution(), failureDirectory: missing }), /could not be saved \(ENOENT\)/);
+  assert.throws(() => run(process.execPath, failing, execution()), /exited with status 1; child-err/);
+});
+
+test('a failed frontend build is readable from the build directory after the builder throws', t => {
+  const root = temporaryRoot(t, '.verified-player-frontend-');
+  const player = path.join(root, 'player'), core = path.join(root, 'funkot-autodj-for-ui'), work = path.join(root, 'work');
+  fs.mkdirSync(work);
+  write(path.join(core, 'tracked.txt'), 'core');
+  for (const directory of [core, player]) {
+    fs.mkdirSync(directory, { recursive: true });
+    command('git', ['init', '--quiet'], directory);
+  }
+  command('git', ['add', '.'], core);
+  command('git', ['-c', 'user.email=synthetic@example.invalid', '-c', 'user.name=Synthetic', 'commit', '--quiet', '-m', 'core'], core);
+  write(path.join(player, 'funkot-core.commit'), commandOutput('git', ['rev-parse', 'HEAD'], core));
+  write(path.join(player, 'node_modules', 'vite', 'bin', 'vite.js'), "console.error('vite-reason'); process.exitCode = 3;");
+  const builder = path.join(player, 'scripts', 'verified-player-build.cjs');
+  write(builder, fs.readFileSync(path.join(__dirname, 'verified-player-build.cjs')));
+  assert.throws(() => require(builder).buildVerifiedPlayer({ workDirectory: work }), /vite\.js build .* exited with status 3/);
+  assert.match(fs.readFileSync(path.join(work, 'failed-command.log'), 'utf8'), /vite-reason/);
 });

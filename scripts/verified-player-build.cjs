@@ -10,8 +10,8 @@ const { spawnSync } = require('node:child_process');
 const verifiedBuildWitnesses = new WeakMap();
 
 class PlayerBuildVerificationError extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message, options) {
+    super(message, options);
     this.name = 'PlayerBuildVerificationError';
   }
 }
@@ -99,7 +99,25 @@ function requireDirectory(directory, description) {
   return fs.realpathSync(directory);
 }
 
-function run(command, args, { cwd, env, deadline }) {
+function describeFailure({ error, signal, status }) {
+  if (error?.code === 'ETIMEDOUT') return 'exceeded the caller-provided deadline';
+  if (error?.code === 'ENOBUFS') return 'wrote more output than can be captured (ENOBUFS)';
+  if (error) return `could not run (${error.code || error.message})`;
+  return signal ? `was ended by ${signal}` : `exited with status ${status}`;
+}
+
+function saveFailedOutput(directory, stage, outcome, { stdout, stderr }) {
+  const file = path.join(directory, 'failed-command.log');
+  try {
+    fs.writeFileSync(file, `${stage} ${outcome}\n--- stdout ---\n${stdout || ''}\n--- stderr ---\n${stderr || ''}\n`, { flag: 'wx' });
+    return `its output is in ${file}`;
+  } catch (error) {
+    return `its output could not be saved (${error.code || error.message})`;
+  }
+}
+
+// A failure keeps the child's output in `failureDirectory`; a caller without one gets stderr in the message.
+function run(command, args, { cwd, env, deadline, failureDirectory }) {
   const remaining = deadline === undefined ? undefined : deadline - Date.now();
   if (remaining !== undefined && (!Number.isFinite(remaining) || remaining <= 0)) throw new PlayerBuildVerificationError('verified player build exceeded its caller-provided deadline');
   const result = spawnSync(command, args, {
@@ -110,7 +128,10 @@ function run(command, args, { cwd, env, deadline }) {
     windowsHide: true
   });
   if (result.error || result.status !== 0) {
-    throw new PlayerBuildVerificationError(`verified player build command failed: ${command}`);
+    const stage = [path.basename(command), ...args].join(' ');
+    const outcome = describeFailure(result);
+    const output = failureDirectory === undefined ? (result.stderr || '').trim() : saveFailedOutput(failureDirectory, stage, outcome, result);
+    throw new PlayerBuildVerificationError(`verified player build command failed: ${stage} ${outcome}${output && `; ${output}`}`, { cause: result.error });
   }
   return result.stdout;
 }
@@ -229,7 +250,7 @@ function buildVerifiedPlayer({ workDirectory, deadlineMs }) {
   const work = assertEmptyTaskRoot(workDirectory, playerDirectory, coreDirectory);
   const deadline = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
   const environment = cleanEnvironment();
-  const execution = { cwd: playerDirectory, env: environment, deadline };
+  const execution = { cwd: playerDirectory, env: environment, deadline, failureDirectory: work };
   const pin = verifyPinnedCore(playerDirectory, coreDirectory, execution);
   const before = capturePlayerInputInventory(playerDirectory, execution);
   const frontend = path.join(work, 'frontend');
@@ -249,7 +270,7 @@ function buildVerifiedPlayer({ workDirectory, deadlineMs }) {
     CARGO_BUILD_BUILD_DIR: build,
     TAURI_CONFIG: JSON.stringify({ identifier, build: { frontendDist: frontendConfigPath(playerDirectory, frontend) } })
   };
-  const cargoExecution = { cwd: playerDirectory, env: cargoEnvironment, deadline };
+  const cargoExecution = { ...execution, env: cargoEnvironment };
   const manifest = path.join(playerDirectory, 'src-tauri', 'Cargo.toml');
   const metadata = JSON.parse(run('cargo', ['metadata', '--locked', '--no-deps', '--format-version', '1', '--manifest-path', manifest], cargoExecution));
   const isolated = assertCargoDirectoriesInside(metadata, work);
@@ -292,6 +313,7 @@ module.exports = {
   cleanEnvironment,
   frontendConfigPath,
   readPin,
+  run,
   verifyPinnedCore,
   buildVerifiedPlayer,
   readVerifiedPlayerBuild,
