@@ -687,6 +687,13 @@ jobs:
           fetch-depth: 0
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
+      # The frontend's tests of the verified capture build read the core checkout.
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.build == 'true'
+        with:
+          repository: yasuyuki/funkot-autodj
+          ref: ${{ steps.scope.outputs.sha }}
+          path: funkot-autodj-for-ui
       - uses: actions/setup-node@v7
         if: steps.scope.outputs.build == 'true'
         with:
