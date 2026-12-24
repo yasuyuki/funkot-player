@@ -4420,6 +4420,11 @@ mod manual_next_discard_tests {
     }
 
     fn next_transition_origin(playback: &Playback) -> Origin {
+        // Rendering outruns the loader, and a track that ends alone starts no transition.
+        callbacks_until(playback, || {
+            let render = playback.render.lock().unwrap();
+            render.engine.next_track_path().is_some()
+        });
         let mut out = vec![0.0; 512];
         for _ in 0..200_000 {
             let mut state = playback.render.lock().unwrap();
