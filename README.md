@@ -388,8 +388,11 @@ the pairing port are only on its Wireless debugging screen, and the pairing
 port is not the connect port:
 
 ```sh
-ADB=1 ./dev.sh adb pair <ip>:<pair-port> <code>       # once per device
+ADB=1 ./dev.sh adb pair <ip>:<pair-port>              # once per device; type the code when asked
 ```
+
+When a wireless install cannot connect, `install-apk.sh` says whether the address
+is unreachable or the phone refused this computer, and what to do for each.
 
 `ADB=1` starts the persistent adb server (`./scripts/adb-server.sh start`) if
 needed. Stop it with `./scripts/adb-server.sh stop` (avoid `adb kill-server` —
