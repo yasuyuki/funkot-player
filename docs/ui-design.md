@@ -123,7 +123,21 @@ npm ci
 npx playwright install chromium
 ```
 
-On Linux, the host must also have the [Playwright Chromium system dependencies](https://playwright.dev/docs/browsers#install-system-dependencies). A normal development host can install them with `npx playwright install --with-deps chromium`; managed hosts use their existing dependency provisioning. Missing libraries are a setup failure, not a visual-review pass. Run the existing entrypoint:
+On Linux, the host must also have the [Playwright Chromium system dependencies](https://playwright.dev/docs/browsers#install-system-dependencies). A normal development host can install them with `npx playwright install --with-deps chromium`; managed hosts use their existing dependency provisioning. Missing libraries are a setup failure, not a visual-review pass.
+
+In the Docker toolchain, the image has the libraries, and `dev.sh` keeps the
+browsers in the `funkot-player-playwright` volume. Install once per Playwright
+version, then run the tests in any later container or checkout:
+
+```sh
+./dev.sh sh -ec 'npm ci; npx playwright install --only-shell chromium'
+./dev.sh npx playwright test one-entry --project=desktop
+```
+
+Old browser versions stay in the volume. To free the space when no container
+uses it, run `docker volume rm funkot-player-playwright` and install again.
+
+Run the existing entrypoint:
 
 ```sh
 npm run ui:capture

@@ -64,6 +64,7 @@ FUNKOT_CARGO_TARGET_EXPLICIT=0
 FUNKOT_CARGO_TARGET=${FUNKOT_CARGO_TARGET:-funkot-player-cargo-target}
 FUNKOT_GRADLE_CACHE=${FUNKOT_GRADLE_CACHE:-funkot-player-gradle}
 FUNKOT_CARGO_REGISTRY=${FUNKOT_CARGO_REGISTRY:-funkot-player-cargo-registry}
+FUNKOT_PLAYWRIGHT_BROWSERS=${FUNKOT_PLAYWRIGHT_BROWSERS:-funkot-player-playwright}
 export FUNKOT_CARGO_TARGET_EXPLICIT
 
 core_host=$(CDPATH= cd "$CORE_DIR" && pwd -P)
@@ -144,6 +145,9 @@ if [ "${GUI:-0}" = 1 ]; then
         -e RUST_LOG=${RUST_LOG:-info}"
 fi
 
+# `playwright install` removes browsers whose recorded checkout path is missing.
+# Every other checkout's path is missing in this container, so the removal would
+# take away a browser that a parallel run needs.
 # shellcheck disable=SC2086
 exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
     -v "$PWD":"$PLAYER_MOUNT" \
@@ -154,6 +158,9 @@ exec docker run --rm -i $NET $GUI_ARGS $CANDIDATE_ENV \
     -v "$FUNKOT_GRADLE_CACHE":/root/.gradle \
     -v funkot-player-android-home:/root/.android \
     -v "$FUNKOT_CARGO_TARGET":"$STORE_MOUNT" \
+    -v "$FUNKOT_PLAYWRIGHT_BROWSERS":/ms-playwright \
+    -e PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    -e PLAYWRIGHT_SKIP_BROWSER_GC=1 \
     -e CARGO_TARGET_DIR="$STORE_MOUNT" \
     -e CARGO_TERM_COLOR=never \
     -e GIT_CONFIG_COUNT=1 \
