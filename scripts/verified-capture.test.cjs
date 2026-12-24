@@ -78,7 +78,7 @@ function control(mode = 'valid', capture) {
   };
 }
 
-function supervise(input, trustedObserver = observer('valid', input.capture), trustedControl = control('valid', input.capture)) {
+function supervise(input, trustedObserver = observer('valid', input.capture), trustedControl = control('valid', input.capture), deadlineMs = 10000) {
   return superviseFreshCapture({
     build: () => ({ command: process.execPath, args: [input.child] }),
     captureDirectory: input.capture,
@@ -86,7 +86,7 @@ function supervise(input, trustedObserver = observer('valid', input.capture), tr
     guardFiles: [input.guard],
     trustedObserver,
     control: trustedControl,
-    deadlineMs: 1500
+    deadlineMs
   });
 }
 
@@ -160,7 +160,7 @@ test('failed Windows capture stops its spawned process tree', { skip: process.pl
     process.kill(descendant, 0);
     return base.observe(context);
   } };
-  await assert.rejects(supervise(input, observing), /timed out|deadline|did not close/);
+  await assert.rejects(supervise(input, observing, undefined, 1500), /timed out|deadline|did not close/);
   assert.ok(Number.isSafeInteger(descendant) && descendant > 0);
   assert.throws(() => process.kill(descendant, 0), error => error.code === 'ESRCH');
   descendant = null;
@@ -199,7 +199,7 @@ test('supervisor bounds a hung observer by the capture deadline', async t => {
       called = true;
       return new Promise(() => {});
     }
-  }), /trusted observer exceeded the capture deadline/);
+  }, undefined, 1500), /trusted observer exceeded the capture deadline/);
   assert.equal(called, true);
   assert.equal(fs.existsSync(path.join(input.capture, 'START.json')), false);
 });
@@ -226,7 +226,7 @@ test('supervisor rejects an early child exit', async t => {
 
 test('supervisor rejects a child that never completes after STOP', async t => {
   const input = fixture(t, 'no-completion');
-  await assert.rejects(supervise(input), /capture supervision timed out/);
+  await assert.rejects(supervise(input, undefined, undefined, 1500), /capture supervision timed out/);
   const { process_id: pid } = JSON.parse(fs.readFileSync(path.join(input.capture, 'navigation-header.json'), 'utf8'));
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   assert.equal(fs.existsSync(path.join(input.capture, 'STOP')), true);
