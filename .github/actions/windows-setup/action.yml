@@ -1,0 +1,103 @@
+name: Windows setup
+description: >-
+  Put the pinned Node, npm and Rust on a Windows runner and install the npm dependencies.
+  Rust downloads while the Node steps run.
+inputs:
+  node:
+    required: true
+  npm:
+    required: true
+  rust:
+    description: Rust version to install; empty for none
+    default: ''
+runs:
+  using: composite
+  steps:
+    # actions/cache prefers Git's tar and falls back to the one in Windows, which unpacks the
+    # Cargo output in a fraction of the time.
+    - name: Let caches use the tar in Windows
+      shell: pwsh
+      env:
+        RUST: ${{ inputs.rust }}
+      run: |
+        Rename-Item 'C:\Program Files\Git\usr\bin\tar.exe' 'git-tar.exe'
+        if ($env:RUST) {
+          $log = Join-Path $env:RUNNER_TEMP 'rustup'
+          $rustup = Start-Process rustup -ArgumentList 'toolchain', 'install', $env:RUST, '--profile', 'minimal', '--no-self-update' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+          "RUSTUP_PID=$($rustup.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        }
+    - name: Restore pinned Node and npm
+      id: tools
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}\node-npm
+        key: win-node-${{ inputs.node }}-npm-${{ inputs.npm }}
+    - name: Ensure pinned Node and npm
+      shell: pwsh
+      env:
+        NODE: ${{ inputs.node }}
+        NPM: ${{ inputs.npm }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $tools = Join-Path $env:RUNNER_TEMP 'node-npm'
+        $node = Join-Path $tools "node-v$env:NODE-win-x64"
+        $npm = Join-Path $tools 'npm'
+        if (-not (Test-Path -LiteralPath (Join-Path $npm 'npm.cmd'))) {
+          $zip = Join-Path $env:RUNNER_TEMP 'node.zip'
+          Invoke-WebRequest "https://nodejs.org/dist/v$env:NODE/node-v$env:NODE-win-x64.zip" -OutFile $zip
+          $sums = (Invoke-WebRequest "https://nodejs.org/dist/v$env:NODE/SHASUMS256.txt").Content
+          if ($sums -notmatch "(?m)^$((Get-FileHash $zip).Hash.ToLower())  node-v$([regex]::Escape($env:NODE))-win-x64\.zip$") { throw 'the Node archive does not match its published hash' }
+          Expand-Archive $zip $tools
+          & (Join-Path $node 'npm.cmd') install --global --prefix $npm --no-audit --no-fund "npm@$env:NPM"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        # Later lines come first in PATH.
+        $node, $npm | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+    - name: Save pinned Node and npm
+      if: github.ref == 'refs/heads/main' && steps.tools.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}\node-npm
+        key: ${{ steps.tools.outputs.cache-primary-key }}
+    - name: Restore npm cache
+      id: npm-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}\npm-cache
+        key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
+        restore-keys: npm-cache-Windows-
+    - name: Install npm dependencies
+      shell: pwsh
+      working-directory: funkot-player
+      env:
+        npm_config_cache: ${{ runner.temp }}\npm-cache
+        NODE: ${{ inputs.node }}
+        NPM: ${{ inputs.npm }}
+      run: |
+        $found = "$(node --version) $(npm --version)"
+        if ($found -ne "v$env:NODE $env:NPM") { throw "found Node and npm $found" }
+        npm ci
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Save npm cache
+      if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}\npm-cache
+        key: ${{ steps.npm-cache.outputs.cache-primary-key }}
+    - name: Finish the Rust install
+      if: inputs.rust != ''
+      shell: pwsh
+      env:
+        RUST: ${{ inputs.rust }}
+      run: |
+        Wait-Process -Id $env:RUSTUP_PID -ErrorAction SilentlyContinue
+        Get-Content (Join-Path $env:RUNNER_TEMP 'rustup.err')
+        $found = rustup run $env:RUST rustc --version
+        if ($LASTEXITCODE -ne 0) {
+          rustup toolchain install $env:RUST --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $found = rustup run $env:RUST rustc --version
+        }
+        $found
+        rustup default $env:RUST
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

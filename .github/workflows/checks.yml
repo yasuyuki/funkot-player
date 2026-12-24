@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./.github/actions/change-scope
       - name: Summarize selected and skipped checks
@@ -60,6 +61,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -115,6 +117,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -253,6 +256,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./.github/actions/change-scope
       - name: Prepare fixed verifier (GHCR cache)
@@ -292,6 +296,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./.github/actions/change-scope
       - name: Prepare fixed verifier (GHCR cache)
@@ -329,6 +334,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./.github/actions/change-scope
       - name: Install the pinned Rust
@@ -358,6 +364,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -495,6 +502,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -536,6 +544,7 @@ jobs:
     name: Windows frontend and native library
     runs-on: windows-latest
     env:
+      CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
     defaults:
       run:
@@ -545,6 +554,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -553,48 +563,12 @@ jobs:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.scope.outputs.sha }}
           path: funkot-autodj-for-ui
-      - uses: actions/setup-node@v7
+      - uses: ./funkot-player/.github/actions/windows-setup
         if: steps.scope.outputs.build == 'true'
         with:
-          node-version: ${{ steps.scope.outputs.node }}
-      - name: Restore npm cache
-        id: npm-cache
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
-          restore-keys: npm-cache-Windows-
-      - name: Restore pinned npm
-        id: npm-bin
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: win-npm-${{ steps.scope.outputs.npm }}
-      - name: Ensure pinned npm
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        env:
-          DOCKER_NPM: ${{ steps.scope.outputs.npm }}
-          npm_config_cache: ${{ runner.temp }}\npm-cache
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
-          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
-            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: Save pinned npm
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
-      - uses: dtolnay/rust-toolchain@master
-        if: steps.scope.outputs.native == 'true'
-        with:
-          toolchain: ${{ steps.scope.outputs.rust }}
+          node: ${{ steps.scope.outputs.node }}
+          npm: ${{ steps.scope.outputs.npm }}
+          rust: ${{ steps.scope.outputs.rust }}
       # rust-cache saves again only when a file it hashes changes. This file makes a new
       # core commit one of those changes; Cargo sees an empty configuration.
       - name: Tie the Cargo output cache to the core commit
@@ -611,14 +585,6 @@ jobs:
           add-job-id-key: false
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Record Windows toolchain
-        if: steps.scope.outputs.build == 'true'
-        shell: bash
-        env:
-          DOCKER_NPM: ${{ steps.scope.outputs.npm }}
-        run: |
-          test "$(npm --version)" = "$DOCKER_NPM"
-          { rustc --version 2>/dev/null || true; node --version; npm --version; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Sync core source timestamps for Rust cache
         if: steps.scope.outputs.native == 'true'
         run: python scripts/sync_core_mtimes.py ../funkot-autodj-for-ui src-tauri/target
@@ -643,19 +609,9 @@ jobs:
       - name: Build frontend
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
-        env:
-          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Save npm cache
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       # Windows app window builds the shipped feature set with tauri build.
       # The tests use the dev profile, which leaves only this crate unoptimized. Dependencies,
       # funkot-core included, are still optimized.
@@ -685,6 +641,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       # The frontend's tests of the verified capture build read the core checkout.
@@ -694,44 +651,11 @@ jobs:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.scope.outputs.sha }}
           path: funkot-autodj-for-ui
-      - uses: actions/setup-node@v7
+      - uses: ./funkot-player/.github/actions/windows-setup
         if: steps.scope.outputs.build == 'true'
         with:
-          node-version: ${{ steps.scope.outputs.node }}
-      - name: Restore npm cache
-        id: npm-cache
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
-          restore-keys: npm-cache-Windows-
-      - name: Restore pinned npm
-        id: npm-bin
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: win-npm-${{ steps.scope.outputs.npm }}
-      - name: Ensure pinned npm
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        env:
-          DOCKER_NPM: ${{ steps.scope.outputs.npm }}
-          npm_config_cache: ${{ runner.temp }}\npm-cache
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
-          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
-            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: Save pinned npm
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
+          node: ${{ steps.scope.outputs.node }}
+          npm: ${{ steps.scope.outputs.npm }}
       - name: Restore Playwright browser
         id: pw-cache
         if: steps.scope.outputs.frontend == 'true'
@@ -742,11 +666,7 @@ jobs:
       - name: Test frontend
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
-        env:
-          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run check
@@ -756,7 +676,6 @@ jobs:
         shell: pwsh
         env:
           PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
-          npm_config_cache: ${{ runner.temp }}\npm-cache
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ms-playwright
         run: |
           if ($env:PW_CACHE_HIT -ne 'true') {
@@ -771,12 +690,6 @@ jobs:
         with:
           name: windows-ui-report-${{ github.run_attempt }}
           path: funkot-player/artifacts/ui-review/report/
-      - name: Save npm cache
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Save Playwright browser
         if: steps.scope.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && steps.pw-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -788,6 +701,8 @@ jobs:
     name: Windows app window
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
     defaults:
       run:
         working-directory: funkot-player
@@ -796,6 +711,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
@@ -804,48 +720,12 @@ jobs:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.scope.outputs.sha }}
           path: funkot-autodj-for-ui
-      - uses: actions/setup-node@v7
+      - uses: ./funkot-player/.github/actions/windows-setup
         if: steps.scope.outputs.build == 'true'
         with:
-          node-version: ${{ steps.scope.outputs.node }}
-      - name: Restore npm cache
-        id: npm-cache
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
-          restore-keys: npm-cache-Windows-
-      - name: Restore pinned npm
-        id: npm-bin
-        if: steps.scope.outputs.build == 'true'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: win-npm-${{ steps.scope.outputs.npm }}
-      - name: Ensure pinned npm
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        env:
-          DOCKER_NPM: ${{ steps.scope.outputs.npm }}
-          npm_config_cache: ${{ runner.temp }}\npm-cache
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
-          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
-            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: Save pinned npm
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
-      - uses: dtolnay/rust-toolchain@master
-        if: steps.scope.outputs.build == 'true'
-        with:
-          toolchain: ${{ steps.scope.outputs.rust }}
+          node: ${{ steps.scope.outputs.node }}
+          npm: ${{ steps.scope.outputs.npm }}
+          rust: ${{ steps.scope.outputs.rust }}
       # rust-cache saves again only when a file it hashes changes. This file makes a new
       # core commit one of those changes; Cargo sees an empty configuration.
       - name: Tie the Cargo output cache to the core commit
@@ -881,19 +761,9 @@ jobs:
       - name: Build the app that ships
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
-        env:
-          npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node node_modules/@tauri-apps/cli/tauri.js build --no-bundle '--' --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Save npm cache
-        if: steps.scope.outputs.build == 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
       - name: Launch it and keep a picture of its window
         if: steps.scope.outputs.build == 'true'
         shell: pwsh
@@ -914,6 +784,7 @@ jobs:
         with:
           path: funkot-player
           fetch-depth: 0
+          filter: blob:none
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7

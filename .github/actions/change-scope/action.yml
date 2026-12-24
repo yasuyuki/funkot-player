@@ -1,7 +1,8 @@
 name: Change scope
 description: >-
   Read the pinned versions and decide which checks the change needs. Every Checks job runs
-  it on its own checkout, made with fetch-depth 0, instead of waiting for another job.
+  it on its own checkout, made with fetch-depth 0 and
+  filter blob:none, instead of waiting for another job.
 outputs:
   build:
     description: true when the app itself has to be built

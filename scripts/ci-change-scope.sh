@@ -236,7 +236,8 @@ if [ "${1:-}" = --classify ]; then
     exit
 fi
 
-if from=$(base 2>/dev/null) && files=$(git diff --name-only "$from" HEAD 2>/dev/null); then
+# Comparing names alone keeps a checkout without old file contents from fetching them.
+if from=$(base 2>/dev/null) && files=$(git diff --name-only --no-renames "$from" HEAD 2>/dev/null); then
     echo "changed since $from:" >&2
     printf '%s\n' "$files" | sed 's/^/  /' >&2
     result=$(printf '%s\n' "$files" | sed '/^$/d' | classify)
