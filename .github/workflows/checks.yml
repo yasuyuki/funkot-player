@@ -88,7 +88,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         if: steps.scope.outputs.proof_tlc_source_switch == 'true'
         with:
           path: ~/.cache/funkot-verification
@@ -144,7 +144,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         if: steps.scope.outputs.other_tlc == 'true'
         with:
           path: ~/.cache/funkot-verification
@@ -387,7 +387,7 @@ jobs:
       - name: Restore npm cache
         id: npm-cache
         if: steps.scope.outputs.build == 'true' && steps.scope.outputs.native != 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/npm-cache
           key: npm-cache-Linux-${{ hashFiles('funkot-player/package-lock.json') }}
@@ -406,7 +406,7 @@ jobs:
           npm run build
       - name: Save npm cache
         if: steps.scope.outputs.build == 'true' && steps.scope.outputs.native != 'true' && github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/npm-cache
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
@@ -484,7 +484,7 @@ jobs:
       - name: Restore the Cargo output
         id: cargo-target
         if: steps.scope.outputs.native == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cargo-target
@@ -527,7 +527,7 @@ jobs:
           done
       - name: Save the Cargo output
         if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             .cargo-target
@@ -591,7 +591,7 @@ jobs:
       - name: Restore the Cargo output
         id: cargo-target
         if: steps.scope.outputs.native == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             .cargo-target
@@ -624,7 +624,7 @@ jobs:
           find "$FUNKOT_CARGO_TARGET" -type d -path '*/build/funkot-player' -prune -exec rm -rf {} +
       - name: Save the Cargo output
         if: steps.scope.outputs.native == 'true' && github.ref == 'refs/heads/main' && steps.cargo-target.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             .cargo-target
@@ -749,7 +749,7 @@ jobs:
       - name: Restore Playwright browser
         id: pw-cache
         if: steps.scope.outputs.frontend == 'true'
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}\ms-playwright
           key: playwright-win-shell-${{ steps.scope.outputs.playwright }}
@@ -774,7 +774,7 @@ jobs:
           path: funkot-player/artifacts/ui-review/report/
       - name: Save Playwright browser
         if: steps.scope.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && matrix.width == 'desktop' && steps.pw-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}\ms-playwright
           key: ${{ steps.pw-cache.outputs.cache-primary-key }}

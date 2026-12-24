@@ -61,14 +61,14 @@ jobs:
           fi
       - name: Restore Android Cargo output
         id: android-cargo
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cargo-target-android
           key: android-cargo-${{ steps.core.outputs.rust }}-${{ hashFiles('funkot-player/src-tauri/Cargo.lock') }}-${{ steps.core.outputs.sha }}
           restore-keys: android-cargo-${{ steps.core.outputs.rust }}-
       - name: Restore Android Gradle cache
         id: android-gradle
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/gradle-cache
           key: android-gradle-${{ hashFiles('funkot-player/src-tauri/gen/android/**') }}
@@ -91,13 +91,13 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/cargo-target-android" "$RUNNER_TEMP/gradle-cache"
       - name: Save Android Cargo output
         if: github.ref == 'refs/heads/main' && steps.android-cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cargo-target-android
           key: ${{ steps.android-cargo.outputs.cache-primary-key }}
       - name: Save Android Gradle cache
         if: github.ref == 'refs/heads/main' && steps.android-gradle.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/gradle-cache
           key: ${{ steps.android-gradle.outputs.cache-primary-key }}
