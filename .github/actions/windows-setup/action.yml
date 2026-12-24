@@ -59,6 +59,9 @@ runs:
         }
         rustup default $env:RUST
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # Drive C: takes several times as long to unpack the tens of thousands of registry files.
+        "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-home')", 'CARGO_INCREMENTAL=0' |
+          Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         $found = rustc --version
         if ($found -notlike "rustc $env:RUST *") { throw "found $found" }
         $found

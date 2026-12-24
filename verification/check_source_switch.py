@@ -36,6 +36,9 @@ PLAYER_SOURCES = (
     "verification/source_switch/SourceSwitch.cfg",
     "verification/check_source_switch.py",
 )
+# The initially selected sources. Each part explores every state reachable from its source,
+# so the two parts together cover what one run covers.
+INITIAL_ACTIVE = 'InitialActive = {"normal", "playlist"}'
 CORE_SOURCES = ("funkot-core/src/engine.rs",)
 MUTATIONS = (
     (
@@ -231,6 +234,11 @@ def main():
     )
     parser.add_argument("--java", default="java", help="Java 25 executable")
     parser.add_argument("--output", type=Path, help="new or empty evidence directory")
+    parser.add_argument(
+        "--active",
+        choices=("normal", "playlist"),
+        help="check only the states reachable with this source selected first; run both for the full model",
+    )
     args = parser.parse_args()
     if args.setup:
         args.jar.parent.mkdir(parents=True, exist_ok=True)
@@ -287,8 +295,14 @@ def main():
                 **{"core/" + name: sha256(core_tree / name) for name in CORE_SOURCES},
             }
             cfg = (player_tree / "verification/source_switch/SourceSwitch.cfg").read_text()
+            if cfg.count(INITIAL_ACTIVE) != 1:
+                raise RuntimeError("the initial source selection no longer matches")
+            summary["active"] = args.active or "all"
+            baseline = cfg
+            if args.active:
+                baseline = cfg.replace(INITIAL_ACTIVE, f'InitialActive = {{"{args.active}"}}')
             summary["model"] = run_tlc(
-                player_tree, out, args.java, jar, "baseline", cfg, started
+                player_tree, out, args.java, jar, "baseline", baseline, started
             )
             summary["sensitivity"] = {}
             prepared_mutations = []

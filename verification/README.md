@@ -193,6 +193,11 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 ./scripts/check-release-invariants.sh
 ```
 
+CI checks the model in two parts at the same time, `--active normal` and `--active
+playlist`, by the source selected first. Each part explores every state reachable from its
+initial states, so both must pass. No state is in both parts: their distinct states,
+1,631,721 and 2,203,627, add up to the 3,835,348 of one full run.
+
 Select the working set before running. Outside a working set, put the official
 core checkout in sibling `funkot-autodj-for-ui`. Its clean HEAD must exactly
 match `funkot-core.commit`; a newer core is not substituted. The runner archives

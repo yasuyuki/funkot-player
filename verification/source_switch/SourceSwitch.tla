@@ -1,7 +1,7 @@
 -------------------------- MODULE SourceSwitch --------------------------
 EXTENDS Naturals, Integers, Sequences, FiniteSets, TLC
 
-CONSTANTS CheckEpoch, UseFence, CommitOnFailure, None
+CONSTANTS CheckEpoch, UseFence, CommitOnFailure, None, InitialActive
 
 (* Two initial occurrence identities per source, one fresh normal identity,
    two transaction attempts,
@@ -77,7 +77,7 @@ EmptyTx == [request |-> 0, op |-> "", fingerprint |-> None,
             normalBefore |-> <<>>, sessionUpdated |-> FALSE, publishQueue |-> FALSE,
             restoredBefore |-> None]
 
-Init == \E active \in Sources, audible \in {None} \cup Sources:
+Init == \E active \in InitialActive, audible \in {None} \cup Sources:
     LET current == IF audible = None THEN None ELSE Identity(audible, 1, 0)
         st == [active |-> active,
                normal |-> IF audible = "normal" THEN <<2>> ELSE <<1, 2>>,

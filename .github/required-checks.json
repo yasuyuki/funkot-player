@@ -33,7 +33,11 @@
   },
   {
     "app": "github-actions",
-    "name": "Windows frontend and native library"
+    "name": "Windows frontend"
+  },
+  {
+    "app": "github-actions",
+    "name": "Windows native library"
   },
   {
     "app": "github-actions",
@@ -53,7 +57,11 @@
   },
   {
     "app": "github-actions",
-    "name": "Source switch model"
+    "name": "Source switch model (normal)"
+  },
+  {
+    "app": "github-actions",
+    "name": "Source switch model (playlist)"
   },
   {
     "app": "github-actions",

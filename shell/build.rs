@@ -11,5 +11,9 @@ fn main() {
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .unwrap_or_default();
+    // Without these, Cargo compares the exact modification times that the script changes.
+    for input in ["build.rs", "Cargo.toml", "src"] {
+        println!("cargo:rerun-if-changed={input}");
+    }
     println!("cargo:rustc-env=FUNKOT_SHELL_TREE={}", tree.trim());
 }

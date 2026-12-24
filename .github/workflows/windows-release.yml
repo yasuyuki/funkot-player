@@ -37,49 +37,11 @@ jobs:
           ref: ${{ steps.core.outputs.sha }}
           path: funkot-autodj-for-ui
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: ./funkot-player/.github/actions/windows-setup
         with:
-          node-version: ${{ steps.core.outputs.node }}
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: npm-cache-Windows-${{ hashFiles('funkot-player/package-lock.json') }}
-          restore-keys: npm-cache-Windows-
-
-      - name: Restore pinned npm
-        id: npm-bin
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: win-npm-${{ steps.core.outputs.npm }}
-
-      - name: Ensure pinned npm
-        env:
-          DOCKER_NPM: ${{ steps.core.outputs.npm }}
-          npm_config_cache: ${{ runner.temp }}\npm-cache
-        run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'npm-pinned'
-          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'npm.cmd'))) {
-            npm install --global --prefix $prefix --no-audit --no-fund "npm@$env:DOCKER_NPM"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $prefix | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-
-      - name: Save pinned npm
-        if: github.ref == 'refs/heads/main' && steps.npm-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-pinned
-          key: ${{ steps.npm-bin.outputs.cache-primary-key }}
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.core.outputs.rust }}
+          node: ${{ steps.core.outputs.node }}
+          npm: ${{ steps.core.outputs.npm }}
+          rust: ${{ steps.core.outputs.rust }}
 
       - name: Assert pinned toolchain versions
         run: ./scripts/assert-toolchain-versions.ps1
@@ -124,23 +86,14 @@ jobs:
           ./scripts/set-version.sh --check
           ./scripts/check-release-invariants.sh
 
-      - name: Install npm dependencies and test frontend
+      - name: Test frontend
         env:
           npm_config_cache: ${{ runner.temp }}\npm-cache
         run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Save npm cache
-        if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ runner.temp }}\npm-cache
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Build Windows release binary and NSIS installer
         env:
