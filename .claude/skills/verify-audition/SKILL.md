@@ -23,8 +23,8 @@ the 〔再開〕 banner and the in-app pause button:
   that refuses pause and skip, or an audition that plays with no banner.
 
 The model is `verification/audition/Audition.tla`. Each action is one store or one
-locked section in `src-tauri/src/lib.rs`. Its source comments bind a line or span
-to an expected code fragment. The runner checks those references against the
+locked section in `src-tauri/src/lib.rs`. Its source comments bind a function
+(for a UI source, the file) to an expected code fragment. The runner checks those references against the
 archived revision before TLC runs.
 
 ## When to use
@@ -82,10 +82,11 @@ violations the fix removes.
   `RestoreOnFailure = FALSE`) breaks it again.
 - `sensitivity edit no longer matches`: `Audition.cfg` changed shape; update the
   edits in `MUTATIONS`.
-- A source-reference failure names the model line and cited source span. Read
-  the actual source before updating the citation or fragment. A moved line with
-  unchanged behavior needs a citation update. Changed behavior needs an action
-  audit before the check can pass.
+- A source-reference failure names the model line and the cited function. Read
+  the actual source before updating the citation or fragment. Moved or rewrapped
+  lines do not fail. Text renamed or moved to another function with unchanged
+  behavior needs a citation update. Changed behavior needs an action audit
+  before the check can pass.
 
 The two Rust tests are the code-level half of the check.
 `failed_audition_prepare_restores_the_listeners_pause` fails if a failed prepare
@@ -98,7 +99,7 @@ cannot see such a code change, because the model is written by hand.
 Change the code, then the matching model action and its line comment, in the same
 task. If the change adds a step that releases or takes the lock, or writes one of
 the flags above, add it as its own action. After changing the source-reference
-check, insert a line above a cited source line in an isolated committed copy and
+check, change a cited source line in an isolated committed copy and
 confirm that the normal runner fails before TLC. Rerun the check, read the result with
 `/statechart`, and move the sync commit.
 
@@ -112,6 +113,6 @@ output-device loss. The Android `onNativeControl` pause actions take the same lo
 but are not separate model actions. The audio callback's pause store when the main
 engine finishes is outside the lock and outside the model. A pass covers the model,
 not the audio callback or the UI polling.
-Source-reference validation checks text at the declared lines. It cannot prove
+Source-reference validation checks text inside the cited functions. It cannot prove
 that a model action has the same semantics as the code, or detect a new write
 outside the declared references. Keep the manual action audit.

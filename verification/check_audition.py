@@ -12,6 +12,7 @@ import tempfile
 import time
 
 import check_source_switch as shared
+from check_transport_phase import function_bodies, layout_free
 
 SPEC = "verification/audition/Audition.tla"
 CONFIG = "verification/audition/Audition.cfg"
@@ -23,6 +24,7 @@ PLAYER_SOURCES = (
     CONFIG,
     "verification/check_audition.py",
     "verification/check_source_switch.py",
+    "verification/check_transport_phase.py",
 )
 SERIAL = "  Serialize = TRUE\n"
 RESTORE = "  RestoreOnFailure = TRUE\n"
@@ -54,33 +56,36 @@ SOURCE_FILES = {
 }
 SOURCE_REFERENCE_COUNT = 21
 SOURCE_REFERENCE = re.compile(
-    r"\\\*\s+(?P<source>[^\s:]+):(?P<start>\d+)(?:-(?P<end>\d+))?(?:\s+\|\s+(?P<fragment>.+))?\s*$"
+    r"\\\*\s+(?P<source>[\w.]+\.(?:rs|svelte|ts))(?P<scope>\S*)(?:\s+\|\s+(?P<fragment>.+?))?\s*$"
 )
 
 
 def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
-    model = tree / SPEC
+    """Find every cited fragment in its lib.rs function, or anywhere in its UI source.
+
+    A citation names no line, so code that only moves keeps it valid.
+    """
+    bodies = function_bodies((tree / SOURCE_FILES["lib.rs"]).read_text(encoding="utf-8"))
     references = 0
-    for line_number, line in enumerate(model.read_text().splitlines(), start=1):
+    for line_number, line in enumerate((tree / SPEC).read_text(encoding="utf-8").splitlines(), start=1):
         match = SOURCE_REFERENCE.search(line)
         if match is None:
             continue
-        source = match["source"]
-        start = int(match["start"])
-        end = int(match["end"] or start)
-        reference = source + ":" + match["start"]
-        if match["end"] is not None:
-            reference += "-" + match["end"]
-        location = f"Audition.tla:{line_number} ({reference})"
+        source, scope, fragment = match["source"], match["scope"], match["fragment"]
+        location = f"Audition.tla:{line_number} ({source}{scope})"
         if source not in SOURCE_FILES:
             raise RuntimeError(f"source reference {location} names an unsupported source")
-        fragment = match["fragment"]
         if fragment is None:
             raise RuntimeError(f"source reference {location} is missing expected fragment")
-        source_lines = (tree / SOURCE_FILES[source]).read_text().splitlines()
-        if start < 1 or end < start or end > len(source_lines):
-            raise RuntimeError(f"source reference {location} is out of range")
-        if fragment not in "\n".join(source_lines[start - 1 : end]):
+        if source == "lib.rs":
+            if scope[1:] not in bodies:
+                raise RuntimeError(f"source reference {location} must name a function lib.rs defines")
+            texts = bodies[scope[1:]]
+        elif scope:
+            raise RuntimeError(f"source reference {location} must name the file alone")
+        else:
+            texts = [(tree / SOURCE_FILES[source]).read_text(encoding="utf-8")]
+        if not any(layout_free(fragment) in layout_free(text) for text in texts):
             raise RuntimeError(
                 f"source reference {location} does not contain expected fragment {fragment!r}"
             )

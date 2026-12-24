@@ -24,11 +24,15 @@ class AuditionSourceTests(unittest.TestCase):
         self.model.parent.mkdir(parents=True)
         self.source = self.tree / "src-tauri/src/lib.rs"
         self.source.parent.mkdir(parents=True)
-        self.source.write_text("one\nAUDITION_LOCK.lock()?;\nthree\n")
+        self.source.write_text(self.function("AUDITION_LOCK.lock()?;"))
         self.model.write_text(
             "Action ==\n"
-            "    /\\ TRUE  \\* lib.rs:2 | AUDITION_LOCK.lock()?;\n"
+            "    /\\ TRUE  \\* lib.rs:audition | AUDITION_LOCK.lock()?;\n"
         )
+
+    @staticmethod
+    def function(body, name="audition"):
+        return f"fn {name}() {{\n    {body}\n}}\n"
 
     def validate(self):
         return CHECK.validate_source_references(self.tree, expected_count=1)
@@ -40,21 +44,35 @@ class AuditionSourceTests(unittest.TestCase):
         player_root = Path(__file__).resolve().parents[1]
         self.assertEqual(CHECK.validate_source_references(player_root), 21)
 
-    def test_inserted_line_above_cited_line_is_rejected(self):
-        self.source.write_text("inserted\none\nAUDITION_LOCK.lock()?;\nthree\n")
-        with self.assertRaisesRegex(RuntimeError, r"Audition.tla:2.*lib.rs:2"):
+    def test_moved_or_rewrapped_code_keeps_its_reference(self):
+        for text in (
+            "inserted\n" + self.function("AUDITION_LOCK.lock()?;"),
+            self.function("AUDITION_LOCK\n        .lock()?;"),
+        ):
+            with self.subTest(text=text):
+                self.source.write_text(text)
+                self.assertEqual(self.validate(), 1)
+
+    def test_text_found_only_in_another_function_is_rejected(self):
+        self.source.write_text(
+            self.function("OTHER_LOCK.lock()?;") + self.function("AUDITION_LOCK.lock()?;", "other")
+        )
+        with self.assertRaisesRegex(RuntimeError, r"Audition.tla:2.*lib.rs:audition"):
             self.validate()
 
     def test_changed_cited_text_is_rejected(self):
-        self.source.write_text("one\nOTHER_LOCK.lock()?;\nthree\n")
-        with self.assertRaisesRegex(RuntimeError, r"Audition.tla:2.*lib.rs:2"):
+        self.source.write_text(self.function("OTHER_LOCK.lock()?;"))
+        with self.assertRaisesRegex(RuntimeError, r"Audition.tla:2.*lib.rs:audition"):
             self.validate()
 
     def test_invalid_or_missing_reference_metadata_is_rejected(self):
         for metadata in (
-            "lib.rs:4 | AUDITION_LOCK.lock()?;",
-            "lib.rs:2",
-            "unknown.rs:2 | AUDITION_LOCK.lock()?;",
+            "lib.rs:gone | AUDITION_LOCK.lock()?;",
+            "lib.rs | AUDITION_LOCK.lock()?;",
+            "lib.rs:2 | AUDITION_LOCK.lock()?;",
+            "lib.rs:audition",
+            "unknown.rs:audition | AUDITION_LOCK.lock()?;",
+            "PlaybackBar.svelte:136 | {#if auditioning}",
         ):
             with self.subTest(metadata=metadata):
                 self.model.write_text("Action == /\\ TRUE  \\* " + metadata + "\n")
@@ -67,7 +85,7 @@ class AuditionSourceTests(unittest.TestCase):
             self.validate()
 
     def test_runner_rejects_bad_reference_before_tlc(self):
-        self.model.write_text("Action == /\\ TRUE  \\* lib.rs:4 | AUDITION_LOCK.lock()?;\n")
+        self.model.write_text("Action == /\\ TRUE  \\* lib.rs:gone | AUDITION_LOCK.lock()?;\n")
         output = self.tree / "evidence"
         called = False
         original_file = CHECK.__file__
@@ -105,7 +123,7 @@ class AuditionSourceTests(unittest.TestCase):
         self.assertFalse(called)
         summary = json.loads((output / "summary.json").read_text())
         self.assertEqual(summary["status"], "FAIL")
-        self.assertRegex(summary["error"], r"Audition.tla:1.*lib.rs:4")
+        self.assertRegex(summary["error"], r"Audition.tla:1.*lib.rs:gone")
 
 
 if __name__ == "__main__":
