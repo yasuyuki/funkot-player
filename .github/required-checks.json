@@ -33,11 +33,11 @@
   },
   {
     "app": "github-actions",
-    "name": "Windows frontend"
+    "name": "Windows frontend and native library"
   },
   {
     "app": "github-actions",
-    "name": "Windows native library"
+    "name": "Linux native library"
   },
   {
     "app": "github-actions",
@@ -49,7 +49,7 @@
   },
   {
     "app": "github-actions",
-    "name": "Native library"
+    "name": "Linux frontend"
   },
   {
     "app": "github-actions",

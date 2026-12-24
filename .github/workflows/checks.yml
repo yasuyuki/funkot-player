@@ -358,8 +358,8 @@ jobs:
             ${{ runner.temp }}/output-guard-proof/cargo.log
           if-no-files-found: error
 
-  build-and-test:
-    name: Frontend and native library
+  linux-frontend:
+    name: Linux frontend
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -441,7 +441,7 @@ jobs:
         run: python3 scripts/test-dev-source-attribution.py
 
   native-library:
-    name: Native library
+    name: Linux native library
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -534,6 +534,18 @@ jobs:
             .cargo-registry
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
+  # The rules that protect main require this name, so it stands for both jobs.
+  build-and-test:
+    name: Frontend and native library
+    needs: [linux-frontend, native-library]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Linux jobs to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = 'success success'
+
   # The Linux and Windows jobs never compile cfg(target_os = "android") or cfg(mobile) code.
   # Clippy does not link, so it needs only the NDK compilers for the C++ dependency, which
   # `tauri android build` would otherwise set.
@@ -619,46 +631,8 @@ jobs:
             .cargo-registry
           key: ${{ steps.cargo-target.outputs.cache-primary-key }}
 
-  windows-frontend:
-    name: Windows frontend
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: funkot-player
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: funkot-player
-          fetch-depth: 0
-          filter: blob:none
-      - id: scope
-        uses: ./funkot-player/.github/actions/change-scope
-      - uses: actions/checkout@v7
-        if: steps.scope.outputs.build == 'true'
-        with:
-          repository: yasuyuki/funkot-autodj
-          ref: ${{ steps.scope.outputs.sha }}
-          path: funkot-autodj-for-ui
-      - uses: ./funkot-player/.github/actions/windows-setup
-        if: steps.scope.outputs.build == 'true'
-        with:
-          node: ${{ steps.scope.outputs.node }}
-          npm: ${{ steps.scope.outputs.npm }}
-      - name: Verify the official core selection
-        if: steps.scope.outputs.build == 'true'
-        shell: bash
-        run: ./scripts/check-funkot-core-commit.sh
-      - name: Test frontend
-        if: steps.scope.outputs.build == 'true'
-        shell: pwsh
-        run: |
-          npm test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  windows-native:
-    name: Windows native library
+  windows-build-and-test:
+    name: Windows frontend and native library
     runs-on: windows-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -674,13 +648,13 @@ jobs:
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
-        if: steps.scope.outputs.native == 'true'
+        if: steps.scope.outputs.build == 'true'
         with:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.scope.outputs.sha }}
           path: funkot-autodj-for-ui
       - uses: ./funkot-player/.github/actions/windows-setup
-        if: steps.scope.outputs.native == 'true'
+        if: steps.scope.outputs.build == 'true'
         with:
           node: ${{ steps.scope.outputs.node }}
           npm: ${{ steps.scope.outputs.npm }}
@@ -718,9 +692,17 @@ jobs:
           }
           "LIBCLANG_PATH=$env:LIBCLANG_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Verify the official core selection
-        if: steps.scope.outputs.native == 'true'
+        if: steps.scope.outputs.build == 'true'
         shell: bash
         run: ./scripts/check-funkot-core-commit.sh
+      - name: Test frontend
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Windows app window builds the shipped feature set with tauri build.
       # The tests use the dev profile, which leaves only this crate unoptimized. Dependencies,
       # funkot-core included, are still optimized.

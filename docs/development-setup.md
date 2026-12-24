@@ -134,10 +134,13 @@ Notes:
   own workspace tests and any real-audio acceptance required by its development instructions.
 - Checks runs only the steps reachable from the changed files via
   `scripts/ci-change-scope.sh` (unlisted paths select every check); skipped jobs
-  still succeed under the same names. Linux `Frontend and native library` and `Native library` pull
+  still succeed under the same names. `Linux frontend` and `Linux native library` pull
   the lightweight `desktop` stage image from `Dockerfile` when Rust checks are needed.
   `Android Clippy` pulls the full image, because the other jobs never compile the code under
   `cfg(target_os = "android")` or `cfg(mobile)`. Its command runs locally through `dev.sh` as is.
+- The repository rules that protect `main` require some checks by name. Keep each of those names
+  on a check that still covers the same work: `gh api repos/yasuyuki/funkot-player/rulesets`
+  lists the rules, and a push without a required name is refused.
 - Checks also builds the Windows app, launches it on the runner and keeps a picture of its window.
   `gh run download <run> -n windows-window` fetches `window.png`, `playlist-picker.png`,
   `history.png` and `result.json`, so a change can be looked at on Windows without a Windows
