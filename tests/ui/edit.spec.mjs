@@ -341,11 +341,18 @@ test("all-tracks compares duplicate names and continues editing without losing t
     document.documentElement.style.fontSize = "200%";
   });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await rows.nth(7).scrollIntoViewIfNeeded();
+  // Enlarged rows leave fewer mounted near the view: scroll from the top until this one is.
+  const eighth = rows.filter({ has: page.locator(".path", { hasText: /^track-8\.mp3$/ }) });
+  await page.locator(".main").evaluate(el => { el.scrollTop = 0; });
+  await expect(async () => {
+    if (await eighth.count() === 0) await page.locator(".main").evaluate(el => { el.scrollTop += el.clientHeight; });
+    expect(await eighth.count()).toBe(1);
+  }).toPass({ intervals: [50], timeout: 10000 });
+  await eighth.scrollIntoViewIfNeeded();
   const clipped = await rows.locator("strong, .artist, .path").evaluateAll(elements =>
     elements.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.textContent));
   expect(clipped).toEqual([]);
-  const enlargedOpener = rows.nth(7).locator(narrow ? ".card-status button" : ".bars").first();
+  const enlargedOpener = eighth.locator(narrow ? ".card-status button" : ".bars").first();
   await enlargedOpener.click();
   await page.locator(".chip-editor:visible button").first().click({ trial: true });
   await page.keyboard.press("Escape");
@@ -458,4 +465,97 @@ test("track menu opens that track's intro/outro editor in All tracks", async ({ 
     await expect(target.getByRole("button", { name: "Edit track" })).toBeFocused();
     await expect(target.locator(".card-editor")).toHaveCount(0);
   }
+});
+
+async function openManyTracks(page) {
+  await page.goto("/tests/ui/");
+  await expect(page.locator(".library li.row")).toHaveCount(6, { timeout: 15000 });
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const rows = Array.from({ length: 1000 }, (_, i) => ({ ...store.libraryList[i % 6], title: `Track ${i}`,
+      path: `/fixture/music/Folder ${Math.floor(i / 40)}/track-${i}.mp3`, content_hash: String(i).padStart(64, "0") }));
+    store.library = new Map(rows.map(row => [row.path, row]));
+    window.__uiFixture.setReply("refresh_library", { rows, persistence_error: null });
+  });
+}
+
+test("all-tracks mounts only the rows near the view and keeps folders, columns and places", async ({ page }, testInfo) => {
+  const narrow = testInfo.project.name === "narrow";
+  await openManyTracks(page);
+  await openView(page, "all");
+  const main = page.locator(".main");
+  const tracks = page.locator(".wrap [data-track-path]");
+  const track = i => page.locator(`.wrap [data-track-path$="/track-${i}.mp3"]`);
+  await expect(track(0)).toBeInViewport();
+  expect(await tracks.count()).toBeLessThan(100);
+  const columns = () => page.locator(".wrap th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
+  const widths = await columns();
+  // Cards wrap to different heights: the end moves until the last ones are measured.
+  const toEnd = () => expect(async () => {
+    await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(track(999)).toBeInViewport({ timeout: 200 });
+  }).toPass({ timeout: 5000 });
+  if (narrow) await page.locator(".wrap summary").first().click();
+
+  await main.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+  await expect(track(0)).toHaveCount(0);
+  await expect.poll(() => tracks.count()).toBeGreaterThan(5);
+  expect(await tracks.count()).toBeLessThan(100);
+  expect(await columns()).toEqual(widths);
+  // Every folder's header still stands before its own tracks.
+  const order = await page.locator(narrow ? ".wrap .group-head, .wrap .card" : ".wrap tbody tr:not(.spacer)").evaluateAll(els =>
+    els.map(el => el.dataset.trackPath?.match(/track-(\d+)/)[1] ?? el.textContent.match(/Folder (\d+)/)[0]));
+  const whole = Array.from({ length: 1000 }, (_, i) => i % 40 === 0 ? [`Folder ${i / 40}`, String(i)] : [String(i)]).flat();
+  const from = whole.indexOf(order[0]);
+  expect(order).toEqual(whole.slice(from, from + order.length));
+
+  await toEnd();
+  if (narrow) {
+    await expect(track(999)).toHaveAttribute("aria-posinset", "40");
+    await expect(track(999)).toHaveAttribute("aria-setsize", "40");
+  } else {
+    // One header row, 25 folders and 1000 tracks.
+    await expect(page.locator(".table")).toHaveAttribute("aria-rowcount", "1026");
+    await expect(track(999)).toHaveAttribute("aria-rowindex", "1026");
+  }
+
+  await main.evaluate(el => { el.scrollTop = 0; });
+  await expect(track(0)).toBeInViewport();
+  if (narrow) await expect(page.locator(".wrap details").first()).toHaveAttribute("open", "");
+
+  // Emptied while scrolled far down, then filled with a short list.
+  await toEnd();
+  await page.evaluate(async () => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    const all = store.library;
+    store.library = new Map();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    store.library = new Map([...all].slice(0, 6));
+  });
+  await expect(tracks).toHaveCount(6);
+  await expect(track(0)).toBeInViewport();
+});
+
+test("the track menu's editor and its return reach a track far outside the mounted rows", async ({ page }, testInfo) => {
+  const narrow = testInfo.project.name === "narrow";
+  await openManyTracks(page);
+  const main = page.locator(".main");
+  const target = page.locator('.wrap [data-track-path$="/track-700.mp3"]');
+  await page.evaluate(async () => (await import("/src/lib/ui.svelte.ts")).ui.openBarsEditor("/fixture/music/Folder 17/track-700.mp3"));
+  const editor = narrow ? target.locator(".card-editor") : page.locator(".wrap tr.chip-row");
+  await expect(editor.getByRole("button", { name: "32", exact: true }).first()).toBeFocused();
+  // Rows measured after the jump must not push the editor out of view.
+  await page.waitForTimeout(300);
+  await expect(editor.getByRole("button", { name: "32", exact: true }).first()).toBeInViewport();
+  await expect(target).toBeInViewport();
+
+  // The open editor's row leaves the DOM; Escape still returns to its button.
+  await main.evaluate(el => { el.scrollTop = 0; });
+  await expect(target).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const opener = narrow ? target.getByRole("button", { name: "Edit track" }) : target.locator(".bars").first();
+  await expect(opener).toBeFocused();
+  await page.waitForTimeout(300);
+  await expect(opener).toBeInViewport();
+  await expect(page.locator(".wrap .chip-editor")).toHaveCount(0);
 });

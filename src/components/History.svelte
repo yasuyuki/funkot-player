@@ -18,6 +18,8 @@
     toggleSelected,
   } from "../lib/selection";
   import SelectionBar from "./SelectionBar.svelte";
+  import { groupedKeys, groupHeaderKey, groupSlices } from "../lib/list-window";
+  import { WindowedList } from "../lib/list-window.svelte";
   import PlaylistSource from "./PlaylistSource.svelte";
   import TrackMenu from "./TrackMenu.svelte";
   import { createLongPress, type MenuPoint } from "../lib/track-menu";
@@ -117,6 +119,14 @@
   let history = $derived(store.playHistory);
   let tracks = $derived(playedOnly(history?.tracks ?? []));
   let days = $derived(groupPlaysByDay(history?.log ?? []));
+
+  // Every play is kept: mount only the rows near the view.
+  const win = new WindowedList(40);
+  let keyedDays = $derived(days.map((day) => ({
+    key: day.key,
+    rows: day.rows.map((row, index) => ({ key: `${row.at_ms}:${row.track_hash}:${index}`, row })),
+  })));
+  let shown = $derived(win.range(view === "tracks" ? tracks.map((row) => row.track_hash) : groupedKeys(keyedDays)));
 
   let now = $derived.by(() => {
     void history;
@@ -233,9 +243,14 @@
     {#if tracks.length === 0}
       <p class="empty">{t.historyEmpty}</p>
     {:else}
-      <ul class="list">
-        {#each tracks as row (row.track_hash)}
+      <!-- Spacers, not padding: a padding change stops the browser from holding the view when a play is added above. -->
+      <ul class="list" {@attach win.list}>
+        <li role="presentation" style:height="{shown.before}px"></li>
+        {#each tracks.slice(shown.first, shown.last) as row, offset (row.track_hash)}
           <li
+            {@attach win.row(row.track_hash)}
+            aria-setsize={tracks.length}
+            aria-posinset={shown.first + offset + 1}
             class="row"
             class:missing={row.missing}
             onpointerdown={(e) => onTrackRowPointerDown(e, row)}
@@ -264,45 +279,58 @@
             <span class="count">{t.playCount(row.count)}</span>
           </li>
         {/each}
+        <li role="presentation" style:height="{shown.after}px"></li>
       </ul>
     {/if}
   {:else if days.length === 0}
     <p class="empty">{t.historyLogEmpty}</p>
   {:else}
-    {#each days as day (day.key)}
-      <h3 class="day">{formatDayHeading(day.rows[0].at_ms)}</h3>
-      <ul class="list">
-        {#each day.rows as row, index (`${row.at_ms}:${row.track_hash}:${index}`)}
-          <li
-            class="row"
-            class:missing={row.missing}
-            onpointerdown={(e) => onLogRowPointerDown(e, row)}
-            onpointermove={press.move}
-            onpointerup={press.cancel}
-            onpointercancel={press.cancel}
-            oncontextmenu={(e) => onLogRowContextMenu(e, row)}
-          >
-            {#if selectMode}
-              <input
-                type="checkbox"
-                class="pick"
-                checked={row.path !== null && selected.has(row.path)}
-                disabled={row.missing || row.path === null}
-                onchange={() => row.path && (selected = toggleSelected(selected, row.path))}
-                aria-label={t.selectTrackLabel(titleOf(row))}
-              />
-            {/if}
-            <span class="at">{formatTime(row.at_ms)}</span>
-            <div class="text">
-              <div class="title">{titleOf(row)}</div>
-              <div class="sub">
-                <span class="artist">{row.artist || t.noLabel}</span>
-              </div>
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {/each}
+    <div {@attach win.list}>
+      <div style:height="{shown.before}px"></div>
+      {#each groupSlices(keyedDays, shown) as part (keyedDays[part.group].key)}
+        {@const day = keyedDays[part.group]}
+        {#if part.header}
+          <h3 class="day" {@attach win.row(groupHeaderKey(day.key))}>{formatDayHeading(day.rows[0].row.at_ms)}</h3>
+        {/if}
+        {#if part.last > part.first}
+          <ul class="list">
+            {#each day.rows.slice(part.first, part.last) as { key, row }, offset (key)}
+              <li
+                {@attach win.row(key)}
+                aria-setsize={day.rows.length}
+                aria-posinset={part.first + offset + 1}
+                class="row"
+                class:missing={row.missing}
+                onpointerdown={(e) => onLogRowPointerDown(e, row)}
+                onpointermove={press.move}
+                onpointerup={press.cancel}
+                onpointercancel={press.cancel}
+                oncontextmenu={(e) => onLogRowContextMenu(e, row)}
+              >
+                {#if selectMode}
+                  <input
+                    type="checkbox"
+                    class="pick"
+                    checked={row.path !== null && selected.has(row.path)}
+                    disabled={row.missing || row.path === null}
+                    onchange={() => row.path && (selected = toggleSelected(selected, row.path))}
+                    aria-label={t.selectTrackLabel(titleOf(row))}
+                  />
+                {/if}
+                <span class="at">{formatTime(row.at_ms)}</span>
+                <div class="text">
+                  <div class="title">{titleOf(row)}</div>
+                  <div class="sub">
+                    <span class="artist">{row.artist || t.noLabel}</span>
+                  </div>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/each}
+      <div style:height="{shown.after}px"></div>
+    </div>
   {/if}
 
   {#if menu}
@@ -381,7 +409,9 @@
   .filter { background: transparent; border-color: transparent; }
 
   .day {
-    margin: var(--space-md) 0 var(--space-xs);
+    /* Padding, not margin: the window measures the box. */
+    margin: 0;
+    padding: var(--space-md) 0 var(--space-xs);
     font-size: var(--font-size-sm);
     font-weight: 600;
     color: var(--color-text-dim);
