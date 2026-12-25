@@ -1,54 +1,100 @@
 ------------------------------ MODULE AudioFocus ------------------------------
-(* Pausing for a phone call and coming back, on Android.
-   Source at 3a5d7fe (#271): PlaybackService.kt
-   (audioFocusListener, publishState, onStartCommand, setPausedFromSession,
-   syncInPlace, onDestroy). Everything here runs on the main thread, so one
-   action = one handler run. *)
+(* Pausing for a phone call and coming back, on Android (#271).
+   PlaybackService.kt handlers run on the main thread, so one handler run is one
+   action. The app's button runs on another thread: it flips the pause and
+   clears the flag (one action, PressInApp), and the posted sync publishes later
+   (Sync). Each "\* FILE:FN | FRAGMENT" comment is checked by
+   check_audio_focus.py. *)
 EXTENDS Naturals
-CONSTANTS MaxPresses, MaxCalls
-VARIABLES paused, resumeOwed, registered, call, svc, wish, presses, calls
+CONSTANTS
+  MaxPresses, MaxCalls,
+  \* Whether a press from each place cancels the automatic resume. The code has
+  \* all three TRUE; the runner turns each off to show that YourPauseStays breaks.
+  AppCancels, SessionCancels, NotificationCancels
+VARIABLES
+  paused,      \* PLAYBACK.paused in Rust
+  resumeOwed,  \* pausedForTransientFocus
+  registered,  \* hasAudioFocus: Android tells this service when the call ends
+  call,        \* a phone call is going on
+  svc,         \* "front" (foreground), "back" (alive, may be reaped), "gone"
+  wish,        \* what the listener last asked for
+  presses, calls
 vars == <<paused, resumeOwed, registered, call, svc, wish, presses, calls>>
+
+TypeOK ==
+  /\ paused \in BOOLEAN /\ resumeOwed \in BOOLEAN /\ registered \in BOOLEAN
+  /\ call \in BOOLEAN /\ svc \in {"front", "back", "gone"}
+  /\ wish \in {"play", "pause"}
+  /\ presses \in 0..MaxPresses /\ calls \in 0..MaxCalls
+
 Init ==
   /\ paused = FALSE /\ resumeOwed = FALSE /\ registered = TRUE
   /\ call = FALSE /\ svc = "front" /\ wish = "play" /\ presses = 0 /\ calls = 0
 
-(* publishState after `paused` became p with the flag at f *)
+\* publishState once `paused` is p and the flag is f. Android refuses the focus
+\* during a call to a service that does not hold it.
 Publish(p, f) ==
   /\ paused' = p /\ resumeOwed' = f
-  /\ svc' = IF p THEN "back" ELSE "front"
-  /\ registered' = IF ~p THEN registered \/ ~call   \* denied during a call
-                   ELSE IF f THEN registered ELSE FALSE
+  /\ svc' = IF p THEN "back" ELSE "front"      \* PlaybackService.kt:publishState | leaveForeground(remove = false)
+  /\ registered' =
+       IF ~p THEN registered \/ ~call          \* PlaybackService.kt:publishState | ensureAudioFocus()
+       ELSE IF f THEN registered ELSE FALSE    \* PlaybackService.kt:publishState | if (!pausedForTransientFocus) { abandonAudioFocus()
 
 CallStarts ==
   /\ ~call /\ calls < MaxCalls /\ calls' = calls + 1 /\ call' = TRUE
-  /\ IF registered /\ ~paused THEN Publish(TRUE, TRUE)
+  /\ IF registered /\ ~paused
+     THEN Publish(TRUE, TRUE)                  \* PlaybackService.kt:audioFocusListener | if (!currentlyPaused) { pausedForTransientFocus = true applyControlState(onNativeControl(CONTROL_PAUSE))
      ELSE UNCHANGED <<paused, resumeOwed, registered, svc>>
   /\ UNCHANGED <<wish, presses>>
+
 CallEnds ==
   /\ call /\ call' = FALSE
   /\ IF registered /\ resumeOwed
-     THEN paused' = FALSE /\ resumeOwed' = FALSE /\ svc' = "front" /\ UNCHANGED registered
+     THEN /\ paused' = FALSE /\ resumeOwed' = FALSE /\ svc' = "front"  \* PlaybackService.kt:audioFocusListener | if (pausedForTransientFocus) { pausedForTransientFocus = false applyControlState(onNativeControl(CONTROL_PLAY))
+          /\ UNCHANGED registered
      ELSE UNCHANGED <<paused, resumeOwed, registered, svc>>
   /\ UNCHANGED <<wish, presses, calls>>
 
-Press(f) ==
+Press(p) ==
   /\ presses < MaxPresses /\ presses' = presses + 1
-  /\ wish' = IF paused THEN "play" ELSE "pause"
-  /\ Publish(~paused, f) /\ UNCHANGED <<call, calls>>
-\* the app's own button and the lock screen / headset leave the flag alone
-PressInAppOrLockScreen == Press(resumeOwed)
-\* the notification's button clears it
-PressInNotification == Press(FALSE)
+  /\ wish' = IF p THEN "pause" ELSE "play"
+  /\ UNCHANGED <<call, calls>>
+AfterPress(cancels) == IF cancels THEN FALSE ELSE resumeOwed
 
-(* Android destroys a service about a minute after it leaves the foreground;
-   onDestroy abandons the focus and the flag dies with the service object. *)
+\* The button in the app. A service that is gone has no flag to clear.
+PressInApp ==
+  /\ Press(~paused) /\ paused' = ~paused       \* lib.rs:toggle_pause | flip_paused(&playback.paused); service_listener_pressed();
+  /\ resumeOwed' = AfterPress(AppCancels)      \* PlaybackService.kt:listenerPressedFrom | instance?.pausedForTransientFocus = false syncFrom(context)
+  /\ UNCHANGED <<registered, svc>>
+
+\* Lock screen and headset: play or pause, also when that changes nothing.
+PressInSession(p) ==
+  /\ Press(p)
+  /\ Publish(p, AfterPress(SessionCancels))    \* PlaybackService.kt:setPausedFromSession | svc.pausedForTransientFocus = false svc.applyControlState(onNativeControl(control))
+
+\* The notification's button.
+PressInNotification ==
+  /\ Press(~paused)
+  /\ Publish(~paused, AfterPress(NotificationCancels))  \* PlaybackService.kt:onStartCommand | ACTION_TOGGLE -> { pausedForTransientFocus = false onNativeControl(CONTROL_TOGGLE)
+
+\* The posted half of PressInApp, and every track change.
+Sync ==
+  /\ Publish(paused, resumeOwed)               \* PlaybackService.kt:syncInPlace | publishState(onNativeControl(CONTROL_QUERY), fromStart = false)
+  /\ UNCHANGED <<call, wish, presses, calls>>
+
+(* Android destroys a service about a minute after it leaves the foreground.
+   The flag is a field of the service, so it goes too. *)
 AndroidStopsService ==
-  /\ svc = "back" /\ svc' = "gone" /\ registered' = FALSE /\ resumeOwed' = FALSE
+  /\ svc = "back" /\ svc' = "gone"
+  /\ registered' = FALSE /\ resumeOwed' = FALSE  \* PlaybackService.kt:onDestroy | abandonAudioFocus() instance = null
   /\ UNCHANGED <<paused, call, wish, presses, calls>>
 
-Next == CallStarts \/ CallEnds \/ PressInAppOrLockScreen \/ PressInNotification
-        \/ AndroidStopsService
+Next ==
+  \/ CallStarts \/ CallEnds
+  \/ PressInApp \/ PressInNotification \/ \E p \in BOOLEAN : PressInSession(p)
+  \/ Sync \/ AndroidStopsService
 Spec == Init /\ [][Next]_vars
+
 \* After you press pause, nothing but you starts the music again.
 YourPauseStays == wish = "pause" => paused
 \* Music that a call interrupted plays again once the call is over.

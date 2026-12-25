@@ -18,6 +18,7 @@ flags() {
     proof_tlc_manual_next=false
     proof_tlc_audition=false
     proof_tlc_transport_phase=false
+    proof_tlc_audio_focus=false
     proof_tlc_cache_lifecycle=false
     proofs=false
     for arg in "$@"; do
@@ -27,18 +28,18 @@ flags() {
                 proof_kani=true proof_loom=true proof_output_guard=true
                 proof_tlc_source_switch=true proof_tlc_manual_next=true
                 proof_tlc_audition=true proof_tlc_transport_phase=true
-                proof_tlc_cache_lifecycle=true proofs=true ;;
+                proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true proofs=true ;;
             *=*)
                 eval "$arg" ;;
         esac
     done
-    case "$proof_kani$proof_loom$proof_output_guard$proof_tlc_source_switch$proof_tlc_manual_next$proof_tlc_audition$proof_tlc_transport_phase$proof_tlc_cache_lifecycle" in
+    case "$proof_kani$proof_loom$proof_output_guard$proof_tlc_source_switch$proof_tlc_manual_next$proof_tlc_audition$proof_tlc_transport_phase$proof_tlc_audio_focus$proof_tlc_cache_lifecycle" in
         *true*) proofs=true ;;
     esac
-    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_cache_lifecycle=%s proofs=%s ' \
+    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_audio_focus=%s proof_tlc_cache_lifecycle=%s proofs=%s ' \
         "$frontend" "$native" "$cycle_reference" "$dev_attribution" \
         "$proof_kani" "$proof_loom" "$proof_output_guard" \
-        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_cache_lifecycle" "$proofs"
+        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle" "$proofs"
 }
 
 expect() {
@@ -84,7 +85,7 @@ classified .claude/skills/verify-manual-next/SKILL.md \
     | expect "$(flags proof_tlc_manual_next=true)" 'manual next proof skill'
 
 classified .claude/skills/verify-unknown/SKILL.md \
-    | expect "$(flags proof_kani=true proof_loom=true proof_output_guard=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_cache_lifecycle=true)" 'unknown verify skill'
+    | expect "$(flags proof_kani=true proof_loom=true proof_output_guard=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'unknown verify skill'
 
 classified package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json \
     packaging/msix/Package.appxmanifest packaging/msix/scripts/pack-msix.ps1 packaging/msix/README.md docs/store-submission.md \
@@ -118,7 +119,7 @@ classified src-tauri/src/playlist_service/tests.rs \
     | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'playlist service tests source'
 
 classified src-tauri/src/lib.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true)" 'lib.rs'
+    | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'lib.rs'
 
 classified src/App.svelte src-tauri/src/mix_duration.rs \
     | expect "$(flags frontend=true native=true proof_output_guard=true)" 'frontend and general rust'
@@ -163,10 +164,14 @@ classified verification/output_guard/check.py \
     | expect "$(flags proof_output_guard=true)" 'output guard verifier'
 
 classified verification/check_source_switch.py \
-    | expect "$(flags proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_cache_lifecycle=true)" 'shared tlc runner'
+    | expect "$(flags proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'shared tlc runner'
 
 classified verification/check_transport_phase.py \
-    | expect "$(flags proof_tlc_transport_phase=true proof_tlc_manual_next=true)" 'transport phase and shared function parser'
+    | expect "$(flags proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_manual_next=true)" 'transport phase and shared function parser'
+
+classified verification/check_audio_focus.py verification/audio_focus/AudioFocus.tla \
+    .claude/skills/verify-audio-focus/SKILL.md .claude/skills/verify-android-app/SKILL.md \
+    | expect "$(flags proof_tlc_audio_focus=true)" 'audio focus model and skills'
 
 for file in .github/workflows/checks.yml scripts/ci-change-scope.sh verification/model.tla; do
     classified docs/a.md "$file" | expect "$everything" "$file"

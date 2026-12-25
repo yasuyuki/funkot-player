@@ -5,8 +5,8 @@ stateDiagram-v2
   state "Legend" as legend {
     lg0: normal
     lg1: call
-    lg2: Breaks CallGivesMusicBack or YourPauseStays
-    lg3: Path to the CallGivesMusicBack or YourPauseStays bug
+    lg2: Breaks CallGivesMusicBack
+    lg3: Path to the CallGivesMusicBack bug
   }
   class lg0 blue
   class lg1 yellow
@@ -18,31 +18,27 @@ stateDiagram-v2
   s3: 通話中に自分で再生
   s4: 通話中に自分で一時停止
   s5: 通話で一時停止#12539;予約が消えた
-  s6: 通話中に自分で再生#12539;復帰の予約あり
-  s7: 通話が終わっても止まったまま
-  s8: 通話中に自分で一時停止#12539;復帰の予約あり
-  s9: 止めたのに鳴っている
+  s6: 通話が終わっても止まったまま
   [*] --> s0
   s0 --> s1: 一時停止を押す
   s0 --> s2: 着信
   s1 --> s0: 再生を押す
   s1 --> s4: 着信
+  s2 --> s3: 再生を押す
   s2 --> s0: 通話が終わる
-  s2 --> s3: 再生を押す#65339;通知#65341;
+  s2 --> s4: 一時停止を押す
   s2 --> s5: 約1分たちAndroidがサービスを止める
-  s2 --> s6: 再生を押す#65339;アプリ#12539;ロック画面#65341;
   s3 --> s0: 通話が終わる
   s3 --> s4: 一時停止を押す
+  s0 --> s3: 着信
   s4 --> s3: 再生を押す
   s4 --> s1: 通話が終わる
+  s5 --> s4: 一時停止を押す
   s5 --> s3: 再生を押す
-  s5 --> s7: 通話が終わる
-  s6 --> s0: 通話が終わる
-  s6 --> s4: 一時停止を押す#65339;通知#65341;
-  s6 --> s8: 一時停止を押す#65339;アプリ#12539;ロック画面#65341;
-  s7 --> s0: 再生を押す
-  s8 --> s9: 通話が終わる
-  s8 --> s4: 約1分たちAndroidがサービスを止める
+  s5 --> s6: 通話が終わる
+  s6 --> s0: 再生を押す
+  s6 --> s1: 一時停止を押す
+  s6 --> s5: 着信
   classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
   class s0 blue
   class s0 bugPath
@@ -53,13 +49,6 @@ stateDiagram-v2
   class s4 yellow
   class s5 yellow
   class s5 bugPath
-  class s6 yellow
+  class s6 blue
+  class s6 breaks
   class s6 bugPath
-  class s7 blue
-  class s7 breaks
-  class s7 bugPath
-  class s8 yellow
-  class s8 bugPath
-  class s9 blue
-  class s9 breaks
-  class s9 bugPath
