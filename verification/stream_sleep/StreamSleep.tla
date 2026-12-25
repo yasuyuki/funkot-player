@@ -1,8 +1,9 @@
 ----------------------------- MODULE StreamSleep -----------------------------
 (* When the output stream sleeps while paused, and when it wakes.
-   Source at 3a5d7fe (#272): lib.rs
+   Source with the #272 fix: lib.rs
    flip_paused / record_pause_change, the callback in open_output_stream, the
-   audio_thread loop; audio_power.rs.
+   audio_thread loop; audio_power.rs. Left out: StreamInvalidated, which asks
+   for a reopen while callbacks go on, so the next sleep reports a loss.
    One action = one atomic access or one section that no other thread can see
    half done. Timeouts (1 s awake, 60 s asleep) are a free Tick. *)
 EXTENDS Naturals
@@ -29,25 +30,26 @@ PressNotifies ==
   /\ press = "saving" /\ press' = "idle" /\ wake' = TRUE
   /\ UNCHANGED <<paused, stream, dev, err, moved, sounding, flag, cb, at, saw, screen, reallyLost, presses, glitches, losses>>
 
-(* audio callback: read `paused`, render, then store PHASE and the fade flag *)
+(* audio callback: clear the error mark, take the render lock, read `paused`,
+   render, then store PHASE and the fade flag. cb # "idle" holds the lock. *)
 CallbackRenders ==
   /\ cb = "idle" /\ stream = "running" /\ dev
-  /\ moved' = TRUE
+  /\ moved' = TRUE /\ err' = FALSE
   /\ IF paused /\ ~sounding THEN cb' = "silent" /\ UNCHANGED sounding
      ELSE IF paused THEN cb' = "fading" /\ sounding' \in BOOLEAN
      ELSE cb' = "playing" /\ sounding' = TRUE
-  /\ UNCHANGED <<paused, press, wake, stream, dev, err, flag, at, saw, screen, reallyLost, presses, glitches, losses>>
+  /\ UNCHANGED <<paused, press, wake, stream, dev, flag, at, saw, screen, reallyLost, presses, glitches, losses>>
 CallbackReports ==
   /\ cb # "idle" /\ cb' = "idle"
   /\ flag' = (cb = "silent" \/ (paused /\ ~sounding))
   /\ screen' = IF cb = "playing" THEN "playing" ELSE "paused"
   /\ UNCHANGED <<paused, press, wake, stream, dev, err, moved, sounding, at, saw, reallyLost, presses, glitches, losses>>
 
-(* cpal reports an Xrun and keeps running: STREAM_ERROR_SEEN stays set *)
+(* cpal reports an Xrun and keeps running: StreamErrorMark ignores that kind *)
 Glitch ==
   /\ stream = "running" /\ dev /\ glitches < MaxGlitches
-  /\ glitches' = glitches + 1 /\ err' = TRUE
-  /\ UNCHANGED <<paused, press, wake, stream, dev, moved, sounding, flag, cb, at, saw, screen, reallyLost, presses, losses>>
+  /\ glitches' = glitches + 1
+  /\ UNCHANGED <<paused, press, wake, stream, dev, err, moved, sounding, flag, cb, at, saw, screen, reallyLost, presses, losses>>
 DeviceGoes ==
   /\ dev /\ stream # "none" /\ losses < MaxLosses
   /\ losses' = losses + 1 /\ dev' = FALSE /\ err' = TRUE /\ reallyLost' = TRUE
@@ -64,18 +66,23 @@ LooksUp ==
 Lose == at' = "closing" /\ screen' = "lost"
 Stay == at' = "wait" /\ UNCHANGED screen
 Rest == UNCHANGED <<paused, press, wake, dev, err, sounding, flag, cb, saw, reallyLost, presses, glitches, losses>>
-Want == saw /\ flag
-FallsAsleep ==
-  /\ at = "deciding" /\ stream = "running" /\ Want /\ stream' = "asleep"
+\* fade_finished: a set flag counts only when read again under the render lock.
+Want == saw /\ flag /\ cb = "idle"
+WantNot == ~(saw /\ flag) \* neither: the thread waits for the callback
+DecidesToSleep ==
+  /\ at = "deciding" /\ stream = "running" /\ Want /\ at' = "pausing"
+  /\ UNCHANGED <<stream, moved, screen>> /\ Rest
+FallsAsleep == \* the lock is free again before stream.pause()
+  /\ at = "pausing" /\ stream' = "asleep"
   /\ UNCHANGED moved /\ (IF err THEN Lose ELSE Stay) /\ Rest
 StaysAsleep ==
   /\ at = "deciding" /\ stream = "asleep" /\ Want /\ UNCHANGED <<stream, moved>>
   /\ (IF err THEN Lose ELSE Stay) /\ Rest
 Wakes ==
-  /\ at = "deciding" /\ stream = "asleep" /\ ~Want /\ stream' = "running"
+  /\ at = "deciding" /\ stream = "asleep" /\ WantNot /\ stream' = "running"
   /\ moved' = FALSE /\ (IF err \/ ~dev THEN Lose ELSE Stay) /\ Rest
 KeepsRunning ==
-  /\ at = "deciding" /\ stream = "running" /\ ~Want /\ UNCHANGED stream
+  /\ at = "deciding" /\ stream = "running" /\ WantNot /\ UNCHANGED stream
   /\ moved' = FALSE /\ (IF ~moved /\ (err \/ ~dev) THEN Lose ELSE Stay) /\ Rest
 Closes ==
   /\ at = "closing" /\ cb = "idle" /\ at' = "wait" /\ stream' = "none"
@@ -88,8 +95,8 @@ Reopens ==
   /\ UNCHANGED <<paused, press, wake, dev, err, sounding, cb, saw, reallyLost, presses, glitches, losses>>
 
 Next == PressFlips \/ PressNotifies \/ CallbackRenders \/ CallbackReports
-        \/ Glitch \/ DeviceGoes \/ DeviceReturns \/ LooksUp \/ FallsAsleep
-        \/ StaysAsleep \/ Wakes \/ KeepsRunning \/ Closes \/ Reopens
+        \/ Glitch \/ DeviceGoes \/ DeviceReturns \/ LooksUp \/ DecidesToSleep
+        \/ FallsAsleep \/ StaysAsleep \/ Wakes \/ KeepsRunning \/ Closes \/ Reopens
 Spec == Init /\ [][Next]_vars
 
 Parked == stream = "asleep" /\ at = "wait" /\ ~wake /\ press = "idle" /\ cb = "idle"
@@ -99,4 +106,6 @@ LostMeansLost == screen = "lost" => reallyLost
 PlayWakes == Parked => paused
 \* The output only sleeps once the fade-out is finished.
 SleepsAfterFade == Parked => ~sounding
+\* A device that is gone stays marked until the stream is closed.
+LossStaysMarked == ~dev /\ stream # "none" => err
 =============================================================================

@@ -335,13 +335,14 @@ or identity mapping are verification drift and must be corrected before PASS.
 Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
 against the code with `check_audio_focus.py`, and its rules hold; how to run and
 read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
-The other two still report rules that the code breaks, and CI does not run them.
+CI does not run the other two: `library_list` still reports rules that the code
+breaks, and the rules of `stream_sleep` hold.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |
 | `library_list` | rescans, background analysis and labels meeting in the list on screen | `FoundTracksAreAnalyzed`, `YourLabelStays`, `AnalysisIsShown` ([#270](https://github.com/yasuyuki/funkot-player/issues/270)) |
 | `audio_focus` | an Android phone call pausing playback, and playback coming back | none |
-| `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
+| `stream_sleep` | the output stream sleeping while paused, and waking | none |
 
 The `library_list` paths were replayed on the real frontend store against a
 stand-in backend, and the `audio_focus` paths on an Android emulator
