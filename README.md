@@ -313,7 +313,12 @@ owner, and only wireless debugging needs it.
 
 No Docker and no toolchain. CI runs it on every push
 (`.github/workflows/checks.yml`); run it yourself before building a release
-APK, because that build happens locally and never passes through CI.
+APK, because the signed build happens locally and never passes through CI.
+
+When Android build inputs change, `.github/workflows/android-dependencies.yml`
+also builds an unsigned release APK. `scripts/check-android-r8-jni.py` then
+fails if a method that `src-tauri/src/lib.rs` calls by name is not in its DEX
+files after R8. It does not run the app.
 
 It exists for one shape of bug: **release-only, silent, and invisible to debug
 testing.** `isMinifyEnabled` is false for debug and true for release, so
