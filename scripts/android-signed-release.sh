@@ -1,8 +1,9 @@
 #!/bin/sh
 # Host paths default to this machine and are overridable:
-#   FUNKOT_HANDOFF_DIR  Windows-visible dir (bundle + apk.sh + owner.path)
+#   FUNKOT_HANDOFF_DIR  Windows-visible dir (bundle + apk.sh); the owner only reads it
 #   FUNKOT_APK_DROP     signed APK destination
-#   FUNKOT_OWNER_PLAYER owner funkot-player checkout, else handoff owner.path
+#   FUNKOT_OWNER_PLAYER owner funkot-player checkout, else the one owner-set saved in
+#                       the owner's own config directory
 #   FUNKOT_ADB_ADDR     wireless ip:port; install uses USB unless this is set
 set -eu
 
@@ -76,9 +77,14 @@ drop_apk() {
     printf '%s\n' /srv/funkot-agent/incoming-apk/app-universal-release.apk
 }
 
+# The owner runs code from this checkout, so the agent, who can write the handoff
+# directory, must not be able to choose it.
 owner_path_file() {
-    printf '%s\n' "$(handoff_dir)/owner.path"
+    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/funkot-player/owner.path"
 }
+
+# For messages, which the owner may paste: no home directory in them.
+OWNER_PATH_LABEL='${XDG_CONFIG_HOME:-~/.config}/funkot-player/owner.path'
 
 player_checkout_ok() {
     [ -f "$1/dev.sh" ] && [ -f "$1/src-tauri/Cargo.toml" ]
@@ -97,7 +103,7 @@ owner_player() {
             return
         fi
     fi
-    die "owner checkout missing or invalid; re-run owner-set (or apk.sh owner-set)"
+    die "no valid owner checkout in $OWNER_PATH_LABEL; as the owner, run: apk.sh owner-set <checkout>"
 }
 
 player_root() {
@@ -392,6 +398,8 @@ cmd_plan() {
         owner=n/a
     elif owner_configured; then
         owner=set
+    elif [ "$(id -un)" = "funkot-agent" ]; then
+        owner=unknown
     else
         owner=missing
     fi
@@ -420,12 +428,12 @@ cmd_owner_set() {
         die "missing .secrets/upload-keystore.jks in the checkout"
 
     file=$(owner_path_file)
-    dir=$(dirname "$file")
-    mkdir -p "$dir"
+    umask 077
+    mkdir -p "$(dirname "$file")" || die "cannot create the directory of $OWNER_PATH_LABEL"
     tmp=$file.tmp.$$
     printf '%s\n' "$player" > "$tmp" || {
         rm -f "$tmp"
-        die "failed to write $file"
+        die "cannot write $OWNER_PATH_LABEL"
     }
     mv "$tmp" "$file"
     printf '%s\n' "$player"

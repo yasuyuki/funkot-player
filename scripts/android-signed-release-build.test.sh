@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 script=$root/scripts/android-signed-release.sh
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT INT TERM
 
 real_git=$(command -v git)
 seed=$tmp/seed
@@ -253,7 +253,8 @@ run_release() {
         FUNKOT_TEST_ENGINE_SHA="$engine_sha" \
         FUNKOT_TEST_ADB_CALLS="$adb_calls" \
         FUNKOT_TEST_ADB_DEVICE_CALLS="$adb_device_calls" \
-        FUNKOT_OWNER_PLAYER="$player" \
+        FUNKOT_OWNER_PLAYER="${FUNKOT_TEST_OWNER_PLAYER-$player}" \
+        XDG_CONFIG_HOME="$case_dir/config" \
         FUNKOT_HANDOFF_DIR="$handoff" \
         FUNKOT_APK_DROP="$case_dir/drop/app.apk" \
         FUNKOT_HOST_ADB="${FUNKOT_TEST_HOST_ADB:-$tmp/bin/adb}" \
@@ -306,6 +307,28 @@ must_have '^sh ' "$calls" 'invalid certificate was not checked'
 must_not_have '^adb ' "$calls" 'invalid certificate reached adb'
 
 echo 'PASS clean fixed-SHA prepare/build, build/install separation and invalid certificate'
+
+new_fixture registered-owner
+export FUNKOT_TEST_OWNER_PLAYER=
+chmod 555 "$handoff"
+snapshot_tree "$handoff" "$case_dir/handoff.before"
+run_release owner-set "$player" > /dev/null
+run_release plan > "$case_dir/plan"
+must_have '^owner=set$' "$case_dir/plan" 'plan does not see the registration'
+run_release build > "$case_dir/build.log" 2>&1 || {
+    cat "$case_dir/build.log" >&2
+    fail 'build failed with a registered owner and a read-only handoff'
+}
+must_have '^result:      ready$' "$case_dir/build.log" 'registered owner build is not ready'
+run_release install > /dev/null
+must_have '^-s release-serial install -r ' "$adb_calls" 'registered owner did not install'
+# The adb stand-in records the pairing and then refuses it.
+run_release pair 10.0.0.9 40000 123456 > /dev/null 2>&1 || true
+must_have '^pair 10.0.0.9:40000 123456$' "$adb_calls" 'registered owner did not reach pairing'
+snapshot_tree "$handoff" "$case_dir/handoff.after"
+cmp "$case_dir/handoff.before" "$case_dir/handoff.after" || fail 'the owner wrote to the handoff directory'
+unset FUNKOT_TEST_OWNER_PLAYER
+echo 'PASS a registered owner plans, builds, installs and pairs with a read-only handoff'
 
 # A failed build ends with the same block, keeps its exit status and leaves no ready APK.
 refuse_build() {
