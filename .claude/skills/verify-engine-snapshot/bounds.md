@@ -35,7 +35,6 @@ Production `publish` runs while the render mutex is held. Callers at the sync co
 - the main-engine publish in `open_output_stream`, after `render.try_lock`, and only when this buffer is not auditioning
 - `publish_engine_observation` in `src-tauri/src/playlist_service.rs` on the save-failure and stale-token paths, each after `playback.render.lock`
 - `commit_future_update_on` in `src-tauri/src/lib.rs`, the source-replacement commit for both `playlist_service.rs` callers, after `playback.render.lock`
-
 - `Playback::publish_paused_engine` in `src-tauri/src/lib.rs`, from `switch_while_paused` with the guard `dispatch_manual_next` holds, and from `refresh_next_while_paused` after `playback.render.try_lock`
 
 A new caller that publishes without that mutex makes this proof blocked. Two overlapping writers are outside the model.
