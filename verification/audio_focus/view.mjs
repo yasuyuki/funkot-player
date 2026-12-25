@@ -14,7 +14,7 @@ export const step = (a, f, t) => {
   if (a.startsWith('PressIn')) return press(t);
   return {
     // The app's play flips the pause first and asks for the focus a moment later.
-    CallStarts: !f.paused && f.svc !== 'front' ? '再生を押した直後の着信' : '着信',
+    CallStarts: !f.paused && !t.paused && f.svc !== 'front' ? '再生を押した直後の着信' : '着信',
     CallEnds: '通話が終わる',
     Sync: '曲の切り替わりなどで状態を読み直す',
     AndroidStopsService: '約1分たちAndroidがサービスを止める',

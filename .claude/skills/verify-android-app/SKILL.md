@@ -10,7 +10,11 @@ description: >-
 
 Status: verified on Android 14 (API 34, x86_64). `app-play-then-pause` and
 `shade-play-then-pause` fail on the code before
-[#271](https://github.com/yasuyuki/funkot-player/issues/271) and pass after it.
+[#271](https://github.com/yasuyuki/funkot-player/issues/271) and pass after it;
+`app-play-pause-play`, `app-paused-before-play` and `shade-play-pause-play` do so
+for [#273](https://github.com/yasuyuki/funkot-player/issues/273).
+The #273 scenarios and `no-press` also pass on Android 16 (API 36, `google_apis`),
+the version the app targets.
 
 Pick a feature from [features/README.md](features/README.md); its page states the
 expected behavior, which is fixed before the run. Run from the player root.
@@ -39,7 +43,7 @@ not list. The emulator keeps running, so start it in the background.
 
 ```sh
 export ANDROID_AVD_HOME=WORK/avd    # create this folder first
-"$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n funkot-verify \
+echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n funkot-verify \
   -k 'system-images;android-34;default;x86_64'
 "$ANDROID_HOME/emulator/emulator" -avd funkot-verify -port 5580 \
   -no-window -no-audio -no-snapshot -prop qemu.hw.mainkeys=1
@@ -70,7 +74,9 @@ python3 scripts/android-interruption.py \
   --apk WORK/apk/universal/debug/app-universal-debug.apk --output WORK/evidence
 ```
 
-`--only SCENARIO` repeats one. The script's docstring gives the exit statuses.
+`--only SCENARIO` runs one, and can be repeated. All eight take about three minutes
+on one emulator; to go faster, share them out over several, each with its own AVD,
+port and `--output`. The script's docstring gives the exit statuses.
 
 ## Evidence
 
@@ -78,11 +84,11 @@ python3 scripts/android-interruption.py \
 status per scenario: `pass`, `fail` (the app did something else), `blocked` (the
 script could not reach the behavior) or `not-run`. Only `pass` counts. Next to it
 are `adb.log`, `logcat.txt`, and per scenario the media session, the audio focus
-stack during the call, and screenshots if it did not pass.
+stack during each call, and screenshots if it did not pass.
 
 A `fail` on the app is a product finding. Report the scenario and leave its
 expectation as it is. A `blocked` tap usually means a renamed control: compare
-`during-call.png` with `src/lib/locales/en.ts`.
+`during-call.png` or `during-next-call.png` with `src/lib/locales/en.ts`.
 
 ## Cleanup
 
