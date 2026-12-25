@@ -56,21 +56,21 @@ Listen(r) ==
     /\ pc[r] \in {"idle", "done", "failed"}
     /\ Serialize => ~LockHeld           \* lib.rs:audition_transition | let _audition = try_audition_lock()?;
     /\ preparing' = TRUE                \* lib.rs:prepare_audition | AUDITION_PREPARING.store(true, Ordering::Relaxed);
-    /\ before' = [before EXCEPT ![r] = paused]  \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::Relaxed);
-    /\ paused' = TRUE                   \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::Relaxed);
+    /\ before' = [before EXCEPT ![r] = paused]  \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
+    /\ paused' = TRUE                   \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
     /\ pc' = [pc EXCEPT ![r] = "building"]
     /\ UNCHANGED <<auditioning, installed, wantMain, rpc, tpc>>
 
 PrepareFails(r) ==
     /\ pc[r] = "building"
     /\ paused' = IF RestoreOnFailure THEN before[r] ELSE FALSE  \* lib.rs:prepare_audition | paused.store(before, Ordering::Relaxed);
-    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Relaxed);
+    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "failed"]
     /\ UNCHANGED <<auditioning, installed, wantMain, before, rpc, tpc>>
 
 RaiseAuditioning(r) ==
     /\ pc[r] = "building"
-    /\ auditioning' = TRUE              \* lib.rs:install_audition | AUDITIONING.store(true, Ordering::Relaxed);
+    /\ auditioning' = TRUE              \* lib.rs:install_audition | AUDITIONING.store(true, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "flagged"]
     /\ UNCHANGED <<paused, preparing, installed, wantMain, before, rpc, tpc>>
 
@@ -88,7 +88,7 @@ UnmuteAudition(r) ==
 
 EndPreparing(r) ==
     /\ pc[r] = "unmuted"
-    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Relaxed);
+    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "done"]
     /\ UNCHANGED <<paused, auditioning, installed, wantMain, before, rpc, tpc>>
 

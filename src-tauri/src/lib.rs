@@ -46,10 +46,40 @@ struct Playback {
     nav_tx: SyncSender<NavAction>,
     render: Arc<Mutex<RenderState>>,
     observation: Arc<engine_observation::EngineObservation>,
+    event_tx: SyncSender<PlaybackEvent>,
     sample_rate: u32,
 }
 
 impl Playback {
+    /// The user paused the mix. An audition also pauses it while it is built.
+    fn paused_by_user(&self, render: &RenderState) -> bool {
+        self.paused.load(Ordering::Acquire)
+            && !AUDITION_PREPARING.load(Ordering::Acquire)
+            && !AUDITIONING.load(Ordering::Acquire)
+            && render.audition.is_none()
+    }
+
+    /// Stands in for the callback, which does not render while paused.
+    fn publish_paused_engine(&self, render: &mut RenderState) {
+        for event in render.engine.poll_events() {
+            self.send_event(PlaybackEvent::Engine {
+                event,
+                audition: false,
+            });
+        }
+        publish_next_state(&render.engine);
+        FRAMES_UNTIL_TRANSITION.store(
+            render.engine.frames_until_transition().unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+        self.publish_engine_observation(&render.engine);
+    }
+
+    fn send_event(&self, event: PlaybackEvent) {
+        if self.event_tx.try_send(event).is_err() {
+            EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+    }
     fn publish_engine_observation(&self, engine: &Engine) {
         self.observation
             .publish(engine.current_index(), engine.is_finished());
@@ -1774,7 +1804,7 @@ fn now_ms() -> u64 {
 
 fn request_skip_next() -> Result<(), String> {
     navigation_capture::request_next();
-    if AUDITIONING.load(Ordering::Relaxed) {
+    if AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed) {
         return Err("skip is disabled while auditioning".into());
     }
     let playback = PLAYBACK.get().ok_or("not playing")?;
@@ -1792,7 +1822,7 @@ fn request_skip_next() -> Result<(), String> {
                     MANUAL_NEXT_PENDING.store(false, Ordering::Release);
                     break;
                 }
-                if next_dispatch_ready() {
+                if next_dispatch_ready() || is_paused() {
                     if let Some(playback) = PLAYBACK.get() {
                         match dispatch_manual_next(playback) {
                             Ok(true) => break,
@@ -1846,7 +1876,8 @@ fn press_manual_next(playback: &Playback) -> Result<ManualNextPress, String> {
     MANUAL_NEXT_EXPECTED_INDEX.store(current, Ordering::Release);
     MANUAL_NEXT_PENDING.store(true, Ordering::Release);
     drop(_request);
-    if next_dispatch_ready() && dispatch_manual_next(playback)? {
+    let try_now = next_dispatch_ready() || playback.paused.load(Ordering::Acquire);
+    if try_now && dispatch_manual_next(playback)? {
         return Ok(ManualNextPress::Sent);
     }
     Ok(ManualNextPress::Waiting)
@@ -1905,9 +1936,12 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
     // The message names no track, so the track must not change between the
     // check and the send (#166). Tracks change, the callback clears the
     // flags and discards drain the channel only under the render lock.
-    let render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
+    let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
     if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
         return Ok(false);
+    }
+    if playback.paused_by_user(&render) {
+        return Ok(switch_while_paused(playback, &mut render));
     }
     // The caller's readiness check may belong to an earlier press; the
     // analysis may have started decoding since.
@@ -1938,6 +1972,44 @@ fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
                 }
             }
         }
+    }
+}
+
+/// Next while paused: the next track becomes the current one at once, with no
+/// transition, and playback stays paused (#171). Called with the render lock
+/// held. Returns false while the switch has to wait.
+fn switch_while_paused(playback: &Playback, render: &mut RenderState) -> bool {
+    // The callback is still fading the old track out.
+    if !audio_power::is_fade_silent() {
+        return false;
+    }
+    playback.publish_paused_engine(render);
+    if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) || render.engine.next_track_path().is_none() {
+        return false;
+    }
+    if std::mem::take(&mut render.was_in_transition) {
+        playback.send_event(PlaybackEvent::TransitionEnded { audition: false });
+    }
+    MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
+    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+    render.engine.request_nav(NavAction::JumpToNextIntro);
+    // Two switches in one pause need two start stamps.
+    MAIN_FRAMES.fetch_add(1, Ordering::Relaxed);
+    playback.publish_paused_engine(render);
+    true
+}
+
+/// Takes in a next track that finished loading while paused, so the screen
+/// does not show it as still preparing until playback resumes.
+fn refresh_next_while_paused() {
+    let Some(playback) = PLAYBACK.get() else {
+        return;
+    };
+    let Ok(mut render) = playback.render.try_lock() else {
+        return;
+    };
+    if playback.paused_by_user(&render) && audio_power::is_fade_silent() {
+        playback.publish_paused_engine(&mut render);
     }
 }
 
@@ -2957,14 +3029,6 @@ fn audio_thread(
         #[cfg(debug_assertions)]
         ready_after: None,
     }));
-    let _ = PLAYBACK.set(Playback {
-        paused: Arc::clone(&paused),
-        nav_tx,
-        render: Arc::clone(&render),
-        observation: Arc::clone(&observation),
-        sample_rate,
-    });
-
     // Bounded, and drained on its own thread rather than by the caller of
     // `player_state` — see `events_thread`. 64 is generous for a channel
     // that only ever carries a handful of events per transition; a full
@@ -2981,6 +3045,16 @@ fn audio_thread(
     // callback. It is not the same "touches no lock at all" guarantee the
     // rest of the callback holds to; it is a bet that this particular,
     // rare, uncontended lock is fine.
+    let (event_tx, event_rx) = mpsc::sync_channel::<PlaybackEvent>(64);
+    let _ = PLAYBACK.set(Playback {
+        paused: Arc::clone(&paused),
+        nav_tx,
+        render: Arc::clone(&render),
+        observation: Arc::clone(&observation),
+        event_tx: event_tx.clone(),
+        sample_rate,
+    });
+
     let diagnostics = Arc::new(playback_diagnostics::PlaybackDiagnostics::new());
     let mut diagnostics_seen = playback_diagnostics::DiagnosticsSnapshot {
         render_lock_misses: 0,
@@ -2989,7 +3063,6 @@ fn audio_thread(
         upgrade: None,
     };
     log_playback_diagnostics(sample_rate, diagnostics_seen);
-    let (event_tx, event_rx) = mpsc::sync_channel::<PlaybackEvent>(64);
     if let Err(e) = std::thread::Builder::new()
         .name("funkot-events".into())
         .spawn(move || events_thread(event_rx))
@@ -3653,7 +3726,7 @@ fn install_audition(engine: Engine) -> Result<(), String> {
         session.parked_now_entry_frame_out = now.now_entry_frame_out;
         now.in_progress = None;
     }
-    AUDITIONING.store(true, Ordering::Relaxed);
+    AUDITIONING.store(true, Ordering::Release);
     let in_transition = engine.transition_frames_into().is_some();
     let previous = {
         let mut state = playback
@@ -3722,13 +3795,13 @@ fn prepare_audition<E>(
     install: impl FnOnce(E) -> Result<(), String>,
 ) -> Result<(), String> {
     AUDITION_PREPARING.store(true, Ordering::Relaxed);
-    let before = paused.swap(true, Ordering::Relaxed);
+    let before = paused.swap(true, Ordering::AcqRel);
     let result = build().and_then(install);
     if result.is_err() {
         paused.store(before, Ordering::Relaxed);
         stream_wake().notify();
     }
-    AUDITION_PREPARING.store(false, Ordering::Relaxed);
+    AUDITION_PREPARING.store(false, Ordering::Release);
     result
 }
 
@@ -4220,12 +4293,18 @@ mod manual_next_discard_tests {
     }
 
     fn playback(tracks: usize) -> Playback {
+        playback_with_events(tracks).0
+    }
+
+    fn playback_with_events(tracks: usize) -> (Playback, Receiver<PlaybackEvent>) {
+        let (event_tx, events) = mpsc::sync_channel(64);
         let options = EngineOptions {
             output_sample_rate: RATE,
             ..EngineOptions::default()
         };
         let engine = Engine::from_prepared(options, (0..tracks).map(track).collect()).unwrap();
-        Playback {
+        let playback = Playback {
+            event_tx,
             paused: Arc::new(AtomicBool::new(false)),
             nav_tx: engine.nav_sender(),
             observation: Arc::new(engine_observation::EngineObservation::new(
@@ -4241,7 +4320,8 @@ mod manual_next_discard_tests {
                 ready_after: None,
             })),
             sample_rate: RATE,
-        }
+        };
+        (playback, events)
     }
 
     #[cfg(debug_assertions)]
@@ -4450,6 +4530,125 @@ mod manual_next_discard_tests {
         reset_flags();
     }
 
+    fn pause_at_rest(playback: &Playback) {
+        playback.paused.store(true, Ordering::SeqCst);
+        audio_power::set_fade_silent(true);
+    }
+
+    fn event_names(events: &Receiver<PlaybackEvent>) -> Vec<String> {
+        events
+            .try_iter()
+            .map(|event| match event {
+                PlaybackEvent::Engine {
+                    event: EngineEvent::TrackStarted { index, .. },
+                    audition: false,
+                } => format!("track {index}"),
+                PlaybackEvent::Engine { event, .. } => format!("{event:?}"),
+                PlaybackEvent::TransitionEnded { .. } => "transition ended".into(),
+                #[cfg(debug_assertions)]
+                PlaybackEvent::NextRenderReady { .. } => "ready".into(),
+            })
+            .collect()
+    }
+
+    /// Presses Next and lets the wait thread's loop send it once it can.
+    fn press_until_sent(playback: &Playback) {
+        if press_manual_next(playback).unwrap() == ManualNextPress::Sent {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !dispatch_manual_next(playback).unwrap() {
+            assert!(Instant::now() < deadline, "Next was never sent");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn next_while_paused_switches_at_once_without_a_transition() {
+        let _serial = reset();
+        let (playback, events) = playback_with_events(4);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        playback.render.lock().unwrap().engine.poll_events();
+        pause_at_rest(&playback);
+        let rendered = playback.render.lock().unwrap().engine.render_frame();
+        let stamp = MAIN_FRAMES.load(Ordering::SeqCst);
+
+        press_until_sent(&playback);
+        assert_eq!(current(&playback), Some(1));
+        assert_eq!(event_names(&events), ["track 1"]);
+        assert!(!manual_next_owns_analysis(
+            MANUAL_NEXT_PENDING.load(Ordering::SeqCst),
+            MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst)
+        ));
+        let second_stamp = MAIN_FRAMES.load(Ordering::SeqCst);
+        assert!(second_stamp > stamp);
+
+        press_until_sent(&playback);
+        assert_eq!(current(&playback), Some(2));
+        assert_eq!(event_names(&events), ["track 2"]);
+        assert!(MAIN_FRAMES.load(Ordering::SeqCst) > second_stamp);
+
+        assert!(playback.paused.load(Ordering::SeqCst), "still paused");
+        assert_eq!(
+            playback.render.lock().unwrap().engine.render_frame(),
+            rendered,
+            "nothing was rendered"
+        );
+        playback.paused.store(false, Ordering::SeqCst);
+        assert_eq!(next_transition_origin(&playback), Origin::Automatic);
+        audio_power::set_fade_silent(false);
+        reset_flags();
+    }
+
+    #[test]
+    fn next_while_paused_waits_for_the_fade_and_leaves_an_audition_alone() {
+        let _serial = reset();
+        let playback = playback(3);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        playback.paused.store(true, Ordering::SeqCst);
+        audio_power::set_fade_silent(false);
+        assert_eq!(
+            press_manual_next(&playback).unwrap(),
+            ManualNextPress::Waiting
+        );
+        assert_eq!(current(&playback), Some(0));
+
+        audio_power::set_fade_silent(true);
+        AUDITION_PREPARING.store(true, Ordering::SeqCst);
+        assert!(!playback.paused_by_user(&playback.render.lock().unwrap()));
+        AUDITION_PREPARING.store(false, Ordering::SeqCst);
+
+        assert!(dispatch_manual_next(&playback).unwrap());
+        assert_eq!(current(&playback), Some(1));
+        audio_power::set_fade_silent(false);
+        reset_flags();
+    }
+
+    #[test]
+    fn next_while_paused_in_a_transition_ends_it_first() {
+        let _serial = reset();
+        let (playback, events) = playback_with_events(4);
+        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        assert_eq!(next_transition_origin(&playback), Origin::Manual);
+        {
+            let mut render = playback.render.lock().unwrap();
+            render.was_in_transition = true;
+            playback.publish_engine_observation(&render.engine);
+        }
+        pause_at_rest(&playback);
+
+        press_until_sent(&playback);
+        assert_eq!(current(&playback), Some(2));
+        assert_eq!(event_names(&events), ["transition ended", "track 2"]);
+        let render = playback.render.lock().unwrap();
+        assert!(render.engine.transition_frames_into().is_none());
+        assert!(!render.was_in_transition);
+        drop(render);
+        audio_power::set_fade_silent(false);
+        reset_flags();
+    }
+
     #[test]
     fn a_discarded_next_leaves_the_following_transition_automatic() {
         let _serial = reset();
@@ -4501,12 +4700,12 @@ struct QueueSnapshot {
     /// accepted right now", which also folds in the swap deadline. This one
     /// is only about preparation having completed.
     ///
-    /// Also distinct in how it behaves during audition/pause: `NEXT_PREPARED`
-    /// (see its doc comment) freezes at whatever it last held while auditioning
-    /// or paused, since the branch that updates it does not run then. Reporting
-    /// that frozen value verbatim here would leave "準備中" stuck on screen for
-    /// the whole audition/pause, so this field reads as prepared (`true`) in
-    /// both states instead.
+    /// Also distinct in how it behaves during an audition: `NEXT_PREPARED`
+    /// (see its doc comment) freezes at whatever it last held, since the branch
+    /// that updates it does not run then. Reporting that frozen value verbatim
+    /// here would leave "準備中" stuck on screen for the whole audition, so this
+    /// field reads as prepared (`true`) instead. While paused,
+    /// `refresh_next_while_paused` keeps the real value current.
     reserved_prepared: bool,
     transition_in_secs: Option<f64>,
     folder_pos: usize,
@@ -4613,6 +4812,7 @@ fn queue_state(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<QueueSnapshot, String> {
+    refresh_next_while_paused();
     let _prestart = playlist_service::lock_prestart_queue();
     let service = match playlist_service::existing() {
         Some(service) => service,
@@ -4654,11 +4854,8 @@ fn queue_state(
         && !auditioning
         && NEXT_PREPARED.load(Ordering::Relaxed)
         && transition_in_secs.is_some_and(|s| s > SWAP_DEADLINE_SECS);
-    let paused = PLAYBACK
-        .get()
-        .is_some_and(|p| p.paused.load(Ordering::Relaxed));
     let reserved_prepared =
-        reserved.is_some() && (auditioning || paused || NEXT_PREPARED.load(Ordering::Relaxed));
+        reserved.is_some() && (auditioning || NEXT_PREPARED.load(Ordering::Relaxed));
     Ok(QueueSnapshot {
         source,
         playlist,

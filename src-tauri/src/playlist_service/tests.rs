@@ -1521,6 +1521,7 @@ fn playback(tracks: &[(usize, PathBuf)], frames: usize) -> crate::Playback {
         paused: Arc::new(AtomicBool::new(false)),
         nav_tx,
         observation,
+        event_tx: std::sync::mpsc::sync_channel(64).0,
         sample_rate: 48_000,
         render: Arc::new(Mutex::new(crate::RenderState {
             engine,
@@ -1578,6 +1579,7 @@ fn geometry_playback(tracks: &[(usize, PathBuf)]) -> crate::Playback {
         paused: Arc::new(AtomicBool::new(false)),
         nav_tx,
         observation,
+        event_tx: std::sync::mpsc::sync_channel(64).0,
         sample_rate: SAMPLE_RATE,
         render: Arc::new(Mutex::new(crate::RenderState {
             engine,
@@ -3497,6 +3499,7 @@ fn waking_finite_tail_keeps_a_current_restore_that_has_not_started_yet() {
         paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         nav_tx: engine.nav_sender(),
         observation,
+        event_tx: std::sync::mpsc::sync_channel(64).0,
         sample_rate: 48_000,
         render: Arc::new(Mutex::new(crate::RenderState {
             engine,
