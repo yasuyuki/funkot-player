@@ -21,8 +21,9 @@ const engine = v => {
 const thread = pc => {
   if (pc === 'idle') return 'Not running';
   if (['lp', 'li', 'rd', 'se', 'sp'].includes(pc)) return 'Taking the press';
-  if (['rp', 'rb', 'wp', 'wb', 'w1'].includes(pc)) return 'Waiting for the next track';
-  if (['d1', 'd2', 'd3', 'd4', 'd5', 'd5c'].includes(pc)) return 'Checking the track';
+  if (['rp', 'rb', 'rs', 'wp', 'wb', 'ws', 'w1'].includes(pc)) return 'Waiting for the next track';
+  if (['d1', 'd2', 'db', 's0', 'd3', 'd4', 'd5', 'd5c'].includes(pc)) return 'Checking the track';
+  if (/^[st]\d$/.test(pc)) return 'Switching while paused';
   return 'Sending the skip';
 };
 
@@ -33,6 +34,7 @@ const analysis = apc =>
 export const state = v => ({
   'Next button': button(v),
   Engine: engine(v),
+  Pause: !v.paused ? 'Playing' : v.silent ? 'Paused' : 'Fading out',
   'Press 1': thread(v.hpc[1]),
   'Press 2': thread(v.hpc[2]),
   'Analysis 1': analysis(v.apc[1]),
@@ -59,8 +61,25 @@ export const step = (action, from, to) => ({
   PressStoresPending: 'the press is accepted',
   ReadyLoadsPrepared: to.hpc[1] === from.hpc[1] && to.hpc[2] === from.hpc[2] ? 'the thread polls' : 'the thread checks the next track',
   ReadyLoadsBusy: 'the thread checks the analysis',
+  ReadyLoadsPaused: from.paused ? 'the thread finds playback paused' : 'the thread finds playback running',
   WaitLoadsPending: 'the wait thread checks the press',
+  WaitAbandons: 'playback stopped, so the wait thread gives up',
   DispatchLoadsPending: 'the sender checks the press',
+  DispatchLoadsPaused: from.paused ? 'the sender finds playback paused' : 'the sender finds playback running',
+  DispatchLoadsBusy: 'the sender checks the analysis',
+  DispatchReadsNext: 'the sender checks the next track',
+  DispatchChecksCurrent: 'the sender compares the track',
+  SwitchLoadsSilent: from.silent ? 'the switch finds the sound faded out' : 'the switch waits for the fade',
+  SwitchStoresPrepared: 'the switch reports the next track',
+  SwitchChecksCompleted: 'the switch compares the track',
+  SwitchClearsPending: from.pending && !to.pending ? 'the track changed, so the press is done' : 'the switch finds no finished press',
+  SwitchClearsInFlight: from.inflight && !to.inflight ? 'the track changed, so the skip is done' : 'the switch finds no finished skip',
+  SwitchChecksPending: 'the switch checks the press and the next track',
+  SwitchSetsInFlight: 'the switch marks a skip out',
+  SwitchJumps: to.cur !== from.cur ? 'the next track becomes current' : 'the jump waits for the save',
+  SwitchPublishes: 'the switch publishes the track',
+  UserTogglesPause: to.paused ? 'you pause' : 'you resume',
+  PollRefreshes: 'the screen asks for the queue while paused',
   DispatchLoadsDiscards: 'the sender reads the discard count',
   DispatchLoadsPrepared: 'the sender checks the next track',
   DispatchLoadsExpected: 'the sender reads the recorded track',

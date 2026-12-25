@@ -5,7 +5,8 @@ description: >-
   notification or the verification control) with TLC after any change to
   request_skip_next, press_manual_next, dispatch_manual_next,
   publish_next_state, forget_discarded_manual_next, commit_future_update_on,
-  next_dispatch_ready, the LIBRARY_ANALYSIS_BUSY handshake
+  next_dispatch_ready, switch_while_paused, publish_paused_engine,
+  refresh_next_while_paused, the LIBRARY_ANALYSIS_BUSY handshake
   in claim_analysis, AnalysisClaim, manual_next_waiting, decode_for_analysis
   and analyze_library_file, the MANUAL_NEXT_* or NEXT_PREPARED atomics, or
   verification/manual_next. Also use it to draw a Next button violation.
@@ -23,6 +24,12 @@ carry it across threads:
   `MANUAL_NEXT_IN_FLIGHT` and sends `TransitionToNext` on `nav_tx`. The
   message names no track, so the track must not change between the check and
   the send (#166).
+- While the user has paused and the fade is silent, no callback renders.
+  `dispatch_manual_next` then calls `switch_while_paused`, which moves the
+  engine to the next track itself, with no transition (#171). It stands in
+  for the callback with `publish_paused_engine` before the switch and after
+  it. `refresh_next_while_paused` does the same when the screen polls, so a
+  track that finished loading shows as ready.
 - The audio callback's `publish_next_state` stores `NEXT_PREPARED` and clears
   both flags once the current track changed or the engine finished.
 - `commit_future_update_on` (a saved list or queue change, including a
@@ -48,8 +55,11 @@ transition, or finishes.
   presses are ignored.
 - `OneTrackPerPress`: the engine accepts a skip only while the track it was
   pressed on is current. Harm when broken: one press also skips the next track.
-- `NoSendDuringDecode`: no skip is sent while any analysis worker decodes
-  a file.
+- `PausedSwitchFreesButton`: while paused, no skip stays marked as sent once
+  the track changed. Harm when broken: after one switch, Next does nothing
+  until playback resumes.
+- `NoSendDuringDecode`: no skip that needs a transition plan is sent while any
+  analysis worker decodes a file. A paused switch needs no plan.
   Harm when broken: the manual transition plan competes with the decode.
 
 ## Why dispatch holds the render mutex (#166)
@@ -69,6 +79,10 @@ analysis started decoding. The `no_busy_check` break removes that load.
 The `one_flag` break replaces the count with one flag for all workers. The
 first worker to finish then clears it while another still decodes.
 
+The `no_switch_refresh` break drops the publish before a paused switch, so a
+press recorded on an old track skips a second one. The `no_switch_publish`
+break drops the publish after it, so the button stays taken.
+
 ## When to use
 
 Run when a diff touches any name in the description, adds or removes a write
@@ -77,11 +91,11 @@ or `commit_future_update` in funkot-core do with a queued
 `TransitionToNext`. Line moves alone do not need a run: model references are
 scoped by function name, not line number.
 
-Sync commit: `62206afec62e2640fdaddc298e15acaee51fd23a` (core pin
-`7b4c1920884b757c1e6a72905f456e41e9be9f40`). To see what changed since:
+Sync commit: `609a27fd92b397f159d833dd98ede837b93765e4` (core pin
+`94e3c43e28d6e5980eab63f174a244465731e5f2`). To see what changed since:
 
 ```sh
-git diff 62206afec62e2640fdaddc298e15acaee51fd23a -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
+git diff 609a27fd92b397f159d833dd98ede837b93765e4 -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
@@ -102,7 +116,7 @@ python3 -B verification/check_manual_next.py --output "$(mktemp -d)/manual-next-
 
 `--setup` downloads the pinned TLC 1.7.4 jar into `~/.cache/funkot-verification`.
 Pass `--jar` and `--java` when they live elsewhere. Each rule explores the
-whole graph (about 1.8 million distinct states, seconds with 8 workers); the
+whole graph (about 18 million distinct states, a minute with 16 workers); the
 variants stop at their counterexample. CI runs it in the
 `Playback models` job and uploads `manual-next-proof`.
 
@@ -169,9 +183,12 @@ stops it and the loader is not modeled. How fast a press stops a decode is a
 matter of the test
 `next_interrupts_a_running_analysis_decode_which_then_starts_over`.
 
-Left out: pause (a paused, silent callback renders nothing), audition (skip is
-refused), labeling mode, the wait thread's phase check, a full or disconnected
-navigation channel, the error paths of `request_skip_next`, `wait_out_startup`,
+Pause and resume can happen between any two steps. A callback ends either
+still fading or silent. The wait thread can give up at any time, because the
+playback phase is not modeled.
+
+Left out: audition (skip is refused, and a paused switch leaves it alone),
+labeling mode, a full or disconnected navigation channel, reopening the output stream, the error paths of `request_skip_next`, `wait_out_startup`,
 the upgrades that extend a streamed track in core (each re-accepts a queued
 request in `replan_pending_nav`),
 and the memory ordering of the atomics. TLC explores sequentially consistent

@@ -21,7 +21,13 @@ CONFIG = "verification/manual_next/ManualNext.cfg"
 SOURCE = "src-tauri/src/lib.rs"
 PLAYER_SOURCES = (SOURCE, SPEC, CONFIG, "verification/check_manual_next.py")
 
-RULES = ("SentNextNotStuck", "PressNotLost", "OneTrackPerPress", "NoSendDuringDecode")
+RULES = (
+    "SentNextNotStuck",
+    "PressNotLost",
+    "OneTrackPerPress",
+    "PausedSwitchFreesButton",
+    "NoSendDuringDecode",
+)
 # Rules the code at the sync commit breaks. Each must still break; every
 # other rule must hold. Remove a rule here only with the fix that makes it
 # hold.
@@ -35,6 +41,8 @@ VARIANTS = (
     ("no_current_check", "OneTrackPerPress"),
     ("no_busy_check", "NoSendDuringDecode"),
     ("one_flag", "NoSendDuringDecode"),
+    ("no_switch_refresh", "OneTrackPerPress"),
+    ("no_switch_publish", "PausedSwitchFreesButton"),
 )
 
 # Every write to the shared state outside #[cfg(test)] modules, by enclosing
@@ -50,6 +58,8 @@ CALLS = (
     "nav_tx.try_send(",
     "forget_discarded_manual_next()",
     "dispatch_manual_next(",
+    "switch_while_paused(",
+    "publish_paused_engine(",
 )
 WRITERS = {
     "request_skip_next": {"MANUAL_NEXT_PENDING.store(": 4, "dispatch_manual_next(": 1},
@@ -72,12 +82,19 @@ WRITERS = {
         "MANUAL_NEXT_PENDING.store(": 3,
         "MANUAL_NEXT_IN_FLIGHT.store(": 2,
         "nav_tx.try_send(": 1,
+        "switch_while_paused(": 1,
     },
+    "switch_while_paused": {
+        "MANUAL_NEXT_IN_FLIGHT.store(": 1,
+        "MANUAL_NEXT_PENDING.store(": 1,
+        "publish_paused_engine(": 2,
+    },
+    "refresh_next_while_paused": {"publish_paused_engine(": 1},
     "claim_analysis": {"LIBRARY_ANALYSIS_BUSY.fetch_add(": 1},
     "drop": {"LIBRARY_ANALYSIS_BUSY.fetch_sub(": 1},
     "decode_for_analysis": {"claim_analysis()": 1},
 }
-SOURCE_REFERENCE_COUNT = 41
+SOURCE_REFERENCE_COUNT = 59
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
@@ -116,7 +133,7 @@ def validate_writers(tree, expected=WRITERS):
         for write in CALLS:
             # A function's own name in its signature is not a call.
             count = sum(layout_free(body).count(write) for body in texts)
-            if write == "dispatch_manual_next(" and name == "dispatch_manual_next":
+            if write.endswith("(") and write == f"{name}(":
                 count -= len(texts)
             if write == "claim_analysis()" and name == "claim_analysis":
                 count -= len(texts)
