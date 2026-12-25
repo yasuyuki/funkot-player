@@ -1,0 +1,62 @@
+---
+title: "Output stream sleep and wake"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: open
+    lg1: asleep
+    lg2: closed
+    lg3: Breaks LostMeansLost
+    lg4: Path to the LostMeansLost bug
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 tan
+  class lg3 breaks
+  class lg4 bugPath
+  s0: 再生中
+  s1: 再生中#12539;音切れの印が残る
+  s2: フェードアウト中
+  s3: 一時停止#12539;無音
+  s4: フェードアウト中#12539;音切れの印が残る
+  s5: 一時停止#12539;出力は休止
+  s6: 一時停止#12539;無音#12539;音切れの印が残る
+  s7: 再開を押した#12539;出力はまだ休止
+  s8: #12300;出力切断#12301;と表示#65288;機器は正常#65289;
+  [*] --> s0
+  s0 --> s1: 一瞬の音切れ
+  s0 --> s2: 一時停止を押す
+  s1 --> s4: 一時停止を押す
+  s2 --> s0: 再開を押す
+  s2 --> s3: 音が消える
+  s2 --> s4: 一瞬の音切れ
+  s3 --> s0: 再開を押す
+  s3 --> s5: 出力を休ませる
+  s3 --> s6: 一瞬の音切れ
+  s4 --> s1: 再開を押す
+  s4 --> s6: 音が消える
+  s0 --> s3: 一時停止を押す
+  s5 --> s7: 再開を押す
+  s6 --> s1: 再開を押す
+  s6 --> s8: 休止と同時に切断と誤判定
+  s7 --> s0: 出力が起きる
+  s7 --> s5: 一時停止を押す
+  s1 --> s6: 一時停止を押す
+  s8 --> s3: 約2秒後に開き直す
+  s8 --> s0: 約2秒後に開き直す
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 blue
+  class s0 bugPath
+  class s1 blue
+  class s1 bugPath
+  class s2 blue
+  class s3 blue
+  class s4 blue
+  class s4 bugPath
+  class s5 purple
+  class s6 blue
+  class s6 bugPath
+  class s7 purple
+  class s8 tan
+  class s8 breaks
+  class s8 bugPath
