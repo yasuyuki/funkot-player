@@ -333,20 +333,26 @@ or identity mapping are verification drift and must be corrected before PASS.
 ## Library list, audio focus and stream sleep
 
 Three hand-written TLA+ models with their statecharts. Each still reports rules
-that the code breaks, so none is a passing check, and CI does not run them.
+that the code breaks. CI checks `audio_focus` against the code with
+`check_audio_focus.py`; how to run and read it is in
+[verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md). CI does not
+run the other two.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |
 | `library_list` | rescans, background analysis and labels meeting in the list on screen | `FoundTracksAreAnalyzed`, `YourLabelStays`, `AnalysisIsShown` ([#270](https://github.com/yasuyuki/funkot-player/issues/270)) |
-| `audio_focus` | an Android phone call pausing playback, and playback coming back | `YourPauseStays`, `CallGivesMusicBack` ([#271](https://github.com/yasuyuki/funkot-player/issues/271)) |
+| `audio_focus` | an Android phone call pausing playback, and playback coming back | `CallGivesMusicBack` ([#271](https://github.com/yasuyuki/funkot-player/issues/271)) |
 | `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
 
 The `library_list` paths were replayed on the real frontend store against a
-stand-in backend. The other two come from reading the code and have not been
-reproduced on a device. The comment at the top of each `.tla` file names the
-functions it models and what it leaves out. Nothing detects drift: after a
-change to those functions, compare the model by hand. When a fix lands, change
-the matching action first, then expect the rule to hold.
+stand-in backend, and the `audio_focus` paths on an Android emulator
+([verify-android-app](../.claude/skills/verify-android-app/SKILL.md)).
+`stream_sleep` comes from reading the code and has not been reproduced on a
+device. The comment at the top of each `.tla` file names the
+functions it models and what it leaves out. For `library_list` and
+`stream_sleep` nothing detects drift: after a change to those functions, compare
+the model by hand. When a fix lands, change the matching action first, then
+expect the rule to hold.
 
 Redraw a chart with the `/statechart` skill's command, from the model's folder,
 into a new `--out` folder outside the checkout:

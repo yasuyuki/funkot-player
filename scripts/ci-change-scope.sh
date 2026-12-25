@@ -145,7 +145,7 @@ classify() {
                 proof_output_guard=true ;;
             scripts/keep_built_crates.py|shell/*)
                 native=true ;;
-            scripts/check-rust-toolchain.sh|scripts/ael.sh) ;;
+            scripts/check-rust-toolchain.sh|scripts/ael.sh|scripts/android-interruption.py) ;;
             dev.sh|scripts/dev_source_guard.py|scripts/test-dev-source-attribution.py|scripts/check-funkot-core-commit.sh)
                 native=true
                 dev_attribution=true ;;
