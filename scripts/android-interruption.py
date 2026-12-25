@@ -155,11 +155,17 @@ def press(device, action, shade):
     device.wait(f"{want} after {action}", lambda: device.playback() == want, 10)
 
 
+def call_holds_focus(device):
+    return "client: AudioFocus_For_Phone" in device.shell("dumpsys audio")
+
+
 def phone_call(device, during, shade, out, evidence):
     """Take one call from ringing to over. Music that plays when it comes must pause."""
     playing = device.playback() == "PLAYING"
     device.run("emu", "gsm", "call", CALLER)
     try:
+        # A press before this would still get the focus, as if there were no call.
+        device.wait("the call to take the audio focus", lambda: call_holds_focus(device), 15)
         if playing:
             device.wait(f"the {evidence} to pause the music", lambda: device.playback() == "PAUSED", 15, Failed)
         device.run("emu", "gsm", "accept", CALLER)
@@ -174,8 +180,7 @@ def phone_call(device, during, shade, out, evidence):
     finally:
         device.run("emu", "gsm", "cancel", CALLER, check=False)
         device.shell("cmd statusbar collapse", check=False)
-        device.wait("the call to be over", lambda: "client: AudioFocus_For_Phone" not in device.shell(
-            "dumpsys audio"), 15)
+        device.wait("the call to be over", lambda: not call_holds_focus(device), 15)
 
 
 def settle(device, expected, when):
