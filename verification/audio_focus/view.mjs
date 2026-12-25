@@ -2,10 +2,10 @@ export const state = v => {
   if (!v.call) {
     if (!v.paused) return v.wish === 'play' ? '再生中' : '止めたのに鳴っている';
     if (v.wish === 'play') return '通話が終わっても止まったまま';
-    return '自分で一時停止';
+    return '一時停止・自動では戻らない';
   }
   if (!v.paused) return v.wish === 'play' ? '通話中に自分で再生' : '通話中に、止めたのに鳴っている';
-  if (v.wish === 'pause') return '通話中に自分で一時停止' + (v.resumeOwed ? '・復帰の予約あり' : '');
+  if (v.wish === 'pause') return '通話中の一時停止・' + (v.resumeOwed ? '止めたのに復帰の予約あり' : '自動では戻らない');
   return v.resumeOwed ? '通話で一時停止・復帰の予約あり' : '通話で一時停止・予約が消えた';
 };
 const press = t => (t.wish === 'play' ? '再生を押す' : '一時停止を押す');

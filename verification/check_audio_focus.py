@@ -22,12 +22,17 @@ PLAYER_SOURCES = (KOTLIN, RUST, SPEC, CONFIG, "verification/check_audio_focus.py
 
 # Rules the code at the sync commit breaks. Each must still break; every
 # other rule must hold.
-FINDINGS = ("CallGivesMusicBack",)
+FINDINGS = ()
 RULES = ("YourPauseStays", "CallGivesMusicBack")
-# Each place a listener can press, with its cancel removed, must break
-# YourPauseStays, so a pass shows the rule can fail. App and session are the
-# code before #271.
-VARIANTS = ("AppCancels", "SessionCancels", "NotificationCancels")
+# Turning off the cancel of one place a listener can press, or the resume, must
+# break the rule named, so a pass shows each rule can fail. App and session are
+# the code before #271.
+VARIANTS = {
+    "AppCancels": "YourPauseStays",
+    "SessionCancels": "YourPauseStays",
+    "NotificationCancels": "YourPauseStays",
+    "CallEndResumes": "CallGivesMusicBack",
+}
 
 # Assignments to pausedForTransientFocus, and calls that change the pause, by
 # enclosing function. A new, moved or removed one fails the check until the
@@ -194,10 +199,10 @@ def main():
                     tree, out, args.java, jar, rule, config_for(cfg, rule), started, violation, spec=SPEC
                 )
             summary["variants"] = {}
-            for name in VARIANTS:
+            for name, rule in VARIANTS.items():
                 summary["variants"][name] = shared.run_tlc(
-                    tree, out, args.java, jar, f"without-{name}", config_for(cfg, "YourPauseStays", off=name),
-                    started, "Invariant YourPauseStays is violated", spec=SPEC,
+                    tree, out, args.java, jar, f"without-{name}", config_for(cfg, rule, off=name),
+                    started, f"Invariant {rule} is violated", spec=SPEC,
                 )
             summary["findings"] = list(FINDINGS)
             summary["status"] = "KNOWN_FINDINGS" if FINDINGS else "PASS"

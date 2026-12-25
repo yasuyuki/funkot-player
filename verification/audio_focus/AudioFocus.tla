@@ -8,16 +8,17 @@
 EXTENDS Naturals
 CONSTANTS
   MaxPresses, MaxCalls,
-  \* Whether a press from each place cancels the automatic resume. The code has
-  \* all three TRUE; the runner turns each off to show that YourPauseStays breaks.
-  AppCancels, SessionCancels, NotificationCancels
+  \* Whether a press from each place cancels the automatic resume, and whether the
+  \* end of a call resumes. The code has all four TRUE; the runner turns each off
+  \* to show that a rule breaks.
+  AppCancels, SessionCancels, NotificationCancels, CallEndResumes
 VARIABLES
   paused,      \* PLAYBACK.paused in Rust
   resumeOwed,  \* pausedForTransientFocus
   registered,  \* hasAudioFocus: Android tells this service when the call ends
   call,        \* a phone call is going on
   svc,         \* "front" (foreground), "back" (alive, may be reaped), "gone"
-  wish,        \* what the listener last asked for
+  wish,        \* the listener's last press, or "pause" once a long call ended the resume
   presses, calls
 vars == <<paused, resumeOwed, registered, call, svc, wish, presses, calls>>
 
@@ -49,7 +50,7 @@ CallStarts ==
 
 CallEnds ==
   /\ call /\ call' = FALSE
-  /\ IF registered /\ resumeOwed
+  /\ IF registered /\ resumeOwed /\ CallEndResumes
      THEN /\ paused' = FALSE /\ resumeOwed' = FALSE /\ svc' = "front"  \* PlaybackService.kt:audioFocusListener | if (pausedForTransientFocus) { pausedForTransientFocus = false applyControlState(onNativeControl(CONTROL_PLAY))
           /\ UNCHANGED registered
      ELSE UNCHANGED <<paused, resumeOwed, registered, svc>>
@@ -83,11 +84,13 @@ Sync ==
   /\ UNCHANGED <<call, wish, presses, calls>>
 
 (* Android destroys a service about a minute after it leaves the foreground.
-   The flag is a field of the service, so it goes too. *)
+   The flag is a field of the service, so it goes too. By decision (#271) a call
+   that long does not resume: from here on the pause is like the listener's own. *)
 AndroidStopsService ==
   /\ svc = "back" /\ svc' = "gone"
+  /\ wish' = IF paused THEN "pause" ELSE wish  \* playing: the posted Sync starts it again
   /\ registered' = FALSE /\ resumeOwed' = FALSE  \* PlaybackService.kt:onDestroy | abandonAudioFocus() instance = null
-  /\ UNCHANGED <<paused, call, wish, presses, calls>>
+  /\ UNCHANGED <<paused, call, presses, calls>>
 
 Next ==
   \/ CallStarts \/ CallEnds
@@ -95,8 +98,9 @@ Next ==
   \/ Sync \/ AndroidStopsService
 Spec == Init /\ [][Next]_vars
 
-\* After you press pause, nothing but you starts the music again.
+\* After you press pause, or a call outlasts the service, nothing but you starts
+\* the music again.
 YourPauseStays == wish = "pause" => paused
-\* Music that a call interrupted plays again once the call is over.
+\* Music that a shorter call interrupted plays again once the call is over.
 CallGivesMusicBack == (~call /\ wish = "play") => ~paused
 =============================================================================

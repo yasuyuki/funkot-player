@@ -17,21 +17,22 @@ back and that flag resumes the music. `CONTEXT.md` names the two kinds of pause:
 
 ## Rules
 
-- `YourPauseStays`: after you press pause, nothing but you starts the music
-  again. Harm when broken: music you stopped during a call starts by itself
-  when the call ends.
-- `CallGivesMusicBack`: music that a call interrupted plays again once the call
-  is over. Harm when broken: silence until you press play.
+- `YourPauseStays`: after you press pause, or after a call outlasts the service,
+  nothing but you starts the music again. Harm when broken: music you stopped
+  starts by itself when a call ends.
+- `CallGivesMusicBack`: music that a shorter call interrupted plays again once the
+  call is over. Harm when broken: silence until you press play.
 
-`YourPauseStays` holds. `CallGivesMusicBack` is a known finding on
-[#271](https://github.com/yasuyuki/funkot-player/issues/271): in a call longer
-than about a minute Android destroys the service, and the flag goes with it.
-Whether to resume after such a call is the owner's open decision.
+In a call longer than about a minute Android destroys the service, and the flag
+goes with it. Staying paused after such a call is the owner's decision on
+[#271](https://github.com/yasuyuki/funkot-player/issues/271), so
+`AndroidStopsService` turns the pause into one like the listener's own.
 
 The listener can press in the app, on the lock screen or headset
 (`setPausedFromSession`), and on the notification (`onStartCommand`). Each must
 clear the flag. The runner turns each clear off in turn (`AppCancels`,
-`SessionCancels`, `NotificationCancels`) and requires `YourPauseStays` to break.
+`SessionCancels`, `NotificationCancels`) and requires `YourPauseStays` to break;
+it turns the resume off (`CallEndResumes`) and requires `CallGivesMusicBack` to.
 
 ## When to use
 
@@ -63,9 +64,8 @@ uploads `audio-focus-proof`.
 
 Read `summary.json`:
 
-- `KNOWN_FINDINGS`: each rule in `FINDINGS` still breaks, every other rule holds
-  over the whole graph, and every variant breaks. This is the expected result.
-- `PASS`: the same with `FINDINGS` empty.
+- `PASS`: both rules hold over the whole graph, and every variant breaks its rule.
+- `KNOWN_FINDINGS`: only while `FINDINGS` lists a rule the code breaks.
 - `FAIL` with `error`: read the message. Never report it as a pass.
 
 ## Read a failure
@@ -81,10 +81,9 @@ in plain words.
 - `writers changed` or `callers changed`: the flag or the pause is written
   somewhere new. If a listener's press reaches it, it must clear the flag. Model
   it, then update the expected counts. Do not edit the count alone.
-- `missing the required checked counterexample`: a variant or a finding no longer
-  breaks. If you fixed #271's long call, remove `CallGivesMusicBack` from
-  `FINDINGS`. Otherwise find what weakened the model before trusting the result.
-- `TLC did not finish the complete safety check`: `YourPauseStays` broke. Replay
+- `missing the required checked counterexample`: a variant no longer breaks
+  its rule. Find what weakened the model before trusting the result.
+- `TLC did not finish the complete safety check`: a rule broke. Replay
   the path on the app with the `verify-android-app` skill. If the app follows it,
   report a product bug with the path. If it cannot, fix the action that differs.
   Keep the rule as it is.

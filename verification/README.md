@@ -332,16 +332,15 @@ or identity mapping are verification drift and must be corrected before PASS.
 
 ## Library list, audio focus and stream sleep
 
-Three hand-written TLA+ models with their statecharts. Each still reports rules
-that the code breaks. CI checks `audio_focus` against the code with
-`check_audio_focus.py`; how to run and read it is in
-[verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md). CI does not
-run the other two.
+Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
+against the code with `check_audio_focus.py`, and its rules hold; how to run and
+read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
+The other two still report rules that the code breaks, and CI does not run them.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |
 | `library_list` | rescans, background analysis and labels meeting in the list on screen | `FoundTracksAreAnalyzed`, `YourLabelStays`, `AnalysisIsShown` ([#270](https://github.com/yasuyuki/funkot-player/issues/270)) |
-| `audio_focus` | an Android phone call pausing playback, and playback coming back | `CallGivesMusicBack` ([#271](https://github.com/yasuyuki/funkot-player/issues/271)) |
+| `audio_focus` | an Android phone call pausing playback, and playback coming back | none |
 | `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
 
 The `library_list` paths were replayed on the real frontend store against a

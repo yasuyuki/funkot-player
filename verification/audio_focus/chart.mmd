@@ -5,20 +5,14 @@ stateDiagram-v2
   state "Legend" as legend {
     lg0: normal
     lg1: call
-    lg2: Breaks CallGivesMusicBack
-    lg3: Path to the CallGivesMusicBack bug
   }
   class lg0 blue
   class lg1 yellow
-  class lg2 breaks
-  class lg3 bugPath
   s0: 再生中
-  s1: 自分で一時停止
+  s1: 一時停止#12539;自動では戻らない
   s2: 通話で一時停止#12539;復帰の予約あり
   s3: 通話中に自分で再生
-  s4: 通話中に自分で一時停止
-  s5: 通話で一時停止#12539;予約が消えた
-  s6: 通話が終わっても止まったまま
+  s4: 通話中の一時停止#12539;自動では戻らない
   [*] --> s0
   s0 --> s1: 一時停止を押す
   s0 --> s2: 着信
@@ -26,29 +20,14 @@ stateDiagram-v2
   s1 --> s4: 着信
   s2 --> s3: 再生を押す
   s2 --> s0: 通話が終わる
-  s2 --> s4: 一時停止を押す
-  s2 --> s5: 約1分たちAndroidがサービスを止める
+  s2 --> s4: 一時停止を押す or 約1分たちAndroidがサービスを止める
   s3 --> s0: 通話が終わる
   s3 --> s4: 一時停止を押す
   s0 --> s3: 着信
   s4 --> s3: 再生を押す
   s4 --> s1: 通話が終わる
-  s5 --> s4: 一時停止を押す
-  s5 --> s3: 再生を押す
-  s5 --> s6: 通話が終わる
-  s6 --> s0: 再生を押す
-  s6 --> s1: 一時停止を押す
-  s6 --> s5: 着信
-  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
   class s0 blue
-  class s0 bugPath
   class s1 blue
   class s2 yellow
-  class s2 bugPath
   class s3 yellow
   class s4 yellow
-  class s5 yellow
-  class s5 bugPath
-  class s6 blue
-  class s6 breaks
-  class s6 bugPath

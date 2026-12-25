@@ -1,8 +1,9 @@
 # Interruption
 
 A phone call pauses the music. When the call ends the music resumes, unless the
-listener pressed play or pause during the call, from any place. Contract: the
-entries on 一時停止 in `CONTEXT.md`, and the decision on
+listener pressed play or pause during the call, from any place. After a call longer
+than about a minute it stays paused. Contract: the entries on 一時停止 in
+`CONTEXT.md`, and the decisions on
 [#271](https://github.com/yasuyuki/funkot-player/issues/271).
 
 Each scenario starts with music playing, receives a real call from the emulator's
@@ -25,6 +26,5 @@ screen does. Headset keys cannot be a scenario: during a call Android sends them
 to the phone app only.
 
 Not-run: the notification's own button, used by Android 12 and earlier (the
-`verify-audio-focus` model covers it); calls longer than about a minute, where
-#271 leaves the resume undecided; audible output (the emulator runs muted); a
-phone from any maker; VoIP calls and other apps that take the audio focus.
+`verify-audio-focus` model covers it); calls longer than about a minute; audible
+output (the emulator runs muted); a phone from any maker; VoIP calls and other apps that take the audio focus.
