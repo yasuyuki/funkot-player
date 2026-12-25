@@ -46,6 +46,11 @@ class AudioFocusSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"writers changed"):
             CHECK.validate_writers(self.tree)
 
+    def test_request_that_a_call_drops_is_rejected(self):
+        self.edit(CHECK.KOTLIN, "            .setAcceptsDelayedFocusGain(true)\n", "")
+        with self.assertRaisesRegex(RuntimeError, r"expects ensureAudioFocus to contain"):
+            CHECK.validate_source_references(self.tree)
+
     def test_new_pause_path_is_rejected(self):
         self.edit(CHECK.KOTLIN, "    private fun syncInPlace() {\n",
                   "    private fun syncInPlace() {\n        onNativeControl(CONTROL_PAUSE)\n")

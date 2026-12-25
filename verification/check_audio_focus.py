@@ -23,15 +23,16 @@ PLAYER_SOURCES = (KOTLIN, RUST, SPEC, CONFIG, "verification/check_audio_focus.py
 # Rules the code at the sync commit breaks. Each must still break; every
 # other rule must hold.
 FINDINGS = ()
-RULES = ("YourPauseStays", "CallGivesMusicBack")
-# Turning off the cancel of one place a listener can press, or the resume, must
-# break the rule named, so a pass shows each rule can fail. App and session are
-# the code before #271.
+RULES = ("YourPauseStays", "CallGivesMusicBack", "CallPausesMusic")
+# Turning off the cancel of one place a listener can press, the resume, or the
+# delayed focus must break the rule named, so a pass shows each rule can fail. App
+# and session are the code before #271, WaitsForFocus the code before #273.
 VARIANTS = {
     "AppCancels": "YourPauseStays",
     "SessionCancels": "YourPauseStays",
     "NotificationCancels": "YourPauseStays",
     "CallEndResumes": "CallGivesMusicBack",
+    "WaitsForFocus": "CallPausesMusic",
 }
 
 # Assignments to pausedForTransientFocus, and calls that change the pause, by
@@ -59,7 +60,7 @@ RUST_PAUSE_CALLERS = {
     "toggle_pause": 1,
     "Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeControl": 3,
 }
-SOURCE_REFERENCE_COUNT = 11
+SOURCE_REFERENCE_COUNT = 14
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+(?P<file>PlaybackService\.kt|lib\.rs):(?P<function>\w+)\s+\|\s+(?P<fragment>.+?)\s*$"
 )

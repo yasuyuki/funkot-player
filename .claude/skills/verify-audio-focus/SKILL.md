@@ -3,7 +3,7 @@ name: verify-audio-focus
 description: >-
   Model-check how a phone call pauses Funkot Player on Android and how the
   music comes back, with TLC. Use after any change to pausedForTransientFocus,
-  audioFocusListener, publishState, abandonAudioFocus, listenerPressedFrom,
+  audioFocusListener, publishState, ensureAudioFocus, abandonAudioFocus, listenerPressedFrom,
   setPausedFromSession, onStartCommand or onDestroy in PlaybackService.kt, to
   toggle_pause, flip_paused, set_paused or onNativeControl in lib.rs, or to
   verification/audio_focus.
@@ -22,6 +22,8 @@ back and that flag resumes the music. `CONTEXT.md` names the two kinds of pause:
   starts by itself when a call ends.
 - `CallGivesMusicBack`: music that a shorter call interrupted plays again once the
   call is over. Harm when broken: silence until you press play.
+- `CallPausesMusic`: during a call music plays only if you pressed play during that
+  call. Harm when broken: the music plays over the ringtone and the call.
 
 In a call longer than about a minute Android destroys the service, and the flag
 goes with it. Staying paused after such a call is the owner's decision on
@@ -34,13 +36,19 @@ clear the flag. The runner turns each clear off in turn (`AppCancels`,
 `SessionCancels`, `NotificationCancels`) and requires `YourPauseStays` to break;
 it turns the resume off (`CallEndResumes`) and requires `CallGivesMusicBack` to.
 
+Pausing gives the focus back, and during a call Android does not grant it again.
+`ensureAudioFocus` accepts a delay, so Android keeps the request and the service
+hears the next call. The runner drops the delay (`WaitsForFocus`) and requires
+`CallPausesMusic` to break, as it did before
+[#273](https://github.com/yasuyuki/funkot-player/issues/273).
+
 ## When to use
 
 Run when a diff touches a name in the description. Sync commit:
-`77e474fb893b14bd71991af787cbccf6a64eb4b2`. To see what changed since:
+`85388ad7853f9289516dcfdca23d63bee491962b`. To see what changed since:
 
 ```sh
-git diff 77e474fb893b14bd71991af787cbccf6a64eb4b2 -- src-tauri/src/lib.rs src-tauri/gen/android/app/src/main/java/jp/hatsuboshi/funkotplayer/PlaybackService.kt
+git diff 85388ad7853f9289516dcfdca23d63bee491962b -- src-tauri/src/lib.rs src-tauri/gen/android/app/src/main/java/jp/hatsuboshi/funkotplayer/PlaybackService.kt
 ```
 
 Read every hunk in those functions. Move the sync commit forward only after you
@@ -64,7 +72,7 @@ uploads `audio-focus-proof`.
 
 Read `summary.json`:
 
-- `PASS`: both rules hold over the whole graph, and every variant breaks its rule.
+- `PASS`: all three rules hold over the whole graph, and every variant breaks its rule.
 - `KNOWN_FINDINGS`: only while `FINDINGS` lists a rule the code breaks.
 - `FAIL` with `error`: read the message. Never report it as a pass.
 
@@ -104,10 +112,11 @@ The app's button runs off the main thread. The model takes its flip and its clea
 as one step, and the re-read as a later one. A call that arrives in the
 microseconds between the flip and the clear is not covered.
 
-No rule covers this known gap, though the chart shows it as a call that arrives
-while the music keeps playing: if you press play during a call after the focus
-was given back, Android refuses the focus, and nothing asks again until the
-track changes. Until then the next call does not pause the music.
+The app's play asks for the focus only in that later re-read. `CallPausesMusic`
+counts a call that arrives in between as one you pressed play in, so it allows
+the music to play through that call. The chart shows it as 再生を押した直後の着信.
+
+The model assumes that Android grants the focus whenever there is no call.
 
 Left out: another app taking the focus for good and unplugged headphones (both
 clear the flag and pause), auditions (pause is refused; see `verify-audition`),

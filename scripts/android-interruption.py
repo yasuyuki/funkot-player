@@ -2,7 +2,7 @@
 
 Installs the APK, plays generated tones, places real calls through the emulator's
 modem, presses the app's button and the shade's media controls, and records whether
-the music comes back. Python 3.12+, standard library, adb.
+the music comes back and whether the next call pauses it. Python 3.12+, standard library, adb.
 
 Exit status: 0 every scenario passed, 1 a scenario failed, 2 blocked before or
 outside a scenario, or the cleanup failed. Results are in OUTPUT/result.json.
@@ -28,14 +28,18 @@ MUSIC = f"/sdcard/Android/data/{APP}/files/Music"
 CALLER = "5550100"
 SETTLE = 4  # seconds a wrong resume gets to show up after the call
 
-# name: (presses during the call, state after the call). The expectations come
-# from the entries on pausing in CONTEXT.md and the decision on #271.
+# name: (presses before the call, presses during it, state after it). The
+# expectations come from the entries on pausing in CONTEXT.md and the decision on
+# #271. Music that plays after the call must also pause for the next one (#273).
 SCENARIOS = {
-    "no-press": ((), "PLAYING"),
-    "app-play-then-pause": (("app:Resume", "app:Pause"), "PAUSED"),
-    "app-play": (("app:Resume",), "PLAYING"),
-    "shade-play-then-pause": (("shade:Play", "shade:Pause"), "PAUSED"),
-    "shade-play": (("shade:Play",), "PLAYING"),
+    "no-press": ((), (), "PLAYING"),
+    "app-play-then-pause": ((), ("app:Resume", "app:Pause"), "PAUSED"),
+    "app-play": ((), ("app:Resume",), "PLAYING"),
+    "app-play-pause-play": ((), ("app:Resume", "app:Pause", "app:Resume"), "PLAYING"),
+    "app-paused-before-play": (("app:Pause",), ("app:Resume",), "PLAYING"),
+    "shade-play-then-pause": ((), ("shade:Play", "shade:Pause"), "PAUSED"),
+    "shade-play": ((), ("shade:Play",), "PLAYING"),
+    "shade-play-pause-play": ((), ("shade:Play", "shade:Pause", "shade:Play"), "PLAYING"),
 }
 
 
@@ -151,36 +155,57 @@ def press(device, action, shade):
     device.wait(f"{want} after {action}", lambda: device.playback() == want, 10)
 
 
-def scenario(device, presses, expected, out):
-    if device.playback() != "PLAYING":
-        device.shell("cmd media_session dispatch play")
-        device.wait("music before the call", lambda: device.playback() == "PLAYING", 10)
-    shade = shade_button(device) if any(action.startswith("shade") for action in presses) else None
+def call_holds_focus(device):
+    return "client: AudioFocus_For_Phone" in device.shell("dumpsys audio")
+
+
+def phone_call(device, during, shade, out, evidence):
+    """Take one call from ringing to over. Music that plays when it comes must pause."""
+    playing = device.playback() == "PLAYING"
     device.run("emu", "gsm", "call", CALLER)
     try:
-        device.wait("the call to pause the music", lambda: device.playback() == "PAUSED", 15, Failed)
+        # A press before this would still get the focus, as if there were no call.
+        device.wait("the call to take the audio focus", lambda: call_holds_focus(device), 15)
+        if playing:
+            device.wait(f"the {evidence} to pause the music", lambda: device.playback() == "PAUSED", 15, Failed)
         device.run("emu", "gsm", "accept", CALLER)
         device.wait("the call to be active", lambda: "mCallState=2" in device.shell("dumpsys telephony.registry"), 10)
-        for action in presses:
+        for action in during:
             press(device, action, shade)
-        (out / "focus-during-call.txt").write_text(device.shell("dumpsys audio | grep -A12 'Audio Focus stack'"))
+        (out / f"focus-during-{evidence}.txt").write_text(
+            device.shell("dumpsys audio | grep -A12 'Audio Focus stack'"))
     except (Failed, Blocked):
-        screenshot(device, out / "during-call.png")
+        screenshot(device, out / f"during-{evidence}.png")
         raise
     finally:
         device.run("emu", "gsm", "cancel", CALLER, check=False)
         device.shell("cmd statusbar collapse", check=False)
-        # Until the call gives the audio focus back, a play is refused it and the next call goes unnoticed.
-        device.wait("the call to be over", lambda: "client: AudioFocus_For_Phone" not in device.shell(
-            "dumpsys audio"), 15)
+        device.wait("the call to be over", lambda: not call_holds_focus(device), 15)
+
+
+def settle(device, expected, when):
     if expected == "PLAYING":
-        device.wait("music after the call", lambda: device.playback() == expected, 10, Failed)
+        device.wait(f"music after {when}", lambda: device.playback() == expected, 10, Failed)
     deadline = time.monotonic() + SETTLE
     while time.monotonic() < deadline:
         state = device.playback()
         if state != expected:
-            raise Failed(f"{state} after the call, expected {expected}")
+            raise Failed(f"{state} after {when}, expected {expected}")
         time.sleep(0.3)
+
+
+def scenario(device, before, during, expected, out):
+    if device.playback() != "PLAYING":
+        device.shell("cmd media_session dispatch play")
+        device.wait("music before the call", lambda: device.playback() == "PLAYING", 10)
+    shade = shade_button(device) if any(action.startswith("shade") for action in during) else None
+    for action in before:
+        press(device, action, shade)
+    phone_call(device, during, shade, out, "call")
+    settle(device, expected, "the call")
+    if expected == "PLAYING":
+        phone_call(device, (), shade, out, "next-call")
+        settle(device, "PLAYING", "the next call")
 
 
 def main():
@@ -202,7 +227,7 @@ def main():
         "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "feature": "interruption", "revision": args.revision, "status": "blocked",
         "apk_sha256": hashlib.sha256(args.apk.read_bytes()).hexdigest(),
-        "scenarios": {name: {"expected": expected, "status": "not-run"} for name, (_, expected) in SCENARIOS.items()},
+        "scenarios": {name: {"expected": expected, "status": "not-run"} for name, (_, _, expected) in SCENARIOS.items()},
         "cleanup": "not-run",
     }
     installed = False
@@ -237,7 +262,7 @@ def main():
             launch(device)
             device.tap(device.find("Start", APP, 60))
             device.wait("music after Start", lambda: device.playback() == "PLAYING", 60)
-            for name, (presses, expected) in SCENARIOS.items():
+            for name, (before, during, expected) in SCENARIOS.items():
                 if args.only and name not in args.only:
                     continue
                 entry = result["scenarios"][name]
@@ -245,7 +270,7 @@ def main():
                 evidence.mkdir()
                 launch(device)
                 try:
-                    scenario(device, presses, expected, evidence)
+                    scenario(device, before, during, expected, evidence)
                     entry["status"] = "pass"
                 except (Failed, Blocked) as error:
                     entry.update(status="fail" if isinstance(error, Failed) else "blocked", error=str(error))

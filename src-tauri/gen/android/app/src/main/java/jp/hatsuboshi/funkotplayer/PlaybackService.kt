@@ -302,6 +302,11 @@ class PlaybackService : Service() {
     private var cachedLocaleContext: Context? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+
+    /**
+     * Our focus request stands, so [audioFocusListener] hears when a call starts
+     * and ends. True also while a call holds the focus itself.
+     */
     private var hasAudioFocus = false
 
     /**
@@ -376,12 +381,13 @@ class PlaybackService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
+            // The listener may play during a call. Without this Android drops the
+            // request then, and the next call would not pause the music.
+            .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
             .build()
             .also { audioFocusRequest = it }
-        if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            hasAudioFocus = true
-        }
+        hasAudioFocus = manager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
     }
 
     private fun abandonAudioFocus() {
