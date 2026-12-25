@@ -184,11 +184,11 @@ matter of the test
 `next_interrupts_a_running_analysis_decode_which_then_starts_over`.
 
 Pause and resume can happen between any two steps. A callback ends either
-still fading or silent.
+still fading or silent. The wait thread can give up at any time, because the
+playback phase is not modeled.
 
 Left out: audition (skip is refused, and a paused switch leaves it alone),
-labeling mode, the wait thread's phase check, a full or disconnected
-navigation channel, reopening the output stream, the error paths of `request_skip_next`, `wait_out_startup`,
+labeling mode, a full or disconnected navigation channel, reopening the output stream, the error paths of `request_skip_next`, `wait_out_startup`,
 the upgrades that extend a streamed track in core (each re-accepts a queued
 request in `replan_pending_nav`),
 and the memory ordering of the atomics. TLC explores sequentially consistent

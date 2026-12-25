@@ -63,6 +63,7 @@ export const step = (action, from, to) => ({
   ReadyLoadsBusy: 'the thread checks the analysis',
   ReadyLoadsPaused: from.paused ? 'the thread finds playback paused' : 'the thread finds playback running',
   WaitLoadsPending: 'the wait thread checks the press',
+  WaitAbandons: 'playback stopped, so the wait thread gives up',
   DispatchLoadsPending: 'the sender checks the press',
   DispatchLoadsPaused: from.paused ? 'the sender finds playback paused' : 'the sender finds playback running',
   DispatchLoadsBusy: 'the sender checks the analysis',

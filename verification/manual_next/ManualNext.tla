@@ -28,8 +28,7 @@
    takes in a loaded track with refresh_next_while_paused.
 
    Left out: audition (request_skip_next refuses it, and a paused switch
-   leaves it alone), labeling mode, the phase check in the wait thread, a full
-   navigation channel, reopening the output stream, the startup wait in
+   leaves it alone), labeling mode, a full navigation channel, reopening the output stream, the startup wait in
    wait_out_startup, and the memory ordering of the atomics: TLC explores
    interleavings of sequentially consistent steps only.
 
@@ -82,7 +81,7 @@ Index == 0..(Tracks - 1)
 \* A queued command is the track it was sent for; a jump adds Tracks.
 Commands == 0..(2 * Tracks - 1)
 SlotPcs == {"idle", "lp", "li", "rd", "se", "sp", "rp", "rb",
-            "rs", "w1", "wp", "wb", "ws",
+            "rs", "w1", "wp", "wb", "ws", "wx",
             "d1", "d2", "db", "d3", "d4", "d5", "d5c", "d6", "d7", "d8",
             "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
             "t2", "t3", "t4", "t5"}
@@ -210,9 +209,19 @@ ReadyLoadsPaused(s) ==
 
 WaitLoadsPending(s) ==
     /\ hpc[s] = "w1"
-    /\ Go(s, IF pending THEN "wp" ELSE "idle") \* lib.rs:request_skip_next | while MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
+    /\ \E pc \in IF pending THEN {"wp", "wx"} ELSE {"idle"} : Go(s, pc) \* lib.rs:request_skip_next | while MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
+
+\* Playback stopped, failed or lost its device: the thread gives up. The phase
+\* is not modeled, so this can happen at any time.
+WaitAbandons(s) ==
+    /\ hpc[s] = "wx"
+    /\ pending' = FALSE                \* lib.rs:request_skip_next | Phase::Idle | Phase::Failed | Phase::Disconnected
+    /\ Go(s, "idle")
+    /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,
+                   obsFin, lock, cb, cbDone, fz, saves, hexp,
+                   rlock, presses, apc, historyVars, pauseVars>>
 
 ----------------------------------------------------------------------------
 \* dispatch_manual_next, under the render mutex from the flag check to the
@@ -617,7 +626,7 @@ Next ==
         \/ PressLocks(s) \/ PressLoadsPending(s) \/ PressLoadsInFlight(s)
         \/ PressReadsCurrent(s) \/ PressStoresExpected(s) \/ PressStoresPending(s)
         \/ ReadyLoadsPrepared(s) \/ ReadyLoadsBusy(s) \/ ReadyLoadsPaused(s)
-        \/ WaitLoadsPending(s)
+        \/ WaitLoadsPending(s) \/ WaitAbandons(s)
         \/ DispatchLocks(s) \/ DispatchLoadsPending(s) \/ DispatchLoadsBusy(s)
         \/ DispatchReadsNext(s)
         \/ DispatchLoadsExpected(s) \/ DispatchChecksCurrent(s) \/ DispatchDropsStale(s)
