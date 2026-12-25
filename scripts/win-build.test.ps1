@@ -9,8 +9,13 @@ $script:launches = 0
 $script:compileFailure = $false
 $script:changeInput = $false
 $script:withDll = $true
+$script:running = $false
+$script:touchNormal = $false
+$script:testRuns = 0
 function Initialize-BuildEnvironment {}
 function Invoke-NativeCompile {
+    param([string]$Config)
+    $script:compiledConfig = $Config
     if ($script:compileFailure) { throw 'Deliberate compile failure' }
     $release = Join-Path $env:CARGO_TARGET_DIR 'release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
@@ -22,6 +27,18 @@ function Invoke-NativeCompile {
 }
 function Stop-DeployTarget { param([string]$Deployed); $script:stops++ }
 function Start-DeployTarget { param([string]$Deployed); $script:launches++ }
+function Test-PlayerRunning { return $script:running }
+function Wait-TestPlayer {
+    param([string]$Executable)
+    $script:testRuns++
+    foreach ($root in @($env:APPDATA, $env:LOCALAPPDATA)) {
+        $testDirectory = Join-Path $root 'app.fixture.test'
+        Assert-True (-not (Test-Path -LiteralPath $testDirectory)) 'The test profile was not empty'
+        New-Item -ItemType Directory -Path $testDirectory | Out-Null
+        [IO.File]::WriteAllText((Join-Path $testDirectory 'settings.json'), 'test data')
+    }
+    if ($script:touchNormal) { [IO.File]::WriteAllText((Join-Path $env:APPDATA 'app.fixture\queue.json'), 'changed by the run') }
+}
 function Assert-True {
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
@@ -51,6 +68,8 @@ function Assert-Rejected {
 $originalCore = $env:FUNKOT_CORE_REPO
 $originalCandidate = $env:FUNKOT_CORE_CANDIDATE_SHA
 $originalTauriConfig = $env:TAURI_CONFIG
+$originalAppData = $env:APPDATA
+$originalLocalAppData = $env:LOCALAPPDATA
 $originalLocation = Get-Location
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('funkot-native-test-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -65,6 +84,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check-funkot-core-commit.sh') -Destination (Join-Path $repo 'scripts')
     [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), (@('/src-tauri/target/', '/node_modules/') -join [Environment]::NewLine))
     [IO.File]::WriteAllText((Join-Path $repo 'source.txt'), 'player input')
+    New-Item -ItemType Directory -Path (Join-Path $repo 'src-tauri') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $repo 'src-tauri\tauri.conf.json'), '{"identifier":"app.fixture"}')
+    [IO.File]::WriteAllText((Join-Path $repo $script:TestConfig), '{"identifier":"app.fixture.test"}')
     [IO.File]::WriteAllText((Join-Path $core 'core.txt'), 'core input')
     foreach ($gitRepo in @($core, $repo)) {
         Invoke-CheckedOutput git @('-C', $gitRepo, 'init', '-q') | Out-Null
@@ -136,6 +158,35 @@ try {
     Assert-Rejected { Invoke-WindowsBuild @buildArgs -DeployOnly } 'Changed deployment overwritten' 'changed since it was deployed'
     Remove-Item -LiteralPath (Join-Path $script:dest 'funkot-player.exe')
 
+    $env:APPDATA = Join-Path $temp 'roaming'
+    $env:LOCALAPPDATA = Join-Path $temp 'local'
+    $queue = Join-Path $env:APPDATA 'app.fixture\queue.json'
+    foreach ($directory in @((Split-Path $queue), (Join-Path $env:APPDATA 'app.fixture.test'), (Join-Path $env:LOCALAPPDATA 'app.fixture\EBWebView'))) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    }
+    [IO.File]::WriteAllText($queue, 'normal queue')
+    [IO.File]::WriteAllText((Join-Path $env:APPDATA 'app.fixture.test\left.json'), 'left by a killed run')
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -TestProfile -DeployOnly } 'Test profile deploy accepted' 'Conflicting'
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -TestProfile -Launch } 'Test profile launch accepted' 'Conflicting'
+    $deployment = Get-Snapshot $script:dest
+    Invoke-WindowsBuild @buildArgs -TestProfile | Out-Null
+    Assert-True ($script:testRuns -eq 1 -and $script:compiledConfig -eq $script:TestConfig) 'Test profile run did not build with the test identifier'
+    Assert-True ((Get-Snapshot $script:dest) -eq $deployment) 'Test profile run touched the deployment'
+    Assert-True ([IO.File]::ReadAllText($queue) -eq 'normal queue') 'Test profile run changed the normal profile'
+    foreach ($root in @($env:APPDATA, $env:LOCALAPPDATA)) {
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'app.fixture.test'))) 'Test profile was kept'
+    }
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -DeployOnly } 'Test profile build deployed as the normal app' 'inputs changed'
+    $script:running = $true
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -TestProfile } 'Test profile run beside a running player' 'already running'
+    $script:running = $false
+    $script:touchNormal = $true
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -TestProfile } 'Changed normal profile accepted' 'queue\.json'
+    $script:touchNormal = $false
+    [IO.File]::WriteAllText((Join-Path $repo $script:TestConfig), '{"identifier":"app.fixture"}')
+    Assert-Rejected { Invoke-WindowsBuild @buildArgs -TestProfile } 'Normal identifier accepted as a test profile' 'must be app\.fixture\.test'
+    Assert-True ($script:testRuns -eq 2 -and (Test-Path -LiteralPath $queue)) 'A refused run started the player or removed the normal profile'
+
     $script:changeInput = $true
     Assert-Rejected { Invoke-WindowsBuild @buildArgs -BuildOnly } 'Input changed during build accepted' 'changed during the build'
     Write-Host 'Windows native build/deploy regression PASS'
@@ -143,6 +194,8 @@ try {
     $env:FUNKOT_CORE_REPO = $originalCore
     $env:FUNKOT_CORE_CANDIDATE_SHA = $originalCandidate
     $env:TAURI_CONFIG = $originalTauriConfig
+    $env:APPDATA = $originalAppData
+    $env:LOCALAPPDATA = $originalLocalAppData
     Set-Location -LiteralPath $originalLocation
     $resolvedTemp = [IO.Path]::GetFullPath($temp)
     $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [switch]$Launch, [switch]$BuildOnly, [switch]$DeployOnly,
+    [switch]$Launch, [switch]$BuildOnly, [switch]$DeployOnly, [switch]$TestProfile,
     [string]$Destination = 'C:\funkot-player-test'
 )
 $ErrorActionPreference = 'Stop'
@@ -10,6 +10,9 @@ $ErrorActionPreference = 'Stop'
 # a deploy refuses outputs whose stamp, inputs or files no longer agree.
 $script:StampName = '.funkot-windows-build.json'
 $script:DeploymentManifest = '.funkot-native-generation.json'
+# -TestProfile builds with this identifier, which gives the app its own data and
+# WebView2 directories.
+$script:TestConfig = 'src-tauri\tauri.test-profile.conf.json'
 
 function Invoke-CheckedOutput {
     param([string]$Command, [string[]]$Arguments)
@@ -42,7 +45,7 @@ function Initialize-BuildEnvironment {
 }
 
 function Get-BuildInputs {
-    param([string]$Repo)
+    param([string]$Repo, [string]$Config)
     $core = [IO.Path]::GetFullPath((Join-Path $Repo '..\funkot-autodj-for-ui'))
     if ($env:FUNKOT_CORE_REPO -and ([IO.Path]::GetFullPath($env:FUNKOT_CORE_REPO) -ine $core)) {
         throw 'FUNKOT_CORE_REPO differs from the compiled path dependency'
@@ -74,11 +77,14 @@ function Get-BuildInputs {
         core_revision = Invoke-CheckedOutput git @('-C', $core, 'rev-parse', 'HEAD')
         candidate = $env:FUNKOT_CORE_CANDIDATE_SHA
         flags = $flags
+        config = $Config
     }
 }
 
 function Invoke-NativeCompile {
-    npm.cmd run tauri -- build --no-bundle | Out-Host
+    param([string]$Config)
+    $configArguments = if ($Config) { @('--config', $Config) } else { @() }
+    npm.cmd run tauri -- build --no-bundle @configArguments | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
 }
 
@@ -187,9 +193,69 @@ function Invoke-Deploy {
     Write-Host "OK: deployed $($Build.source_revision) to $deployed"
 }
 
+function Get-ProfileDirectories {
+    param([string]$Identifier)
+    return @($env:APPDATA, $env:LOCALAPPDATA | ForEach-Object { Join-Path $_ $Identifier })
+}
+
+function Get-ProfileState {
+    param([string]$Identifier)
+    foreach ($directory in (Get-ProfileDirectories $Identifier)) {
+        if (-not (Test-Path -LiteralPath $directory)) { continue }
+        $directory
+        Get-ChildItem -LiteralPath $directory -Recurse -Force | ForEach-Object {
+            if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }
+        }
+    }
+}
+
+function Remove-TestProfile {
+    param([string]$Identifier)
+    foreach ($directory in (Get-ProfileDirectories $Identifier)) {
+        # WebView2 processes hold their files for a moment after the window closes.
+        for ($attempt = 1; Test-Path -LiteralPath $directory; $attempt++) {
+            try { Remove-Item -LiteralPath $directory -Recurse -Force }
+            catch { if ($attempt -ge 40) { throw }; Start-Sleep -Milliseconds 250 }
+        }
+    }
+}
+
+function Test-PlayerRunning { return [bool](Get-Process -Name 'funkot-player' -ErrorAction SilentlyContinue) }
+
+function Wait-TestPlayer {
+    param([string]$Executable)
+    $process = Start-Process -FilePath $Executable -PassThru
+    Write-Host "Running $Executable (process $($process.Id)) until its window closes"
+    $process.WaitForExit()
+}
+
+# Runs the built exe on an empty profile of its own, discards that profile and
+# fails if the normal profile changed meanwhile.
+function Invoke-TestProfile {
+    param([string]$Repo, [string]$Executable)
+    $normal = (Get-Content -LiteralPath (Join-Path $Repo 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).identifier
+    $test = (Get-Content -LiteralPath (Join-Path $Repo $script:TestConfig) -Raw | ConvertFrom-Json).identifier
+    if (-not $normal -or $test -ne "$normal.test") { throw "The test identifier must be $normal.test" }
+    if (Test-PlayerRunning) { throw 'Funkot is already running. Close it first, so that a change to the normal profile can be told apart' }
+    Remove-TestProfile $test
+    $before = @(Get-ProfileState $normal)
+    try { Wait-TestPlayer $Executable } finally {
+        $after = @(Get-ProfileState $normal)
+        Remove-TestProfile $test
+    }
+    $changes = @(Compare-Object $before $after)
+    if ($changes.Count) {
+        throw "The normal profile changed during the run:`n" + (($changes | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join "`n")
+    }
+    Write-Host "OK: the normal profile is unchanged ($($after.Count) entries) and the test profile is removed"
+}
+
 function Invoke-WindowsBuild {
-    param([string]$Repo, [string]$Destination, [switch]$BuildOnly, [switch]$DeployOnly, [switch]$Launch)
-    if (($BuildOnly -and $DeployOnly) -or ($BuildOnly -and $Launch)) { throw 'Conflicting build/deploy options' }
+    param([string]$Repo, [string]$Destination, [switch]$BuildOnly, [switch]$DeployOnly, [switch]$Launch, [switch]$TestProfile)
+    if (($BuildOnly -and $DeployOnly) -or ($BuildOnly -and $Launch) -or ($TestProfile -and ($DeployOnly -or $Launch))) {
+        throw 'Conflicting build/deploy options'
+    }
+    $config = if ($TestProfile) { $script:TestConfig } else { '' }
     $oldLocation = Get-Location
     $oldTarget = $env:CARGO_TARGET_DIR
     try {
@@ -204,19 +270,21 @@ function Invoke-WindowsBuild {
                 if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
             }
         }
-        $inputs = Get-BuildInputs $Repo
+        $inputs = Get-BuildInputs $Repo $config
         if (-not $DeployOnly) {
             $stamp = Join-Path $release $script:StampName
             if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp }
-            Invoke-NativeCompile
-            $after = Get-BuildInputs $Repo
+            Invoke-NativeCompile $config
+            $after = Get-BuildInputs $Repo $config
             if ((ConvertTo-Json30 $after) -ne (ConvertTo-Json30 $inputs)) { throw 'Build inputs changed during the build' }
             $files = @(Get-ReleaseFiles $release | ForEach-Object { [ordered]@{ name = $_.name; sha256 = $_.sha256 } })
             [IO.File]::WriteAllText($stamp, (ConvertTo-Json30 ([ordered]@{ inputs = $inputs; files = $files })),
                 [Text.UTF8Encoding]::new($false))
         }
         $build = Read-BuildStamp $release $inputs
-        if (-not $BuildOnly) { Invoke-Deploy $build $Destination -Launch:$Launch }
+        if ($BuildOnly) { return $build }
+        if ($TestProfile) { Invoke-TestProfile $Repo (Join-Path $release 'funkot-player.exe') }
+        else { Invoke-Deploy $build $Destination -Launch:$Launch }
         return $build
     } finally {
         $env:CARGO_TARGET_DIR = $oldTarget
@@ -228,6 +296,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $arguments = @{
         Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
         Destination = $Destination; BuildOnly = $BuildOnly; DeployOnly = $DeployOnly; Launch = $Launch
+        TestProfile = $TestProfile
     }
     Invoke-WindowsBuild @arguments | ConvertTo-Json -Depth 30
 }

@@ -468,13 +468,30 @@ there, and `-DeployOnly` deploys the last successful build only while its
 inputs and files are unchanged. The deploy refuses a destination whose
 executables it did not write, or that changed since it wrote them.
 
+To run the release build without touching the normal profile, use
+`-TestProfile`. Agents use this for Windows checks:
+
+```powershell
+.\scripts\win-build.ps1 -TestProfile
+```
+
+It builds with the identifier in `src-tauri/tauri.test-profile.conf.json`, so
+the app keeps its data and WebView2 files in directories of its own. It starts
+the built exe with that profile empty, waits until the window closes and then
+deletes the test profile. It compares every path, size and modification time of
+the normal profile before and after the run, and fails with the list if any
+changed. It does not deploy. Close a running Funkot first. The first launch
+asks for a music folder. The synthetic tracks under
+[Working with a device](#working-with-a-device) are enough for playback checks.
+
 The former `win-run.sh` synchronization entry has been removed: its fixed
 `C:\src` copies were outside the managed working set and could overwrite native
 Git metadata with a Linux worktree's `.git` file. Do not recreate those mirrors
 or rsync a source checkout onto a native Git checkout.
 
-In the same PowerShell and native checkout, the profile guard restores the live
-profile when the window closes:
+To check the app with the normal identifier on an empty profile, the profile
+guard moves the live profile aside and restores it when the window closes. Use
+it only when the identifier matters, because it does move the normal profile:
 
 ```powershell
 .\scripts\win-profile-guard.ps1 -Run -ReplaceBackup
