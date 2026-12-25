@@ -5,7 +5,7 @@
    dispatch_manual_next; the audio callback's publish_next_state resolves it;
    commit_future_update_on (a saved list or queue change, including a manual
    track taking the next slot) reports a discard through
-   forget_discarded_manual_next; the workers of spawn_analysis_worker yield
+   forget_discarded_manual_next; the workers of spawn_analysis_workers yield
    to it through LIBRARY_ANALYSIS_BUSY, the number of files they hold.
 
    Each host action is one atomic load or store, or one section under the
@@ -563,7 +563,7 @@ DiscardReleasesLock ==
                    cb, cbDone, saves, slotVars, apc, historyVars, pauseVars>>
 
 ----------------------------------------------------------------------------
-\* The analysis workers of spawn_analysis_worker, each with one file that
+\* The analysis workers of spawn_analysis_workers, each with one file that
 \* still needs decoding: analyze_library_file, through decode_for_analysis.
 
 SetsWorker(w, pc) == apc' = [apc EXCEPT ![w] = pc]

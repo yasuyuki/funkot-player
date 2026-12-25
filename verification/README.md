@@ -335,16 +335,19 @@ or identity mapping are verification drift and must be corrected before PASS.
 Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
 against the code with `check_audio_focus.py`, and its rules hold; how to run and
 read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
-The other two still report rules that the code breaks, and CI does not run them.
+CI does not run the other two. `library_list` holds; `stream_sleep` still reports
+rules that the code breaks.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |
-| `library_list` | rescans, background analysis and labels meeting in the list on screen | `FoundTracksAreAnalyzed`, `YourLabelStays`, `AnalysisIsShown` ([#270](https://github.com/yasuyuki/funkot-player/issues/270)) |
+| `library_list` | rescans, background analysis and labels meeting in the list on screen | none |
 | `audio_focus` | an Android phone call pausing playback, and playback coming back | none |
 | `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
 
-The `library_list` paths were replayed on the real frontend store against a
-stand-in backend, and the `audio_focus` paths on an Android emulator
+The paths that broke `library_list` are regression tests: the label and reload
+orders run on the real frontend store in `src/lib/library-races.test.mjs`, and
+adding tracks during the analysis in `src-tauri/src/analysis_queue_tests.rs`.
+The `audio_focus` paths were replayed on an Android emulator
 ([verify-android-app](../.claude/skills/verify-android-app/SKILL.md)).
 `stream_sleep` comes from reading the code and has not been reproduced on a
 device. The comment at the top of each `.tla` file names the

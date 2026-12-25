@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod analysis_queue_tests;
 mod audio_metadata;
 mod audio_power;
 #[cfg(any(target_os = "windows", test))]
@@ -4931,7 +4933,7 @@ fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> 
     }
 }
 
-static ANALYZING: AtomicBool = AtomicBool::new(false);
+static ANALYSIS_QUEUE: Mutex<AnalysisQueue> = Mutex::new(AnalysisQueue::new());
 /// Files the analysis workers hold; see [`AnalysisClaim`].
 static LIBRARY_ANALYSIS_BUSY: AtomicUsize = AtomicUsize::new(0);
 static MANUAL_NEXT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -7341,16 +7343,7 @@ fn analyze_these(app: &tauri::AppHandle, pending: Vec<PathBuf>, cache_dir: &Path
         return;
     }
     log::info!("{} track(s) need analysis", pending.len());
-    let labels = store::load_labels(data_dir);
-    let history = store::load_history(data_dir);
-    spawn_analysis_worker(
-        app.clone(),
-        pending,
-        cache_dir.to_path_buf(),
-        data_dir.to_path_buf(),
-        labels,
-        history,
-    );
+    spawn_analysis_workers(app, pending, cache_dir, data_dir);
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -8701,79 +8694,164 @@ fn analyze_library_file(path: &Path, cache_dir: &Path, data_dir: &Path) -> Optio
     hash
 }
 
-fn spawn_analysis_worker(
-    app: tauri::AppHandle,
-    paths: Vec<PathBuf>,
-    cache_dir: PathBuf,
-    data_dir: PathBuf,
-    labels: store::Labels,
-    history: store::History,
-) {
-    if ANALYZING.swap(true, Ordering::SeqCst) {
-        return;
+/// The list row of a file the analysis is through with. Labels, overrides and
+/// history are read now: they can change while a file waits its turn.
+fn analyzed_row(path: &Path, cache_dir: &Path, data_dir: &Path, hash: Option<&str>) -> TrackRow {
+    let _saving = SAVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    track_row(
+        path,
+        cache_dir,
+        &store::load_overrides(data_dir),
+        &store::load_labels(data_dir),
+        &store::load_history(data_dir),
+        hash,
+        None,
+    )
+}
+
+/// The files the library analysis still has to do, shared by its workers.
+///
+/// Only a rescan adds files. One that cannot be analyzed is therefore tried
+/// once per rescan, and the workers always run out of files.
+struct AnalysisQueue {
+    waiting: VecDeque<PathBuf>,
+    in_flight: Vec<PathBuf>,
+    workers: usize,
+    done: usize,
+    total: usize,
+    started: Option<Instant>,
+}
+
+impl AnalysisQueue {
+    const fn new() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            in_flight: Vec::new(),
+            workers: 0,
+            done: 0,
+            total: 0,
+            started: None,
+        }
     }
 
-    std::thread::Builder::new()
-        .name("funkot-analysis".into())
-        .spawn(move || {
-            use tauri::Emitter;
+    /// Add files, also while workers run. Returns how many workers the caller
+    /// must start; they already count as running.
+    fn add(&mut self, paths: Vec<PathBuf>, worker_limit: usize) -> usize {
+        if self.workers == 0 {
+            self.done = 0;
+            self.total = 0;
+            self.started = Some(Instant::now());
+        }
+        let waiting: std::collections::HashSet<PathBuf> = self.waiting.iter().cloned().collect();
+        let before = self.waiting.len();
+        self.waiting
+            .extend(paths.into_iter().filter(|path| !waiting.contains(path)));
+        self.total += self.waiting.len() - before;
+        let new_workers = worker_limit
+            .min(self.waiting.len() + self.in_flight.len())
+            .saturating_sub(self.workers);
+        self.workers += new_workers;
+        new_workers
+    }
 
-            let total = paths.len();
-            let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let workers = analysis_worker_count(processors).min(total);
-            let started = Instant::now();
-            let next = AtomicUsize::new(0);
-            let done = Mutex::new(0usize);
-            let work = || {
-                lower_analysis_priority();
-                while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let hash = analyze_library_file(path, &cache_dir, &data_dir);
-                    let row = {
-                        let _saving = SAVE_LOCK
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        let overrides = store::load_overrides(&data_dir);
-                        track_row(
-                            path,
-                            &cache_dir,
-                            &overrides,
-                            &labels,
-                            &history,
-                            hash.as_deref(),
-                            None,
-                        )
-                    };
-                    // Emit under the lock: the count must not arrive out of order.
-                    let mut done = done.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    *done += 1;
-                    let _ = app.emit(
-                        "analysis-progress",
-                        AnalysisProgress {
-                            done: *done,
-                            total,
-                            name: file_name_str(path),
-                            row,
-                        },
+    /// The next file, or `None` when the calling worker must end. A file that
+    /// was added again while a worker holds it is left to that worker, which
+    /// asks once more after finishing it.
+    fn take(&mut self) -> Option<PathBuf> {
+        let next = self
+            .waiting
+            .iter()
+            .position(|path| !self.in_flight.contains(path))
+            .and_then(|index| self.waiting.remove(index));
+        match &next {
+            Some(path) => self.in_flight.push(path.clone()),
+            None => self.workers -= 1,
+        }
+        next
+    }
+
+    fn finish(&mut self, path: &Path) {
+        self.in_flight.retain(|held| held != path);
+        self.done += 1;
+    }
+}
+
+/// Analyze files until the queue is empty. The last worker reports the end.
+/// Reports happen under the queue lock so that they arrive in order.
+fn run_analysis_worker(
+    queue: &Mutex<AnalysisQueue>,
+    analyze: impl Fn(&Path) -> TrackRow,
+    progress: impl Fn(AnalysisProgress),
+    finished: impl Fn(),
+) {
+    let lock = || queue.lock().unwrap_or_else(|error| error.into_inner());
+    loop {
+        let path = {
+            let mut queue = lock();
+            let Some(path) = queue.take() else {
+                if queue.workers == 0 {
+                    log::info!(
+                        "analyzed {} track(s) in {:.1}s",
+                        queue.total,
+                        queue.started.map_or(0.0, |at| at.elapsed().as_secs_f64())
                     );
+                    finished();
                 }
+                return;
             };
-            std::thread::scope(|scope| {
-                for _ in 0..workers {
-                    std::thread::Builder::new()
-                        .name("funkot-analysis-worker".into())
-                        .spawn_scoped(scope, work)
-                        .expect("spawn analysis worker");
-                }
-            });
-            log::info!(
-                "analyzed {total} track(s) with {workers} worker(s) in {:.1}s",
-                started.elapsed().as_secs_f64()
-            );
+            path
+        };
+        let row = analyze(&path);
+        let mut queue = lock();
+        queue.finish(&path);
+        progress(AnalysisProgress {
+            done: queue.done,
+            total: queue.total,
+            name: file_name_str(&path),
+            row,
+        });
+    }
+}
 
-            ANALYZING.store(false, Ordering::SeqCst);
-            let _ = app.emit("analysis-done", ());
-        })
-        .expect("spawn analysis thread");
+fn spawn_analysis_workers(
+    app: &tauri::AppHandle,
+    paths: Vec<PathBuf>,
+    cache_dir: &Path,
+    data_dir: &Path,
+) {
+    use tauri::Emitter;
+
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let new_workers = ANALYSIS_QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .add(paths, analysis_worker_count(processors));
+    for _ in 0..new_workers {
+        let app = app.clone();
+        let cache_dir = cache_dir.to_path_buf();
+        let data_dir = data_dir.to_path_buf();
+        std::thread::Builder::new()
+            .name("funkot-analysis-worker".into())
+            .spawn(move || {
+                lower_analysis_priority();
+                run_analysis_worker(
+                    &ANALYSIS_QUEUE,
+                    |path| {
+                        let hash = analyze_library_file(path, &cache_dir, &data_dir);
+                        analyzed_row(path, &cache_dir, &data_dir, hash.as_deref())
+                    },
+                    |progress| {
+                        let _ = app.emit("analysis-progress", progress);
+                    },
+                    || {
+                        let _ = app.emit("analysis-done", ());
+                    },
+                );
+            })
+            .expect("spawn analysis worker");
+    }
 }
 
 /// Start or stop the `PlaybackService` foreground service.

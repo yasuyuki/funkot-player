@@ -56,6 +56,20 @@ export function preserveLibraryAddedOrder(
   return { ...incoming, added_order: previous.added_order };
 }
 
+/** Keep the label on screen when a row for the same content was read before it was saved. */
+export function keepShownLabel(
+  shown: TrackRow | undefined,
+  incoming: TrackRow,
+): TrackRow {
+  if (
+    !shown ||
+    shown.content_hash !== incoming.content_hash ||
+    shown.label === incoming.label
+  ) {
+    return incoming;
+  }
+  return { ...incoming, label: shown.label, is_funkot: shown.is_funkot };
+}
 
 export function applyAnalysisProgressBatch(
   library: ReadonlyMap<string, TrackRow>,
@@ -70,7 +84,7 @@ export function applyAnalysisProgressBatch(
     if (previous) {
       nextLibrary.set(
         progress.row.path,
-        preserveLibraryAddedOrder(previous, progress.row),
+        preserveLibraryAddedOrder(previous, keepShownLabel(previous, progress.row)),
       );
     }
   }

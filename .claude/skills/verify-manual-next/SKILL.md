@@ -34,7 +34,7 @@ carry it across threads:
   both flags once the current track changed or the engine finished.
 - `commit_future_update_on` (a saved list or queue change, including a
   manual track taking the next slot) calls `forget_discarded_manual_next`.
-- The workers of `spawn_analysis_worker` hand the CPU back and forth with
+- The workers of `spawn_analysis_workers` hand the CPU back and forth with
   `next_dispatch_ready` and `dispatch_manual_next` through
   `LIBRARY_ANALYSIS_BUSY`, the number of files the workers hold. A worker
   claims a file (`claim_analysis`), decodes it (`decode_for_analysis`, which

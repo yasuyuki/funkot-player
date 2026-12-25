@@ -5,42 +5,19 @@ stateDiagram-v2
   state "Legend" as legend {
     lg0: saved
     lg1: before
-    lg2: Breaks YourLabelStays
-    lg3: Path to the YourLabelStays bug
   }
   class lg0 blue
   class lg1 tan
-  class lg2 breaks
-  class lg3 bugPath
   s0: ラベルなし
   s1: ラベルを保存中
   s2: ラベル表示中#12539;上書きなし
   s3: ラベル表示中#12539;古い一覧が後から届く
-  s4: ラベル表示中#12539;古い一覧と古い行が後から届く
-  s5: 保存済みなのに消えて見える
-  s6: ラベル表示中#12539;古い行が後から届く
   [*] --> s0
   s0 --> s1: ラベルを付ける
-  s0 --> s0: 再走査が始まる or 走査が進む
   s1 --> s2: 保存できた
-  s1 --> s1: 保存できた
   s1 --> s3: 保存できた
-  s1 --> s4: 保存できた
-  s4 --> s5: この曲の解析が終わり行を置き換える or 走査結果で一覧を置き換える
-  s1 --> s6: 保存できた
-  s3 --> s5: 走査結果で一覧を置き換える
-  s6 --> s5: この曲の解析が終わり行を置き換える
-  s5 --> s2: この曲の解析が終わり行を置き換える or 走査結果で一覧を置き換える
-  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  s3 --> s2: 走査結果で一覧を置き換える
   class s0 tan
-  class s0 bugPath
   class s1 tan
-  class s1 bugPath
   class s2 blue
   class s3 blue
-  class s4 blue
-  class s4 bugPath
-  class s5 blue
-  class s5 breaks
-  class s5 bugPath
-  class s6 blue

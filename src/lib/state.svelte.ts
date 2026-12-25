@@ -74,7 +74,7 @@ import {
   nextLibraryRefreshOwed,
   type RefreshAttempt,
 } from "./arrivals";
-import { applyAnalysisProgressBatch, preserveLibraryAddedOrder } from "./library-sort";
+import { applyAnalysisProgressBatch, keepShownLabel, preserveLibraryAddedOrder } from "./library-sort";
 import { observationSchedule } from "./observation-policy";
 import { TrackTagsClient } from "./track-tags-client";
 import { canSkipNext } from "./transportMode";
@@ -139,6 +139,9 @@ class PlayerStore {
   #pendingAnalysis: AnalysisProgress[] = [];
   #analysisFlushTimer: ReturnType<typeof setTimeout> | null = null;
   #libraryBusy = false;
+  #libraryReloadOwed = false;
+  /** Labels that the scan under way may have read before they were saved. */
+  #labelEdits = new Map<string, { saving: boolean }>();
   #importBusy = false;
   #importPending = false;
   #libraryRefreshOwed = false;
@@ -390,16 +393,36 @@ class PlayerStore {
     }
   }
 
-  async #reloadLibraryQuiet(refreshFlaggedBars = false): Promise<void> {
-    if (this.#libraryBusy) return;
+  #beginLibraryScan(): void {
     this.#libraryBusy = true;
+    this.#libraryReloadOwed = false;
+    for (const [path, edit] of this.#labelEdits) {
+      if (!edit.saving) this.#labelEdits.delete(path);
+    }
+  }
+
+  #applyLibraryScan(rows: TrackRow[]): void {
+    this.library = new Map(
+      rows.map((row) => [
+        row.path,
+        this.#labelEdits.has(row.path) ? keepShownLabel(this.library.get(row.path), row) : row,
+      ]),
+    );
+  }
+
+  async #reloadLibraryQuiet(refreshFlaggedBars = false): Promise<void> {
+    if (this.#libraryBusy) {
+      this.#libraryReloadOwed = true;
+      return;
+    }
+    this.#beginLibraryScan();
     const gen = ++this.#refreshGen;
     this.libraryScan = { phase: "walking", found: 0, done: 0 };
     let applied = false;
     try {
       const { rows, persistence_error } = await refreshLibrary(false);
       if (gen !== this.#refreshGen) return;
-      this.library = new Map(rows.map((r) => [r.path, r]));
+      this.#applyLibraryScan(rows);
       if (refreshFlaggedBars) {
         for (const row of rows) this.#applyFlaggedBarUpdate(row);
       }
@@ -418,6 +441,8 @@ class PlayerStore {
         queueMicrotask(() => void this.#reloadLibraryAfterMutationFailure(mutationError));
       } else if (this.#libraryRefreshOwed) {
         queueMicrotask(() => void this.doRefreshLibrary());
+      } else if (this.#libraryReloadOwed) {
+        queueMicrotask(() => void this.#reloadLibraryQuiet());
       }
     }
   }
@@ -655,6 +680,8 @@ class PlayerStore {
     path: string,
     verdict: boolean | null,
   ): Promise<TrackRow | null> {
+    const edit = { saving: true };
+    this.#labelEdits.set(path, edit);
     const prev = this.library.get(path);
     if (prev) {
       const patched: TrackRow = { ...prev };
@@ -671,10 +698,12 @@ class PlayerStore {
     }
     try {
       const updated = await setLabelCmd(path, verdict);
+      edit.saving = false;
       this.#replaceLibraryRow(updated);
       void this.#refreshCatalog();
       return updated;
     } catch (e) {
+      if (this.#labelEdits.get(path) === edit) this.#labelEdits.delete(path);
       const error = String(e);
       toast.notify(error);
       await this.#reloadLibraryAfterMutationFailure(error);
@@ -685,6 +714,7 @@ class PlayerStore {
   async doClearLabels(): Promise<boolean> {
     try {
       await clearLabelsCmd();
+      this.#labelEdits.clear();
       await this.#reloadLibraryQuiet();
       return true;
     } catch (e) {
@@ -754,6 +784,7 @@ class PlayerStore {
         row.path.startsWith(`${dir}\\`);
       if (!under) continue;
       prevRows.push(row);
+      this.#labelEdits.delete(row.path);
       next.set(row.path, { ...row, label: verdict, is_funkot: verdict });
     }
     this.library = next;
@@ -788,6 +819,7 @@ class PlayerStore {
     const next = new Map(this.library);
     for (const row of rows) {
       next.set(row.path, row);
+      this.#labelEdits.delete(row.path);
     }
     this.library = next;
   }
@@ -1053,7 +1085,7 @@ class PlayerStore {
     { ok: true; count: number } | { ok: false; error: string } | { ok: false; busy: true }
   > {
     if (this.#libraryBusy) return { ok: false, busy: true };
-    this.#libraryBusy = true;
+    this.#beginLibraryScan();
     this.libraryScan = { phase: "walking", found: 0, done: 0 };
     let attempt: RefreshAttempt = "error";
     const consume = this.#libraryRefreshOwed;
@@ -1072,7 +1104,7 @@ class PlayerStore {
         );
         return { ok: false, error: "stale" };
       }
-      this.library = new Map(rows.map((r) => [r.path, r]));
+      this.#applyLibraryScan(rows);
       if (persistence_error !== null) this.lastError = persistence_error;
       await this.reloadTrackTags();
       attempt = persistence_error === null ? "success" : "error";
@@ -1106,6 +1138,8 @@ class PlayerStore {
         queueMicrotask(() => void this.#reloadLibraryAfterMutationFailure(mutationError));
       } else if (attempt !== "error" && this.#libraryRefreshOwed) {
         queueMicrotask(() => void this.doRefreshLibrary());
+      } else if (this.#libraryReloadOwed) {
+        queueMicrotask(() => void this.#reloadLibraryQuiet());
       }
     }
   }
