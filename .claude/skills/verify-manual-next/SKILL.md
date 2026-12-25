@@ -116,7 +116,7 @@ python3 -B verification/check_manual_next.py --output "$(mktemp -d)/manual-next-
 
 `--setup` downloads the pinned TLC 1.7.4 jar into `~/.cache/funkot-verification`.
 Pass `--jar` and `--java` when they live elsewhere. Each rule explores the
-whole graph (about 16 million distinct states, 90 seconds with 8 workers); the
+whole graph (about 18 million distinct states, a minute with 16 workers); the
 variants stop at their counterexample. CI runs it in the
 `Playback models` job and uploads `manual-next-proof`.
 

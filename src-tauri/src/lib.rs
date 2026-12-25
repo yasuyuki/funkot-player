@@ -1819,6 +1819,11 @@ fn request_skip_next() -> Result<(), String> {
                     get_phase(),
                     Phase::Idle | Phase::Failed | Phase::Disconnected
                 ) {
+                    // A later press may own the flag by now. Its dispatch
+                    // must not lose it between its check and its send.
+                    let _render = PLAYBACK
+                        .get()
+                        .map(|p| p.render.lock().unwrap_or_else(|e| e.into_inner()));
                     MANUAL_NEXT_PENDING.store(false, Ordering::Release);
                     break;
                 }

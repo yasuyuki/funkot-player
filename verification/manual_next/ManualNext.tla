@@ -214,9 +214,11 @@ WaitLoadsPending(s) ==
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
 \* Playback stopped, failed or lost its device: the thread gives up. The phase
-\* is not modeled, so this can happen at any time.
+\* is not modeled, so this can happen at any time. It takes the render mutex:
+\* the flag may belong to a later press whose dispatch has already checked it.
 WaitAbandons(s) ==
     /\ hpc[s] = "wx"
+    /\ lock = "none"                   \* lib.rs:request_skip_next | .map(|p| p.render.lock().unwrap_or_else(|e| e.into_inner()));
     /\ pending' = FALSE                \* lib.rs:request_skip_next | Phase::Idle | Phase::Failed | Phase::Disconnected
     /\ Go(s, "idle")
     /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,

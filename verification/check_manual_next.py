@@ -94,7 +94,7 @@ WRITERS = {
     "drop": {"LIBRARY_ANALYSIS_BUSY.fetch_sub(": 1},
     "decode_for_analysis": {"claim_analysis()": 1},
 }
-SOURCE_REFERENCE_COUNT = 58
+SOURCE_REFERENCE_COUNT = 59
 SOURCE_REFERENCE = re.compile(
     r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
