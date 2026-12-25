@@ -3898,7 +3898,7 @@ fn toggle_pause() -> Result<bool, String> {
     )?;
     let playback = PLAYBACK.get().ok_or("not playing")?;
     let now_paused = flip_paused(&playback.paused);
-    service_sync_state();
+    service_listener_pressed();
     emit_playback_changed();
     Ok(now_paused)
 }
@@ -8886,6 +8886,13 @@ fn service_call(_method: &str) {}
 fn service_set_running(running: bool) {
     SERVICE_RUNNING.store(running, Ordering::Relaxed);
     service_call(if running { "startFrom" } else { "stopFrom" });
+}
+
+/// Like `service_sync_state`, for the listener's own play or pause.
+fn service_listener_pressed() {
+    if SERVICE_RUNNING.load(Ordering::Relaxed) {
+        service_call("listenerPressedFrom");
+    }
 }
 
 fn service_sync_state() {
