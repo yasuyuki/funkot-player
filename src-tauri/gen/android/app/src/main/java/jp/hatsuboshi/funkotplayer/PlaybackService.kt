@@ -136,7 +136,20 @@ class PlaybackService : Service() {
             context.stopService(Intent(context, PlaybackService::class.java))
         }
 
-        /** Re-read the paused flag after the app's own buttons changed it. */
+        /**
+         * The listener pressed play or pause in the app. Like the notification
+         * and the lock screen, that cancels the automatic resume after a call.
+         * [syncFrom] alone must not: tracks changing also call it. Clears the
+         * flag here, not in the posted sync, so a second press or the end of
+         * the call cannot get ahead of it.
+         */
+        @JvmStatic
+        fun listenerPressedFrom(context: Context) {
+            instance?.pausedForTransientFocus = false
+            syncFrom(context)
+        }
+
+        /** Re-read the paused flag and the track after either changed. */
         @JvmStatic
         fun syncFrom(context: Context) {
             val live = instance
@@ -216,6 +229,7 @@ class PlaybackService : Service() {
             if (svc == null) {
                 startService(appContext ?: return, action)
             } else {
+                svc.pausedForTransientFocus = false
                 svc.applyControlState(onNativeControl(control))
             }
         }
@@ -288,7 +302,18 @@ class PlaybackService : Service() {
     private var cachedLocaleContext: Context? = null
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
+
+    /**
+     * Our focus request stands, so [audioFocusListener] hears when a call starts
+     * and ends. True also while a call holds the focus itself.
+     */
     private var hasAudioFocus = false
+
+    /**
+     * A call paused the music and its end resumes it. Any play or pause by the
+     * listener clears this. Volatile: the app's button arrives off the main thread.
+     */
+    @Volatile
     private var pausedForTransientFocus = false
     private var noisyReceiverRegistered = false
 
@@ -356,12 +381,13 @@ class PlaybackService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
+            // The listener may play during a call. Without this Android drops the
+            // request then, and the next call would not pause the music.
+            .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
             .build()
             .also { audioFocusRequest = it }
-        if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            hasAudioFocus = true
-        }
+        hasAudioFocus = manager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
     }
 
     private fun abandonAudioFocus() {

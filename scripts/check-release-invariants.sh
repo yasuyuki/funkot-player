@@ -48,7 +48,7 @@ check_load_class_literals() {
 }
 
 check_android_signed_release_build() {
-    sh ./scripts/android-signed-release-build.test.sh
+    sh ./scripts/android-signed-release.test.sh && sh ./scripts/android-signed-release-build.test.sh
 }
 
 strip_slash_comments() {

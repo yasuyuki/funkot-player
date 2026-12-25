@@ -1,0 +1,54 @@
+---
+title: "Adding a song while analysis runs"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: work
+    lg1: idle
+    lg2: Breaks FoundTracksAreAnalyzed in some cases
+    lg3: Path to the FoundTracksAreAnalyzed bug
+  }
+  class lg0 yellow
+  class lg1 blue
+  class lg2 mayBreak
+  class lg3 bugPath
+  s0: 解析は休み
+  s1: 解析中
+  s2: 解析中#12539;追加した曲は再走査待ち
+  s3: 解析は休み#12539;追加した曲は再走査待ち
+  s4: 別の曲を解析中#12539;追加した曲は対象外
+  s5: 追加した曲を発見#12539;これから解析を頼む
+  s6: 追加した曲を解析中
+  s7: 解析は休み#12539;追加した曲は未解析のまま
+  s8: 追加した曲は解析済み
+  [*] --> s0
+  s0 --> s0: 再走査が始まる or 再走査で見つかる
+  s0 --> s1: 解析を頼む
+  s1 --> s2: 曲を追加する
+  s1 --> s1: 一覧を置き換える
+  s1 --> s0: 頼まれた曲が全部終わる
+  s2 --> s3: 頼まれた曲が全部終わる
+  s2 --> s2: 再走査が始まる
+  s2 --> s4: 再走査で見つかる
+  s4 --> s4: 解析を頼む or 解析が終わる
+  s4 --> s5: 頼まれた曲が全部終わる
+  s3 --> s5: 再走査で見つかる
+  s4 --> s7: 頼まれた曲が全部終わる
+  s5 --> s6: 解析を頼む
+  s6 --> s8: 解析が終わる
+  s7 --> s7: 画面が終了を受け取る or 一覧を置き換える
+  classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06
+  class s0 blue
+  class s0 bugPath
+  class s1 yellow
+  class s1 bugPath
+  class s2 yellow
+  class s2 bugPath
+  class s3 blue
+  class s4 yellow
+  class s4 bugPath
+  class s5 blue
+  class s6 yellow
+  class s7 blue
+  class s7 mayBreak
+  class s7 bugPath

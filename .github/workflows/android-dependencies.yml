@@ -2,6 +2,12 @@ name: Android dependency build (no owner signing)
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: aarch64 for a phone, x86_64 for an emulator on a PC
+        type: choice
+        options: [aarch64, x86_64]
+        default: aarch64
   pull_request:
     paths:
       - 'package*.json'
@@ -21,6 +27,7 @@ on:
   push:
     branches: ['**']
     paths:
+      - 'scripts/check-android-r8-jni.py'
       - '.github/workflows/android-dependencies.yml'
 
 permissions:
@@ -78,18 +85,27 @@ jobs:
         working-directory: funkot-player
         run: |
           python3 -c 'import os, subprocess, sys; d = sys.argv[1]; ts = int(subprocess.check_output(["git", "-C", d, "show", "-s", "--format=%ct", "HEAD"])); [os.utime(os.path.join(d, p), (ts, ts)) for p in subprocess.check_output(["git", "-C", d, "-c", "core.quotePath=false", "ls-files", "-z"]).decode().split("\0") if p and os.path.isfile(os.path.join(d, p))]' ../funkot-autodj-for-ui
-      - name: Build Android arm64 with the existing Gradle project
+      - name: Build Android with the existing Gradle project
         working-directory: funkot-player
         env:
+          TARGET: ${{ inputs.target || 'aarch64' }}
           FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target-android
           FUNKOT_GRADLE_CACHE: ${{ runner.temp }}/gradle-cache
         run: |
           mkdir -p "$FUNKOT_CARGO_TARGET" "$FUNKOT_GRADLE_CACHE"
-          ./dev.sh sh -ec 'npm ci; npx tauri android build --ci --debug --apk --target aarch64 -- --locked'
+          # The image is prepared for aarch64 only.
+          ./dev.sh sh -ec '
+            if [ "$1" != aarch64 ]; then
+              rustup target add "$1-linux-android"
+              export "BINDGEN_EXTRA_CLANG_ARGS_$1_linux_android=--sysroot=$NDK_SYSROOT"
+            fi
+            npm ci
+            npx tauri android build --ci --debug --apk --target "$1" -- --locked' sh "$TARGET"
           git diff --exit-code -- src-tauri/Cargo.lock package-lock.json src-tauri/gen/android
       # Only release runs R8, so the debug APK cannot show a JNI method that R8 removed or renamed.
       # There is no keystore here, so Gradle leaves the APK unsigned; it is not uploaded.
       - name: Build the unsigned release APK and check its JNI methods after R8
+        if: inputs.target != 'x86_64'
         working-directory: funkot-player
         env:
           FUNKOT_CARGO_TARGET: ${{ runner.temp }}/cargo-target-android
@@ -117,6 +133,6 @@ jobs:
       - name: Retain the test APK (generated debug key, no installation)
         uses: actions/upload-artifact@v7
         with:
-          name: android-arm64-debug
+          name: android-${{ inputs.target == 'x86_64' && 'x86_64' || 'arm64' }}-debug
           path: funkot-player/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error

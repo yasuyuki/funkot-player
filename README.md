@@ -296,10 +296,16 @@ APK. Its last lines, `== signed build result ==`, say what was checked, also
 after a failure, and hold no secret. The same lines are saved as `.result`
 next to a copied APK, so nobody has to search or paste the log.
 
-`plan` reads `FUNKOT_OWNER_PLAYER` or `owner.path` in the handoff directory.
-It does not fall back to `$HOME/Projects/funkot-player`. A drop whose
-`.identity` matches `p.meta` is `next=reuse`. Pairing is `apk.sh pair` as the
-owner, and only wireless debugging needs it.
+As the owner, register the signing checkout once with
+`apk.sh owner-set <checkout>`. It is saved for that user in
+`${XDG_CONFIG_HOME:-~/.config}/funkot-player/owner.path`, so the owner needs
+only read access to the handoff directory. `FUNKOT_OWNER_PLAYER` overrides it.
+Nothing falls back to `$HOME/Projects/funkot-player` or to an `owner.path` in
+the handoff directory, where older versions saved it: register again.
+
+`plan` in this tree says `owner=unknown`, because the registration belongs to
+the owner. A drop whose `.identity` matches `p.meta` is `next=reuse`. Pairing is
+`apk.sh pair` as the owner, and only wireless debugging needs it.
 
 `install` reaches the device over USB through the host adb, as
 `install-apk.sh` does. The release key fingerprint is checked before

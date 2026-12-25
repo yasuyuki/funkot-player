@@ -198,6 +198,21 @@ jobs:
           name: transport-phase-proof
           path: ${{ runner.temp }}/transport-phase-proof
           if-no-files-found: error
+      - name: Test audio focus source references
+        if: steps.scope.outputs.proof_tlc_audio_focus == 'true'
+        working-directory: funkot-player
+        run: python3 -B -m unittest discover -s verification -p 'test_audio_focus.py'
+      - name: Check audio focus model and press variants
+        if: steps.scope.outputs.proof_tlc_audio_focus == 'true'
+        working-directory: funkot-player
+        run: python3 -B verification/check_audio_focus.py --output "$RUNNER_TEMP/audio-focus-proof"
+      - name: Preserve audio focus proof results
+        if: always() && steps.scope.outputs.proof_tlc_audio_focus == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: audio-focus-proof
+          path: ${{ runner.temp }}/audio-focus-proof
+          if-no-files-found: error
       - name: Test manual Next source references
         if: steps.scope.outputs.proof_tlc_manual_next == 'true'
         working-directory: funkot-player

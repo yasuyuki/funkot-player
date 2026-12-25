@@ -329,3 +329,39 @@ lifecycle. It leaves the existing Kani and Loom jobs, native regressions and
 release invariant checks in place. A model counterexample is a product bug only
 after replay through actual Rust; wrong normalization, stale caller assumptions
 or identity mapping are verification drift and must be corrected before PASS.
+
+## Library list, audio focus and stream sleep
+
+Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
+against the code with `check_audio_focus.py`, and its rules hold; how to run and
+read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
+The other two still report rules that the code breaks, and CI does not run them.
+
+| Folder | What it covers | Broken rules |
+| --- | --- | --- |
+| `library_list` | rescans, background analysis and labels meeting in the list on screen | `FoundTracksAreAnalyzed`, `YourLabelStays`, `AnalysisIsShown` ([#270](https://github.com/yasuyuki/funkot-player/issues/270)) |
+| `audio_focus` | an Android phone call pausing playback, and playback coming back | none |
+| `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
+
+The `library_list` paths were replayed on the real frontend store against a
+stand-in backend, and the `audio_focus` paths on an Android emulator
+([verify-android-app](../.claude/skills/verify-android-app/SKILL.md)).
+`stream_sleep` comes from reading the code and has not been reproduced on a
+device. The comment at the top of each `.tla` file names the
+functions it models and what it leaves out. For `library_list` and
+`stream_sleep` nothing detects drift: after a change to those functions, compare
+the model by hand. When a fix lands, change the matching action first, then
+expect the rule to hold.
+
+Redraw a chart with the `/statechart` skill's command, from the model's folder,
+into a new `--out` folder outside the checkout:
+
+| Chart | Spec, config and view |
+| --- | --- |
+| `library_list/adds.mmd` | `LibraryList.tla --config Adds.cfg --view adds.view.mjs` |
+| `library_list/edits.mmd` | `LibraryList.tla --config Edits.cfg --view edits.view.mjs` |
+| `audio_focus/chart.mmd` | `AudioFocus.tla --config AudioFocus.cfg --view view.mjs` |
+| `stream_sleep/chart.mmd` | `SleepChart.tla --config SleepChart.cfg --view view.mjs` |
+
+`LibraryList.cfg` and `StreamSleep.cfg` check the full models, which exceed the
+chart budget. `SleepChart.tla` is a coarser copy of `StreamSleep.tla` that fits it.
