@@ -1127,6 +1127,19 @@ impl CallbackWatch {
     }
 }
 
+/// A suspended stream runs no callback, so there only an error tells a loss.
+fn output_lost(
+    state: audio_power::OutputStreamState,
+    watch: &mut CallbackWatch,
+    ticks: u64,
+    error_seen: bool,
+) -> bool {
+    match state {
+        audio_power::OutputStreamState::SuspendedPaused => error_seen,
+        audio_power::OutputStreamState::Running => watch.observe(ticks, error_seen),
+    }
+}
+
 #[cfg(test)]
 mod cb_watch_tests {
     use super::*;
@@ -1175,6 +1188,62 @@ mod cb_watch_tests {
     fn error_seen_with_moving_ticks_is_not_lost() {
         let mut w = CallbackWatch::new(5);
         assert!(!w.observe(6, true));
+    }
+
+    use audio_power::OutputStreamState::{Running, SuspendedPaused};
+    use audio_power::StreamErrorMark;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn a_glitch_during_playback_is_not_a_loss_once_the_stream_sleeps() {
+        for kind in [
+            ErrorKind::Xrun,
+            ErrorKind::DeviceChanged,
+            ErrorKind::RealtimeDenied,
+            ErrorKind::BackendError,
+        ] {
+            let mark = StreamErrorMark::new();
+            let mut w = CallbackWatch::new(5);
+            mark.report(kind);
+            mark.callback_started();
+            assert!(!output_lost(Running, &mut w, 6, mark.is_set()), "{kind}");
+            assert!(
+                !output_lost(SuspendedPaused, &mut w, 6, mark.is_set()),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_xrun_just_before_the_stream_sleeps_is_not_a_loss() {
+        let mark = StreamErrorMark::new();
+        mark.report(ErrorKind::Xrun);
+        let mut w = CallbackWatch::new(5);
+        assert!(!output_lost(SuspendedPaused, &mut w, 5, mark.is_set()));
+    }
+
+    #[test]
+    fn an_error_no_callback_followed_is_a_loss_awake_or_asleep() {
+        let mark = StreamErrorMark::new();
+        mark.callback_started();
+        mark.report(ErrorKind::DeviceNotAvailable); // while that callback runs
+        mark.report(ErrorKind::Xrun);
+        let mut w = CallbackWatch::new(5);
+        assert!(output_lost(Running, &mut w, 5, mark.is_set()));
+        assert!(output_lost(SuspendedPaused, &mut w, 5, mark.is_set()));
+        mark.clear();
+        assert!(!output_lost(SuspendedPaused, &mut w, 5, mark.is_set()));
+    }
+
+    #[test]
+    fn a_stream_that_must_be_rebuilt_is_reopened_at_the_next_sleep() {
+        let mark = StreamErrorMark::new();
+        mark.report(ErrorKind::StreamInvalidated);
+        mark.report(ErrorKind::BackendError);
+        mark.callback_started();
+        let mut w = CallbackWatch::new(5);
+        assert!(!output_lost(Running, &mut w, 6, mark.is_set()));
+        assert!(output_lost(SuspendedPaused, &mut w, 6, mark.is_set()));
     }
 }
 
@@ -1763,7 +1832,7 @@ static YIELD_FOR_LOADER: AtomicBool = AtomicBool::new(false);
 
 static FRAMES_UNTIL_TRANSITION: AtomicU64 = AtomicU64::new(u64::MAX);
 
-static STREAM_ERROR_SEEN: AtomicBool = AtomicBool::new(false);
+static STREAM_ERROR_SEEN: audio_power::StreamErrorMark = audio_power::StreamErrorMark::new();
 
 const REOPEN_COOLDOWN: Duration = Duration::from_secs(2);
 
@@ -2652,6 +2721,7 @@ fn open_output_stream(
             output_guard::guarded(
                 sample_rate,
                 move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                    STREAM_ERROR_SEEN.callback_started();
                     let sequence = CALLBACK_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
                     let output_frames = (out.len() / 2) as u64;
                     let timestamp = capture.as_ref().map(|_| info.timestamp());
@@ -2833,7 +2903,7 @@ fn open_output_stream(
                 let m = format!("stream error: {e}");
                 log::error!("{m}");
                 let _ = err_log.send(m);
-                STREAM_ERROR_SEEN.store(true, Ordering::Relaxed);
+                STREAM_ERROR_SEEN.report(e.kind());
             },
             None,
         ) {
@@ -3165,9 +3235,10 @@ fn audio_thread(
             continue;
         }
 
+        let is_paused = paused.load(Ordering::Relaxed);
         let want_suspend = audio_power::should_suspend_stream(
-            paused.load(Ordering::Relaxed),
-            audio_power::is_fade_silent(),
+            is_paused,
+            is_paused && audio_power::fade_finished(&audio_power::STREAM_FADE_SILENT, &render),
             AUDITIONING.load(Ordering::Relaxed),
             AUDITION_PREPARING.load(Ordering::Relaxed),
             capture.is_some(),
@@ -3201,16 +3272,13 @@ fn audio_thread(
             }
         }
 
-        let lost = if resume_failed {
-            true
-        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused {
-            STREAM_ERROR_SEEN.load(Ordering::Relaxed)
-        } else {
-            cb_watch.observe(
+        let lost = resume_failed
+            || output_lost(
+                stream_state,
+                &mut cb_watch,
                 CALLBACK_TICKS.load(Ordering::Relaxed),
-                STREAM_ERROR_SEEN.load(Ordering::Relaxed),
-            )
-        };
+                STREAM_ERROR_SEEN.is_set(),
+            );
         if !lost {
             match (get_phase() == Phase::Stalled, stalled_since) {
                 (true, None) => {
@@ -3246,7 +3314,7 @@ fn audio_thread(
             drop(stream.take());
             stream_state = audio_power::OutputStreamState::Running;
             audio_power::set_fade_silent(false);
-            STREAM_ERROR_SEEN.store(false, Ordering::Relaxed);
+            STREAM_ERROR_SEEN.clear();
             stalled_since = None;
             retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
         } else {

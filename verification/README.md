@@ -335,14 +335,13 @@ or identity mapping are verification drift and must be corrected before PASS.
 Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
 against the code with `check_audio_focus.py`, and its rules hold; how to run and
 read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
-CI does not run the other two. `library_list` holds; `stream_sleep` still reports
-rules that the code breaks.
+CI does not run the other two, and their rules hold.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |
 | `library_list` | rescans, background analysis and labels meeting in the list on screen | none |
 | `audio_focus` | an Android phone call pausing playback, and playback coming back | none |
-| `stream_sleep` | the output stream sleeping while paused, and waking | `LostMeansLost`, `SleepsAfterFade` ([#272](https://github.com/yasuyuki/funkot-player/issues/272)) |
+| `stream_sleep` | the output stream sleeping while paused, and waking | none |
 
 The paths that broke `library_list` are regression tests: the label and reload
 orders run on the real frontend store in `src/lib/library-races.test.mjs`, and

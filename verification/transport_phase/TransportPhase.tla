@@ -159,7 +159,7 @@ ReopenFails ==
 WatchdogLosesStream ==
     /\ tpc = "loop" /\ stream
     /\ phase' = "disconnected"           \* lib.rs:audio_thread | if lost {
-                                         \* lib.rs:audio_thread | let lost = if resume_failed {
+                                         \* lib.rs:audio_thread | let lost = resume_failed || output_lost(
     /\ tpc' = "dropping"
     /\ UNCHANGED <<paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>
