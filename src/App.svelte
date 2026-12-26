@@ -11,6 +11,7 @@
   import LogView from "./components/LogView.svelte";
   import Queue from "./components/Queue.svelte";
   import Library from "./components/Library.svelte";
+  import Licenses from "./components/Licenses.svelte";
   import History from "./components/History.svelte";
   import FlaggedList from "./components/edit/FlaggedList.svelte";
   import FlaggedDetail from "./components/edit/FlaggedDetail.svelte";
@@ -194,6 +195,14 @@
     <button type="button" class="quiet back" onclick={() => ui.open("library")}>← {t.backToLibrary}</button>
     <UiBoundary>
       <History />
+    </UiBoundary>
+  {:else if ui.view === "licenses"}
+    <div class="screen-head">
+      <button type="button" class="quiet back" onclick={() => ui.open("library")}>← {t.backToLibrary}</button>
+      <h2 class="screen-title">{t.menuLicenses}</h2>
+    </div>
+    <UiBoundary>
+      <Licenses />
     </UiBoundary>
   {:else if isTransitionView(ui.view)}
     <div class="screen-head">

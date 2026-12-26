@@ -66,7 +66,7 @@ classified docs/ui-design.md README.md .claude/skills/ui-design/SKILL.md LICENSE
     | expect "$none" 'documentation and msix packaging'
 
 classified src/App.svelte tests/ui/queue-ui.spec.mjs docs/ui-design.md README.md \
-    src/lib/locale.ts scripts/verified-capture.test.cjs \
+    src/lib/locale.ts scripts/verified-capture.test.cjs scripts/licenses.mjs scripts/licenses/about.toml \
     | expect "$frontend_only" 'frontend and docs'
 
 classified vite.config.ts index.html public/icon.svg package.json package-lock.json .npmrc \

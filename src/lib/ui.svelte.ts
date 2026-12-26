@@ -1,8 +1,8 @@
 import { libraryView } from "./library-view.svelte";
 
 /// One screen at a time. The three tabs are the everyday screens; the play history and
-/// the transition editor (flagged transitions, all tracks) open from the ⋯ menu.
-export type View = "library" | "queue" | "playlists" | "history" | "flags" | "all";
+/// the transition editor (flagged transitions, all tracks) and the licences open from the ⋯ menu.
+export type View = "library" | "queue" | "playlists" | "history" | "flags" | "all" | "licenses";
 export type TabView = "library" | "queue" | "playlists";
 export const TAB_VIEWS: readonly TabView[] = ["library", "queue", "playlists"];
 

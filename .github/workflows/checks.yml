@@ -796,7 +796,7 @@ jobs:
       - id: scope
         uses: ./funkot-player/.github/actions/change-scope
       - uses: actions/checkout@v7
-        if: steps.scope.outputs.native == 'true'
+        if: steps.scope.outputs.build == 'true'
         with:
           repository: yasuyuki/funkot-autodj
           ref: ${{ steps.scope.outputs.sha }}
@@ -811,3 +811,17 @@ jobs:
           manifest-path: funkot-player/src-tauri/Cargo.toml
           command-arguments: advisories licenses sources
           arguments: --locked
+      - uses: actions/setup-node@v7
+        if: steps.scope.outputs.build == 'true'
+        with:
+          node-version: ${{ steps.scope.outputs.node }}
+      # To fix a failure, run scripts/licenses.mjs without --check and commit the list.
+      - name: Check that the open source licenses match what ships
+        if: steps.scope.outputs.build == 'true'
+        working-directory: funkot-player
+        run: |
+          curl -sSfL https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/cargo-about.tar.gz"
+          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/cargo-about.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP" --strip-components=1
+          npm ci
+          JAVA_HOME=$JAVA_HOME_21_X64 PATH="$RUNNER_TEMP:$PATH" node scripts/licenses.mjs --check

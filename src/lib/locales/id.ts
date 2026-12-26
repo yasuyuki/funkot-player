@@ -330,6 +330,8 @@ export const id: Messages = {
   sendFeedback: "Kirim masukan",
   languageItem: (name) => `Bahasa: ${name}`,
   appVersion: (version) => `Versi ${version}`,
+  menuLicenses: "Lisensi sumber terbuka",
+  licenseSource: "Kode sumber",
   densityPreferenceLabel: "Ukuran kontrol",
   densityAuto: "Otomatis",
   densityMouse: "Untuk mouse",

@@ -1,6 +1,6 @@
 // One screen at a time: three tabs in the top bar; history and the transition editor open from the ⋯ menu.
 const TABS = { library: "Library", queue: "Up next", playlists: "Playlists" };
-const MENU_ITEMS = { history: "Play history", flags: "Adjust transitions", all: "Adjust transitions" };
+const MENU_ITEMS = { history: "Play history", flags: "Adjust transitions", all: "Adjust transitions", licenses: "Open source licenses" };
 
 export async function openView(page, view) {
   if (TABS[view]) {

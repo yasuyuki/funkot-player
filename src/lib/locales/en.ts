@@ -337,6 +337,8 @@ export const en = {
   sendFeedback: "Send feedback",
   languageItem: (name: string) => `Language: ${name}`,
   appVersion: (version: string) => `Version ${version}`,
+  menuLicenses: "Open source licenses",
+  licenseSource: "Source code",
   densityPreferenceLabel: "Control size",
   densityAuto: "Automatic",
   densityMouse: "For mouse",

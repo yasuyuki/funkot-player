@@ -1,0 +1,14 @@
+{
+  "https://github.com/OpenByteDev/dlopen2": "Copyright (c) 2017 Szymon Wieloch\nCopyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>\nCopyright (C) 2022 OpenByte <development.openbyte@gmail.com>",
+  "https://github.com/dropbox/rust-alloc-no-stdlib": "Copyright (c) 2016 Dropbox, Inc.\nAll rights reserved.",
+  "https://github.com/dropbox/rust-brotli-decompressor": "Copyright (c) 2016 Dropbox, Inc.",
+  "https://github.com/emk/cesu8-rs": "The Rust Project is copyright 2014, The Rust Project Developers.",
+  "https://github.com/jni-rs/jni-rs": "Copyright (c) 2016 Prevoty, Inc. and jni-rs contributors",
+  "https://github.com/jni-rs/jni-sys": "Copyright (c) 2015 The rust-jni-sys Developers",
+  "https://github.com/madsmtm/objc2": "Copyright 2026 Mads Marquart",
+  "https://github.com/rust-mobile/ndk": "",
+  "https://github.com/rust-windowing/android-ndk-rs": "",
+  "https://github.com/rustaudio/dasp.git": "Copyright (c) 2016 RustAudio Developers",
+  "https://github.com/rustaudio/sample.git": "Copyright (c) 2016 RustAudio Developers",
+  "https://github.com/wravery/webview2-rs": "Copyright (c) 2021 Bill Avery"
+}

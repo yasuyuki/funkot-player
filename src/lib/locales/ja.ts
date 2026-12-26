@@ -326,6 +326,8 @@ export const ja: Messages = {
   sendFeedback: "意見を送る",
   languageItem: (name) => `言語: ${name}`,
   appVersion: (version) => `バージョン ${version}`,
+  menuLicenses: "オープンソースライセンス",
+  licenseSource: "ソースコード",
   densityPreferenceLabel: "操作部の大きさ",
   densityAuto: "自動",
   densityMouse: "マウス向け",

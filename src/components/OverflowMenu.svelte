@@ -315,6 +315,7 @@
         {t.languageItem(LOCALE_NAMES[i18n.locale])}
       </button>
       <p class="version">{t.appVersion(version)}</p>
+      <button class="menu-item" type="button" aria-current={ui.view === "licenses" ? "page" : undefined} onclick={() => openView("licenses")}>{t.menuLicenses}</button>
     </div>
   {/if}
 </div>

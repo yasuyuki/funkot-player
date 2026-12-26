@@ -361,6 +361,21 @@ package-specific lockfile update: replace the two placeholders with the reviewed
 package and version. The core's own lockfile does not govern the player graph.
 Run the existing frontend, locked native and invariant checks after updating.
 
+**Open source licenses** in the ⋯ menu shows `src/lib/open-source-licenses.json`, which is
+generated from the shipped Rust, npm and Android dependencies. The **Rust dependency policy**
+job fails when the list is out of date. To rewrite it, run this on the host after `npm ci`,
+with JDK 17 to 24 as `JAVA_HOME`:
+
+```sh
+cargo install --locked cargo-about@0.9.3
+node scripts/licenses.mjs
+```
+
+A crate without its own licence file stops the script until its upstream copyright line is
+in `scripts/licenses/copyrights.json`. For a new vendored or statically linked library that
+no package manager lists, add its licence text to `scripts/licenses/texts` and an entry to
+`linkedPackages` in the script.
+
 **Checks** builds/tests Linux with the normal Dockerfile and passes its actual
 Rust/Node/npm versions to Windows. Both jobs record the observed versions in
 Actions summaries; the Dockerfile remains the toolchain source. Rebuild a stale

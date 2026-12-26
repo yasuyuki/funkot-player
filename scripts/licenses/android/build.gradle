@@ -1,0 +1,50 @@
+// Resolves what the Android app ships, without the Android SDK, and reports each library's
+// licence names and NOTICE files. scripts/licenses.mjs runs it with the repository's wrapper.
+import groovy.json.JsonOutput
+import groovy.xml.XmlSlurper
+import java.util.zip.ZipFile
+
+plugins { id 'jvm-ecosystem' }
+
+// The Kotlin plugin has this rule: an Android app can use a plain JVM library.
+class AndroidUsesJvm implements AttributeCompatibilityRule<String> {
+    void execute(CompatibilityCheckDetails<String> d) {
+        if (d.consumerValue == 'androidJvm' && d.producerValue == 'jvm') d.compatible()
+    }
+}
+def platform = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+dependencies.attributesSchema.attribute(platform) { compatibilityRules.add(AndroidUsesJvm) }
+repositories { google(); mavenCentral() }
+configurations { shipped {
+    canBeResolved = true; canBeConsumed = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'java-runtime'))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, 'library'))
+        attribute(platform, 'androidJvm')
+        attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment, 'android'))
+    }
+} }
+dependencies { providers.gradleProperty('coordinates').get().split(',').each { shipped it } }
+configurations.shipped.exclude group: 'org.json', module: 'json'
+
+def pom(String g, String a, String v) {
+    def file = configurations.detachedConfiguration(dependencies.create("$g:$a:$v@pom")).singleFile
+    new XmlSlurper(false, false).parse(file)
+}
+// A POM without its own licence inherits the one of its parent.
+def licenses(String g, String a, String v) {
+    def xml = pom(g, a, v)
+    def names = xml.licenses.license.collect { it.name.text().trim() }
+    if (names || xml.parent.isEmpty()) return names
+    licenses(xml.parent.groupId.text(), xml.parent.artifactId.text(), xml.parent.version.text())
+}
+tasks.register('report') { doLast {
+    def rows = configurations.shipped.incoming.artifacts.artifacts.collect { r ->
+        def id = r.id.componentIdentifier
+        def zip = new ZipFile(r.file)
+        def notices = zip.entries().findAll { it.name ==~ /META-INF\/NOTICE(\.txt)?/ }.collect { zip.getInputStream(it).getText('UTF-8') }
+        zip.close()
+        [name: "$id.group:$id.module".toString(), version: id.version, licenses: licenses(id.group, id.module, id.version), notices: notices]
+    }
+    new File(providers.gradleProperty('output').get()).setText(JsonOutput.toJson(rows.unique { it.name }), 'UTF-8')
+} }

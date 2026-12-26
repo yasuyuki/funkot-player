@@ -198,15 +198,17 @@ test("two-column boundary and overflow menu preserve controls and focus", async 
   await expect(menu).toBeFocused();
 });
 
-test("the menu ends with the app version, readable at 200% text", async ({ page }, testInfo) => {
+test("the menu ends with the app version and the licenses, readable at 200% text", async ({ page }, testInfo) => {
   const { version } = JSON.parse(await readFile(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
   await page.goto("/tests/ui/");
   await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.localeReady)).toBe(true);
   await page.getByRole("button", { name: "menu", exact: true }).click();
   const last = page.locator(".overflow .menu > *").last();
-  for (const [locale, label] of [["en", "Version"], ["id", "Versi"], ["ja", "バージョン"]]) {
+  const shown = page.locator(".overflow .menu .version");
+  for (const [locale, label, licenses] of [["en", "Version", "Open source licenses"], ["id", "Versi", "Lisensi sumber terbuka"], ["ja", "バージョン", "オープンソースライセンス"]]) {
     await page.evaluate(async locale => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale(locale), locale);
-    await expect(last).toHaveText(`${label} ${version}`);
+    await expect(shown).toHaveText(`${label} ${version}`);
+    await expect(last).toHaveText(licenses);
   }
   await last.scrollIntoViewIfNeeded();
   await capture(page, testInfo, "menu-version");
@@ -217,6 +219,34 @@ test("the menu ends with the app version, readable at 200% text", async ({ page 
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await capture(page, testInfo, "menu-version-200");
+});
+
+test("open source licenses list every package and show its full text", async ({ page }, testInfo) => {
+  const { packages, texts } = JSON.parse(await readFile(new URL("../../src/lib/open-source-licenses.json", import.meta.url), "utf8"));
+  await page.goto("/tests/ui/");
+  await openView(page, "licenses");
+  await expect(page.getByRole("heading", { name: "Open source licenses" })).toBeVisible();
+  const rows = page.locator(".licenses details");
+  await expect(rows).toHaveCount(packages.length);
+  await capture(page, testInfo, "licenses");
+  const index = packages.findIndex(entry => entry.name === "symphonia");
+  const row = rows.nth(index);
+  await row.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(row.locator("pre")).toHaveText(packages[index].texts.map(text => texts[text]), { useInnerText: false });
+  await expect(row).toContainText(packages[index].source);
+  await row.locator("summary").evaluate(element => element.scrollIntoView());
+  await capture(page, testInfo, "licenses-open");
+  expect(await page.locator(".main").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    document.body.style.fontSize = "1rem";
+  });
+  expect(await page.locator(".main").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await row.locator("summary").evaluate(element => element.scrollIntoView());
+  await capture(page, testInfo, "licenses-200");
+  await page.evaluate(() => window.dispatchEvent(new Event("funkot-back", { cancelable: true })));
+  await expect(page.locator("section.library")).toBeVisible();
 });
 
 test("reset analysis confirms exit and sends only the confirmed request", async ({ page }, testInfo) => {

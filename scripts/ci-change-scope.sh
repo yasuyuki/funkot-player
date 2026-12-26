@@ -129,7 +129,7 @@ classify() {
             package.json|package-lock.json|.npmrc|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
                 frontend=true ;;
 
-            src/*|tests/*|public/*|index.html|scripts/*.mjs|scripts/*.cjs)
+            src/*|tests/*|public/*|index.html|scripts/*.mjs|scripts/*.cjs|scripts/licenses/*)
                 frontend=true
                 if grep -rqF -- "$path" "$root/verification/audition" "$root/verification/check_audition.py" 2>/dev/null; then
                     proof_tlc_audition=true
