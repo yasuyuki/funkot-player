@@ -37,6 +37,7 @@
     return () => wideMedia.removeEventListener("change", onChange);
   });
   let panesWidth = $state(0);
+  let headerHeight = $state(0);
   let panelWidth = $derived(clampPanel(libraryView.panelWidth, panesWidth));
   let bounds = $derived(panelBounds(panesWidth));
   let drag: { x: number; width: number } | null = null;
@@ -131,7 +132,7 @@
   });
 </script>
 
-<header class="top">
+<header class="top" bind:clientHeight={headerHeight} style:--header-height={`${headerHeight}px`}>
   <h1 class="sr-only">Funkot</h1>
   <div class="mark" aria-hidden="true"><span>F</span><span>k</span></div>
   <div class="tabs" role="tablist" aria-label={t.viewTabsLabel}>

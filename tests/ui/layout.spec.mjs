@@ -221,6 +221,24 @@ test("the menu ends with the app version and the licenses, readable at 200% text
   await capture(page, testInfo, "menu-version-200");
 });
 
+test("the menu ends inside the screen when only the text is enlarged", async ({ page }, testInfo) => {
+  await page.goto("/tests/ui/");
+  await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.localeReady)).toBe(true);
+  await page.evaluate(async () => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale("ja"));
+  await page.getByRole("button", { name: "menu", exact: true }).click();
+  // Android's font size doubles the text and leaves rem, and so every rem length, alone.
+  await page.evaluate(() => {
+    const sizes = [...document.querySelectorAll("header.top, header.top *")].map(el => [el, parseFloat(getComputedStyle(el).fontSize)]);
+    for (const [el, size] of sizes) el.style.fontSize = `${size * 2}px`;
+  });
+  const menu = page.locator(".overflow .menu");
+  const last = menu.locator(":scope > *").last();
+  await expect.poll(() => menu.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+  await menu.evaluate(el => el.scrollTo(0, el.scrollHeight));
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, "menu-large-text");
+});
+
 test("open source licenses list every package and show its full text", async ({ page }, testInfo) => {
   const { packages, texts } = JSON.parse(await readFile(new URL("../../src/lib/open-source-licenses.json", import.meta.url), "utf8"));
   await page.goto("/tests/ui/");
