@@ -329,6 +329,7 @@ export const id: Messages = {
   clearPlayCountsFailed: "Tidak dapat menghapus jumlah pemutaran per lagu",
   sendFeedback: "Kirim masukan",
   languageItem: (name) => `Bahasa: ${name}`,
+  appVersion: (version) => `Versi ${version}`,
   densityPreferenceLabel: "Ukuran kontrol",
   densityAuto: "Otomatis",
   densityMouse: "Untuk mouse",

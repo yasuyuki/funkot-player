@@ -325,6 +325,7 @@ export const ja: Messages = {
   clearPlayCountsFailed: "曲別の再生回数を消せませんでした",
   sendFeedback: "意見を送る",
   languageItem: (name) => `言語: ${name}`,
+  appVersion: (version) => `バージョン ${version}`,
   densityPreferenceLabel: "操作部の大きさ",
   densityAuto: "自動",
   densityMouse: "マウス向け",

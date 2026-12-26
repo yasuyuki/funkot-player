@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import { openView } from "./nav.mjs";
 
@@ -195,6 +196,27 @@ test("two-column boundary and overflow menu preserve controls and focus", async 
   await capture(page, testInfo, "menu-1024");
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
+});
+
+test("the menu ends with the app version, readable at 200% text", async ({ page }, testInfo) => {
+  const { version } = JSON.parse(await readFile(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+  await page.goto("/tests/ui/");
+  await expect.poll(() => page.evaluate(async () => (await import("/src/lib/state.svelte.ts")).store.localeReady)).toBe(true);
+  await page.getByRole("button", { name: "menu", exact: true }).click();
+  const last = page.locator(".overflow .menu > *").last();
+  for (const [locale, label] of [["en", "Version"], ["id", "Versi"], ["ja", "バージョン"]]) {
+    await page.evaluate(async locale => (await import("/src/lib/i18n.svelte.ts")).i18n.setLocale(locale), locale);
+    await expect(last).toHaveText(`${label} ${version}`);
+  }
+  await last.scrollIntoViewIfNeeded();
+  await capture(page, testInfo, "menu-version");
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    document.body.style.fontSize = "1rem";
+  });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await capture(page, testInfo, "menu-version-200");
 });
 
 test("reset analysis confirms exit and sends only the confirmed request", async ({ page }, testInfo) => {

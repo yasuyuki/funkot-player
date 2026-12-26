@@ -336,6 +336,7 @@ export const en = {
   clearPlayCountsFailed: "Could not clear per-song play counts",
   sendFeedback: "Send feedback",
   languageItem: (name: string) => `Language: ${name}`,
+  appVersion: (version: string) => `Version ${version}`,
   densityPreferenceLabel: "Control size",
   densityAuto: "Automatic",
   densityMouse: "For mouse",

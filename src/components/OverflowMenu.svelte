@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version } from "../../src-tauri/tauri.conf.json";
   import { store } from "../lib/state.svelte";
   import { openMusicDir, resetAnalysis, shareFeedback } from "../lib/tauri";
   import { toast } from "../lib/toast.svelte";
@@ -313,6 +314,7 @@
       <button class="menu-item" type="button" onclick={onCycleLocale} disabled={localeBusy || !store.localeReady}>
         {t.languageItem(LOCALE_NAMES[i18n.locale])}
       </button>
+      <p class="version">{t.appVersion(version)}</p>
     </div>
   {/if}
 </div>
@@ -356,6 +358,12 @@
   .menu button {
     width: 100%;
     text-align: left;
+  }
+  .version {
+    margin: 0;
+    padding: var(--space-sm) var(--space-md);
+    color: var(--color-text-dim);
+    font-size: var(--font-size-sm);
   }
   .menu button:active {
     background: var(--color-transport-secondary-bg);
