@@ -31,6 +31,10 @@ class MainActivity : TauriActivity() {
   // the current one, and the WebView still gets the insets for env().
   override fun onWebViewCreate(webView: WebView) {
     playerView = webView
+    // onStop's pauseTimers() stops every WebView in the process. When Android
+    // recreates this activity (a font size change), only the old instance knows
+    // it did, so the new page would stay blank.
+    webView.resumeTimers()
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bar = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
       val cutout = insets.displayCutout?.safeInsetTop ?: 0
