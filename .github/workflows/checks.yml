@@ -79,7 +79,7 @@ jobs:
         if: steps.scope.outputs.proof_tlc_source_switch == 'true'
         working-directory: funkot-player
         run: ./scripts/check-funkot-core-commit.sh
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: steps.scope.outputs.proof_tlc_source_switch == 'true'
         with:
           python-version: '3.12'
@@ -135,7 +135,7 @@ jobs:
         if: steps.scope.outputs.other_tlc == 'true'
         working-directory: funkot-player
         run: ./scripts/check-funkot-core-commit.sh
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: steps.scope.outputs.other_tlc == 'true'
         with:
           python-version: '3.12'
