@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # A run leaves the checkout unchanged.
 
-from conformance import CASES
+from conformance import CASES, DefectObserved
 from json_schema import Schema, parse
 from sut import Checkout, ConformanceFailure, IsolationFailure, SetupError, isolated_sut, split_command
 
@@ -47,7 +47,7 @@ def run_case(case, argv, checkout, timeout, expected):
             case.run(sut)
     except ConformanceFailure as failure:
         detail = f"{failure}\n{failure.diagnostics}".rstrip()
-        if expected:
+        if expected and (not case.test_id.startswith("persistence.") or isinstance(failure, DefectObserved)):
             return True, "XFAIL", f"#{expected['issue']}: {detail}"
         return False, "FAIL", detail
     except IsolationFailure as failure:

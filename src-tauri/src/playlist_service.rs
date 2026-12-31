@@ -3,8 +3,8 @@
 //! holds render; the core future fence makes its commit reversible until save.
 use crate::{
     playlists::*,
-    queue::{self, HostSource, QueueItem, QueueOrigin, SharedQueue},
-    store,
+    queue::{self, QueueItem, QueueOrigin, SharedQueue},
+    store, HostSource,
 };
 use funkot_core::engine::{FutureUpdateBusy, PreparedSourceReplacement, TrackSource};
 #[cfg(test)]
@@ -1005,7 +1005,26 @@ pub struct ManagedSource {
     service: Shared,
     epoch: u64,
 }
-impl TrackSource for ManagedSource {
+type SuppliedTrack = (usize, PathBuf, Option<funkot_core::decode::AudioBuffer>);
+pub(crate) struct EngineSource(
+    pub(crate) funkot_player_core::supply_queue::SupplyQueue<SuppliedTrack>,
+);
+
+impl TrackSource for EngineSource {
+    fn next(&mut self) -> Option<(usize, PathBuf)> {
+        self.next_with_audio().map(|(index, path, _)| (index, path))
+    }
+    fn next_with_audio(&mut self) -> Option<SuppliedTrack> {
+        self.0.pop()
+    }
+}
+
+impl ManagedSource {
+    pub fn into_engine_source(mut self) -> std::io::Result<EngineSource> {
+        funkot_player_core::supply_queue::SupplyQueue::start(move || self.next_with_audio())
+            .map(EngineSource)
+    }
+    #[cfg(test)]
     fn next(&mut self) -> Option<(usize, PathBuf)> {
         self.next_with_audio().map(|(index, path, _)| (index, path))
     }
@@ -1428,10 +1447,14 @@ pub fn reconfigure_admission(
     };
 
     let next_epoch = owner.epoch + 1;
-    let prepared = PreparedSourceReplacement::new(Box::new(ManagedSource {
-        service: service.clone(),
-        epoch: next_epoch,
-    }))
+    let prepared = PreparedSourceReplacement::new(Box::new(
+        ManagedSource {
+            service: service.clone(),
+            epoch: next_epoch,
+        }
+        .into_engine_source()
+        .map_err(|_| error("busy"))?,
+    ))
     .map_err(|_| error("busy"))?;
     let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
     let token = if crate::AUDITIONING.load(Ordering::Relaxed)
@@ -2051,10 +2074,14 @@ fn command_with(
     let next_epoch = owner.epoch + usize::from(replace) as u64;
     let mut prepared = if replace {
         Some(
-            PreparedSourceReplacement::new(Box::new(ManagedSource {
-                service: service.clone(),
-                epoch: next_epoch,
-            }))
+            PreparedSourceReplacement::new(Box::new(
+                ManagedSource {
+                    service: service.clone(),
+                    epoch: next_epoch,
+                }
+                .into_engine_source()
+                .map_err(|_| error("busy"))?,
+            ))
             .map_err(|_| error("busy"))?,
         )
     } else {

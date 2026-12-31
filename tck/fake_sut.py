@@ -64,7 +64,7 @@ def handshake(request, fault):
         }
     reply = {
         "type": "res", "id": request["id"], "ok": True, "wire_version": 1,
-        "spec_edition": "1.0.0", "sut_name": "fake", "capabilities": ["handshake", "audio"],
+        "spec_edition": "1.0.0", "sut_name": "fake", "capabilities": ["handshake", "audio", "persistence"],
     }
     return {**reply, **HANDSHAKE_FAULTS.get(fault, {})}
 
@@ -147,7 +147,32 @@ def main():
             print("starting", flush=True)
         if fault == "sends_event":
             send({"type": "event", "ev": "started", "data": {}})
-        if request["op"] in ("seal", "pull"):
+        if request["op"] == "progress":
+            vectors = json.loads(Path(__file__).with_name("persistence_progress.json").read_text(encoding="utf-8"))
+            results = [v["expected"] for v in vectors]
+            for i, vector in enumerate(vectors):
+                data = vector["input"]
+                if fault == "consume_passive" and data.get("event") == "passive" and data["domain"] == "playlist":
+                    results[i] = [True, False, "started"]
+                if fault == "consume_reserve" and "reserve" in data.get("event", {}) and data["present"]:
+                    results[i] = [False, True]
+                if fault == "ignore_conflict" and results[i] == "conflict":
+                    results[i] = "catalog"
+                if fault == "replace_identity" and data["domain"] == "identity" and data["existing"] is not None:
+                    results[i] = ["create", 1, 1]
+            send({"type": "res", "id": request["id"], "ok": True, "results": results})
+        elif request["op"] == "persistence":
+            fixtures = json.loads(Path(__file__).with_name("persistence.json").read_text(encoding="utf-8"))
+            scenario = request["scenario"]
+            observed = fixtures[scenario]["expected"]
+            if fault == "wrong_legacy_scope" and scenario == "legacy_corrupt":
+                observed["scope"] = "playback-state.json"
+            if fault == "break_session" and scenario == "session":
+                observed["retry"] = False
+            elif fault == "break_" + scenario:
+                observed["originals"] = not observed["originals"]
+            send({"type": "res", "id": request["id"], "ok": True, "observed": observed})
+        elif request["op"] in ("seal", "pull"):
             send(audio(request, fault))
         else:
             send(handshake(request, fault))

@@ -1,5 +1,4 @@
 use super::*;
-use funkot_core::engine::TrackSource;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -3830,8 +3829,11 @@ fn uncached_non_funkot_first_candidate_is_analysed_before_source_returns() {
         loop_playlist: false,
         ..Default::default()
     };
-    let mut engine =
-        funkot_core::engine::Engine::new_with_source(options, Box::new(live_source)).unwrap();
+    let mut engine = funkot_core::engine::Engine::new_with_source(
+        options,
+        Box::new(live_source.into_engine_source().unwrap()),
+    )
+    .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let first_started = loop {
         let mut output = [0.0; 1024];
@@ -4576,7 +4578,7 @@ fn final_admission_blocks_decodable_track_when_cache_write_is_unavailable() {
     let source = configure(&fixture.service, normal);
     let mut engine = funkot_core::engine::Engine::new_with_source(
         funkot_core::EngineOptions::default(),
-        Box::new(source),
+        Box::new(source.into_engine_source().unwrap()),
     )
     .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -5928,4 +5930,142 @@ fn automatic_picks_that_fail_to_prepare_leave_the_queue_instead_of_piling_up() {
     fixture.service.lock().unwrap().observe_started(index, None);
     assert!(queue::snapshot(&fixture.queue).is_empty());
     crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[test]
+fn adopted_core_cache_v16_reanalyzes_without_losing_manual_bars() {
+    use funkot_core::{cache, decode};
+    use sha2::{Digest, Sha256};
+    let fixture = Fixture::new();
+    let path = fixture.beat_wav("beat.wav", 40);
+    let bytes = fs::read(&path).unwrap();
+    let mut digest = Sha256::new();
+    digest.update((bytes.len() as u64).to_le_bytes());
+    digest.update(&bytes[..65536]);
+    digest.update(&bytes[bytes.len() - 65536..]);
+    let hash = cache::content_hash(&path).unwrap();
+    assert_eq!(
+        hash,
+        crate::navigation_capture::hex_digest(&digest.finalize())
+    );
+    let pcm = decode::decode_file(&path).unwrap();
+    assert!(decode::decode_file_unless(&path, &|| true)
+        .unwrap()
+        .is_none());
+    let full = decode::decode_file_unless(&path, &|| false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (full.frames, full.sample_rate),
+        (pcm.frames, pcm.sample_rate)
+    );
+    assert_eq!(full.samples, pcm.samples);
+    let dir = fixture.cache.path();
+    let (first, written) = cache::fill_missing(&path, dir, &pcm).unwrap();
+    assert!(written);
+    assert_eq!(first.version, 16);
+    assert!(!cache::fill_missing(&path, dir, &pcm).unwrap().1);
+    cache::edit_bars(dir, &hash, Some(8), None, true).unwrap();
+    assert_eq!(cache::purge_auto(dir).unwrap().cleared, 1);
+    let pending = cache::load(dir, &hash).unwrap();
+    assert!(pending.needs_reanalysis && pending.intro_bars_manual);
+    let (refilled, written) = cache::fill_missing(&path, dir, &pcm).unwrap();
+    assert!(written && refilled.intro_bars_manual && !refilled.needs_reanalysis);
+    assert_eq!(refilled.intro_bars, 8);
+}
+
+#[test]
+fn adopted_core_forward_only_uses_supplied_pcm_instead_of_decoding_again() {
+    use funkot_core::{
+        decode,
+        engine::{Engine, EngineEvent},
+        EngineOptions,
+    };
+    let fixture = Fixture::new();
+    let audio = decode::decode_file(&fixture.beat_wav("audio.wav", 40)).unwrap();
+    // The identity has a valid cache entry but is deliberately not a WAV.
+    let identity = fixture.file("identity.wav");
+    let mut item = Some((37, identity.clone(), Some(audio)));
+    let source = EngineSource(
+        funkot_player_core::supply_queue::SupplyQueue::start(move || item.take()).unwrap(),
+    );
+    let options = EngineOptions {
+        cache_dir: fixture.cache.path().to_owned(),
+        loop_playlist: false,
+        ..Default::default()
+    };
+    let mut engine = Engine::new_forward_only(options, Box::new(source)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let mut out = [0.; 1024];
+        engine.render(&mut out);
+        if engine
+            .poll_events()
+            .into_iter()
+            .any(|e| matches!(e,EngineEvent::TrackStarted{index:37,path,..} if path==identity))
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "supplied PCM did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    engine.stop();
+}
+
+#[test]
+fn supply_pop_preserves_unstarted_occurrence_across_restart() {
+    use funkot_core::engine::TrackSource;
+    if isolated_source_fixture(
+        "playlist_service::tests::supply_pop_preserves_unstarted_occurrence_across_restart",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let path = fixture.file("same.wav");
+    let items = vec![
+        QueueItem::manual(path.clone()),
+        QueueItem::manual(path.clone()),
+    ];
+    queue::replace_pending(&fixture.queue, items.clone());
+    let caller = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let normal = HostSource::new(
+        fixture.queue.clone(),
+        queue::DrainPolicy::ContinueFolder {
+            tracks: vec![],
+            pos: 0,
+        },
+    )
+    .on_reserved(Box::new(move |item| {
+        tx.send((std::thread::current().id(), item.clone()))
+            .unwrap()
+    }));
+    let mut source = configure(&fixture.service, normal)
+        .into_engine_source()
+        .unwrap();
+    let (_, selected, _) = source.next_with_audio().unwrap();
+    assert_eq!(selected, path);
+    let (worker, reserved) = rx.recv().unwrap();
+    assert_ne!(caller, worker);
+    assert_eq!(reserved, items[0]);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(queue::pending_snapshot(&fixture.queue), items);
+    drop(source);
+    drop(fixture.service);
+    // Waiting for the observer to close ensures the producer released the service.
+    assert!(matches!(
+        rx.recv_timeout(std::time::Duration::from_secs(5)),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    ));
+    let restored = crate::playback_state::PlaybackStore::open(fixture.data.path())
+        .snapshot()
+        .unwrap();
+    assert_eq!(
+        store::restored_pending(&restored.session.in_flight, &restored.queue),
+        items
+    );
+    assert!(restored.catalog.current.is_none());
 }

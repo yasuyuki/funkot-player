@@ -1,4 +1,4 @@
-#[path = "../src-tauri/src/playlist_progress.rs"]
+#[path = "../player-core/src/playlist_progress.rs"]
 mod playlist_progress;
 
 #[cfg(kani)]

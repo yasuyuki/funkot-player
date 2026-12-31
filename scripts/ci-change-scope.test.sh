@@ -108,8 +108,16 @@ classified src-tauri/src/mix_duration.rs \
 classified player-core/src/output_guard.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true android_apk=true)" 'output guard source'
 
-classified src-tauri/src/playback_recovery.rs \
-    | expect "$(flags native=true tck=true proof_output_guard=true proof_kani=true proof_tlc_source_switch=true android_apk=true)" 'playback recovery source'
+for module in playlist_progress queue_progress playback_recovery playback_state; do
+    classified "player-core/src/$module.rs" \
+        | expect "$(flags native=true tck=true proof_output_guard=true proof_kani=true proof_tlc_source_switch=true android_apk=true)" "$module source"
+done
+
+classified tck/persistence_progress.json \
+    | expect "$(flags tck=true proof_kani=true)" 'progress decision vectors'
+
+classified player-core/src/supply_queue.rs \
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_tlc_source_switch=true android_apk=true)" 'supply queue source'
 
 classified player-core/src/render_step.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_manual_next=true proof_tlc_transport_phase=true android_apk=true)" 'shared render callback'

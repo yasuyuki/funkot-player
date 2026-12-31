@@ -98,6 +98,6 @@ orchestration_gaps = [impl.Bind(ref.requirement(r)) {
     unverified = [impl.Gap {reason = "The TCK has no playback, audition or library commands, so it cannot detect a violation."}]
 } for r in [
     "FP-ORCH-001", "FP-ORCH-002", "FP-ORCH-003", "FP-ORCH-004", "FP-ORCH-005"
-    "FP-ORCH-006", "FP-ORCH-007", "FP-ORCH-008", "FP-ORCH-009", "FP-ORCH-010"
+    "FP-ORCH-006", "FP-ORCH-007", "FP-ORCH-008", "FP-ORCH-010"
     "FP-ORCH-011", "FP-ORCH-012", "FP-ORCH-013", "FP-ORCH-014", "FP-ORCH-015"
 ]]

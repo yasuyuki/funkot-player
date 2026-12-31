@@ -87,6 +87,25 @@ class SelfSensitivityTest(unittest.TestCase):
                 self.assertEqual(status, 0, output)
                 self.assertEqual(output.count("PASS "), len(runner.CASES), output)
 
+    def test_broken_persistence_fails(self):
+        faults = {
+            "progress": ("consume_passive", "consume_reserve", "ignore_conflict", "replace_identity"),
+            "migration": ("break_migration",), "conflict": ("break_choose_queue",),
+            "corruption": ("break_malformed", "wrong_legacy_scope"),
+            "interruption": ("break_save_partial",),
+            "lock": ("break_lock",), "maps": ("break_maps",),
+            "feedback": ("break_feedback",), "session": ("break_session",),
+        }
+        for name, mutations in faults.items():
+            case = next(c for c in runner.CASES if c.test_id == "persistence." + name)
+            for fault in mutations:
+                with self.subTest(fault=fault):
+                    argv = [sys.executable, "-B", str(FAKE_SUT.resolve()), fault]
+                    accepted, outcome, detail = runner.run_case(case, argv, runner.Checkout(self.checkout), 30, None)
+                    self.assertFalse(accepted)
+                    self.assertEqual(outcome, "FAIL", detail)
+                    self.assertIn("yielded", detail)
+
     def test_broken_audio_fails(self):
         self.assert_rejected("no_seal", "FAIL audio.seal")
         self.assert_rejected("reset_fade", "FAIL audio.render")

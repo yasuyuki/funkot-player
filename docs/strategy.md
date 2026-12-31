@@ -85,7 +85,7 @@ rekordbox 書き出しはいずれもその出力口であり、それ自体が�
 どのツールも自動化していないのはここである。
 
 既存のキュー（`次に再生`）は既に「次はこれ」を担っている。足りないのはこちら側。
-受け皿もある: `DrainPolicy`（`src-tauri/src/queue.rs`）は現在 `ContinueFolder` の1ヴァリアント
+受け皿もある: `DrainPolicy`（`player-core/src/queue.rs`）は現在 `ContinueFolder` の1ヴァリアント
 のみで、明らかに拡張前提で書かれている。
 
 ### 項目7の技術的な弱さ

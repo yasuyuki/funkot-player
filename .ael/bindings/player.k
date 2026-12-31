@@ -34,3 +34,76 @@ impl.Bind(ref.requirement("FP-AUD-004")) {
 impl.Bind(ref.requirement("FP-PLAT-002")) {
     verified_by = [impl.file("scripts/check-release-invariants.sh", purpose = "Checks the JNI names, distribution identity, minimum SDK, page alignment, context setup and import guards.")]
 }
+
+impl.Bind(ref.requirement("FP-DATA-001")) {
+    verified_by = [
+        impl.symbol("source_switch_persist_failure_aborts_the_real_fence_without_retargeting_future")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-002")) {
+    verified_by = [
+        impl.symbol("test_unsaved_session", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-DATA-003")) {
+    verified_by = [
+        impl.symbol("test_migration", file = "tck/conformance.py")
+        impl.file("tck/persistence.json", purpose = "Legacy, corrupted and interrupted playback snapshots and expected observations.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-004")) {
+    verified_by = [
+        impl.symbol("test_conflict", file = "tck/conformance.py")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-005")) {
+    verified_by = [
+        impl.symbol("test_corruption", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "The app UI receives the recovery reason but does not yet display the affected file and supported generations from load_report."}]
+}
+
+impl.Bind(ref.requirement("FP-DATA-006")) {
+    verified_by = [
+        impl.symbol("test_corrupt_maps", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-DATA-007")) {
+    verified_by = [
+        impl.symbol("test_interruption", file = "tck/conformance.py")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-008")) {
+    verified_by = [
+        impl.symbol("test_exclusive_lock", file = "tck/conformance.py")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-009")) {
+    verified_by = [
+        impl.symbol("test_feedback", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-DATA-010")) {
+    verified_by = [
+        impl.symbol("reset_is_consumed_once_and_keeps_manual_edits")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-009")) {
+    verified_by = [
+        impl.symbol("test_progress", file = "tck/conformance.py")
+        impl.file("tck/persistence_progress.json", purpose = "Decision vectors derived from the seven progress and recovery proof harnesses.")
+        impl.symbol("supply_pop_preserves_unstarted_occurrence_across_restart")
+    ]
+}

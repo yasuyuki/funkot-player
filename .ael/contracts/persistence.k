@@ -1,5 +1,3 @@
-import ael.impl
-import ael.ref
 import ext
 
 ext.PermanentRequirement("FP-DATA-001") {
@@ -24,12 +22,13 @@ The player neither writes two generations, converts backwards nor chains convers
 ext.PermanentRequirement("FP-DATA-004") {
     title = "Conflicting sources"
     statement = "When older files disagree about the playback order, nothing is written until the user chooses one of them."
+    description = "A recovery token is valid only for the conflicting originals it identifies. A stale choice leaves them unchanged."
 }
 
 ext.PermanentRequirement("FP-DATA-005") {
     title = "Unreadable data"
     statement = "Data that is damaged, unreadable or of an unsupported generation stays unchanged, and the player reports the reason."
-    description = "The report names the supported generations. The player never replaces such data with empty data."
+    description = "The report names the affected store and supported generations. The player refuses writes to that store and never replaces its data with empty data."
 }
 
 ext.PermanentRequirement("FP-DATA-006") {
@@ -56,10 +55,3 @@ ext.PermanentRequirement("FP-DATA-010") {
     title = "Analysis reset"
     statement = "Resetting the analysis removes automatic results only, and keeps manual corrections and the record of new arrivals."
 }
-
-persistence_gaps = [impl.Bind(ref.requirement(r)) {
-    unverified = [impl.Gap {reason = "The TCK has no persistence commands or fixtures, so it cannot detect a violation."}]
-} for r in [
-    "FP-DATA-001", "FP-DATA-002", "FP-DATA-003", "FP-DATA-004", "FP-DATA-005"
-    "FP-DATA-006", "FP-DATA-007", "FP-DATA-008", "FP-DATA-009", "FP-DATA-010"
-]]

@@ -297,6 +297,7 @@ fn legacy_component_corruption_preserves_every_original() {
         }
         let store = PlaybackStore::open(dir.path());
         assert_eq!(store.load_state(), LoadState::Corrupt, "{corrupt_name}");
+        assert_eq!(store.load_report().scope, corrupt_name);
         assert_eq!(
             store.recovery_status(),
             PlaybackRecoveryStatus::Blocked {
@@ -849,4 +850,41 @@ fn suspended_normal_identity_conflicts_without_current_are_read_only() {
             bytes
         );
     }
+}
+
+#[test]
+fn legacy_read_error_names_the_unreadable_file() {
+    for name in [
+        "queue.json",
+        "session.json",
+        "playlists.json",
+        "settings.json",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(name)).unwrap();
+        let report = PlaybackStore::open(dir.path()).load_report();
+        assert_eq!(report.reason, LoadState::IoError);
+        assert_eq!(report.scope, name);
+        assert!(!dir.path().join(FILE_NAME).exists());
+    }
+}
+
+#[test]
+fn progress_save_reports_the_injected_failure_and_clears_on_success() {
+    let fixture = Fixture::new();
+    let dir = fixture.root.path();
+    let store = PlaybackStore::open(dir);
+    set_fail_persist_stage(3);
+    let failure = crate::store::persist_session(dir, &fixture.after.session)
+        .failure
+        .unwrap();
+    assert!(
+        failure.contains("injected playback-state persist failure"),
+        "{failure}"
+    );
+    assert_eq!(store.snapshot().unwrap().session, fixture.before.session);
+    assert!(crate::store::persist_session(dir, &fixture.after.session)
+        .failure
+        .is_none());
+    assert_eq!(store.snapshot().unwrap().session, fixture.after.session);
 }

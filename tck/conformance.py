@@ -117,6 +117,78 @@ def test_early_return(sut):
             raise ConformanceFailure("an early return left audible output")
 
 
+def _persistence(sut):
+    if "persistence" not in _handshake(sut)["capabilities"]:
+        raise ConformanceFailure("missing persistence capability")
+
+
+def test_progress(sut):
+    _persistence(sut)
+    vectors = json.loads(Path(__file__).with_name("persistence_progress.json").read_text(encoding="utf-8"))
+    reply = sut.request("progress", inputs=[v["input"] for v in vectors])
+    _expect(reply, "progress_ok")
+    if len(reply["results"]) != len(vectors):
+        raise ConformanceFailure("missing decision results")
+    for vector, result in zip(vectors, reply["results"]):
+        if json.dumps(result) != json.dumps(vector["expected"]):
+            raise ConformanceFailure(f"{vector['input']} yielded {result}, expected {vector['expected']}")
+
+
+class DefectObserved(ConformanceFailure):
+    """A behavioral mismatch, distinct from SUT crashes or protocol errors."""
+
+
+def _fixtures(sut, *names):
+    _persistence(sut)
+    fixtures = json.loads(Path(__file__).with_name("persistence.json").read_text(encoding="utf-8"))
+    for name in names:
+        fixture = fixtures[name]
+        reply = sut.request("persistence", scenario=name, files=fixture["files"])
+        _expect(reply, "persistence_ok")
+        observed = reply["observed"]
+        expected = fixture["expected"]
+        if observed.keys() != expected.keys():
+            raise ConformanceFailure(f"{name} returned incomplete observations {observed}")
+        if name == "session" and observed["failed"] is not True:
+            raise ConformanceFailure("the injected session save failure was not reported")
+        if json.dumps(observed, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise DefectObserved(f"{name} yielded {observed}, expected {expected}")
+
+
+def test_migration(sut):
+    _fixtures(sut, "migration")
+
+
+def test_conflict(sut):
+    _fixtures(sut, "choose_queue", "choose_catalog")
+
+
+def test_corruption(sut):
+    _fixtures(sut, "malformed", "legacy_corrupt", "missing", "duplicate", "invalid",
+              "future", "old", "read_io")
+
+
+def test_interruption(sut):
+    _fixtures(sut, *(f"{action}_{fault}" for action in ("migration", "save")
+                     for fault in ("partial", "rename", "crash_before", "crash_after")))
+
+
+def test_exclusive_lock(sut):
+    _fixtures(sut, "lock")
+
+
+def test_corrupt_maps(sut):
+    _fixtures(sut, "maps")
+
+
+def test_feedback(sut):
+    _fixtures(sut, "feedback")
+
+
+def test_unsaved_session(sut):
+    _fixtures(sut, "session")
+
+
 CASES = (
     Case("wire.handshake", "FP-PLAT-003", test_handshake_declares_the_edition),
     Case("wire.unsupported_version", "FP-PLAT-003", test_unsupported_wire_version_is_refused),
@@ -124,4 +196,13 @@ CASES = (
     Case("audio.seal", "FP-AUD-001", test_seal_bits),
     Case("audio.render", "FP-AUD-002", test_render_envelopes),
     Case("audio.early_return", "FP-AUD-003", test_early_return),
+    Case("persistence.progress", "FP-ORCH-009", test_progress),
+    Case("persistence.migration", "FP-DATA-003", test_migration),
+    Case("persistence.conflict", "FP-DATA-004", test_conflict),
+    Case("persistence.corruption", "FP-DATA-005", test_corruption),
+    Case("persistence.interruption", "FP-DATA-007", test_interruption),
+    Case("persistence.lock", "FP-DATA-008", test_exclusive_lock),
+    Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
+    Case("persistence.feedback", "FP-DATA-009", test_feedback),
+    Case("persistence.session", "FP-DATA-002", test_unsaved_session),
 )

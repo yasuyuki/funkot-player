@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use unicode_normalization::UnicodeNormalization;
@@ -14,7 +14,7 @@ use crate::queue::{QueueItem, QueueOrigin};
 
 #[cfg(test)]
 const FILE_NAME: &str = "playback-state.json";
-const LEGACY_FILE_NAME: &str = "playlists.json";
+
 pub const SCHEMA_VERSION: u32 = 1;
 pub const FAVORITES_ID: &str = "favorites";
 
@@ -448,7 +448,7 @@ impl Catalog {
         self.source_changed();
         Ok(new_run_id)
     }
-    pub(crate) fn observe_progress(
+    pub fn observe_progress(
         &mut self,
         claim: Option<ProgressClaim<&str>>,
         mut observation: Observation<&str>,
@@ -506,7 +506,7 @@ impl Catalog {
         }
         true
     }
-    pub(crate) fn unavailable(&mut self, id: &str, run: u64, entry: &str, reason: &str) -> bool {
+    pub fn unavailable(&mut self, id: &str, run: u64, entry: &str, reason: &str) -> bool {
         self.observe_progress(
             None,
             Observation::Unavailable {
@@ -753,12 +753,10 @@ impl PlaylistStore {
         self.inner.snapshot().map(|state| state.catalog)
     }
 
-    #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn reload(&self) -> Result<Catalog, PlaylistError> {
         self.inner.reload().map(|state| state.catalog)
     }
 
-    #[cfg(any(test, all(target_os = "windows", feature = "verified-capture")))]
     pub fn persist(&self, candidate: &Catalog) -> Result<(), PlaylistError> {
         candidate.validate()?;
         let candidate = candidate.clone();
@@ -768,14 +766,14 @@ impl PlaylistStore {
         })
     }
 
-    pub(crate) fn update<R>(
+    pub fn update<R>(
         &self,
         mutate: impl FnOnce(&mut crate::playback_state::PlaybackState) -> Result<R, PlaylistError>,
     ) -> Result<R, PlaylistError> {
         self.inner.update(mutate)
     }
 
-    pub(crate) fn resolve_legacy_normal_conflict<R>(
+    pub fn resolve_legacy_normal_conflict<R>(
         &self,
         token: u64,
         choice: crate::playback_state::LegacyNormalChoice,
@@ -786,12 +784,11 @@ impl PlaylistStore {
     }
 }
 
-pub(crate) fn load_legacy_catalog_strict(dir: &Path) -> Result<Catalog, LoadState> {
-    let Some(bytes) = read_bytes(dir).map_err(|_| LoadState::IoError)? else {
+pub(crate) fn load_legacy_catalog_strict(bytes: Option<&[u8]>) -> Result<Catalog, LoadState> {
+    let Some(bytes) = bytes else {
         return Ok(Catalog::default());
     };
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| LoadState::Corrupt)?;
     match value
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
@@ -803,14 +800,6 @@ pub(crate) fn load_legacy_catalog_strict(dir: &Path) -> Result<Catalog, LoadStat
     let catalog: Catalog = serde_json::from_value(value).map_err(|_| LoadState::Corrupt)?;
     catalog.validate().map_err(|_| LoadState::Corrupt)?;
     Ok(catalog)
-}
-
-fn read_bytes(dir: &Path) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(dir.join(LEGACY_FILE_NAME)) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Lock order is INDEX_LOCK, SAVE_LOCK, SESSION, queue, render. Loader
+//! Lock order is INDEX_LOCK, SAVE_LOCK, SESSION, queue, render. Supply
 //! observers run after releasing the queue lock; the audio callback never
 //! acquires this mutex.
 
@@ -7,9 +7,6 @@ use std::collections::{HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-
-use funkot_core::decode::AudioBuffer;
-use funkot_core::engine::TrackSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,7 +118,7 @@ pub fn new_shared_queue() -> SharedQueue {
     }))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn enqueue(queue: &SharedQueue, path: PathBuf) -> usize {
     let mut q = queue.lock().unwrap();
     let at = q
@@ -156,19 +153,19 @@ pub fn replace_pending<T: Into<QueueItem>>(queue: &SharedQueue, items: Vec<T>) {
     }
 }
 
-pub(crate) fn pending_snapshot(queue: &SharedQueue) -> Vec<QueueItem> {
+pub fn pending_snapshot(queue: &SharedQueue) -> Vec<QueueItem> {
     queue.lock().unwrap().pending.iter().cloned().collect()
 }
 
-pub(crate) fn reserved_item(queue: &SharedQueue) -> Option<QueueItem> {
+pub fn reserved_item(queue: &SharedQueue) -> Option<QueueItem> {
     queue.lock().unwrap().reserved.clone()
 }
 
-pub(crate) fn discard_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
+pub fn discard_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
     queue.lock().unwrap().cancel(&item.entry_id)
 }
 
-pub(crate) fn mark_started(queue: &SharedQueue, item: &QueueItem) -> bool {
+pub fn mark_started(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
     let Some(index) = q
         .pending
@@ -194,7 +191,7 @@ pub(crate) fn mark_started(queue: &SharedQueue, item: &QueueItem) -> bool {
     true
 }
 
-pub(crate) fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -> bool {
+pub fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
     let Some(index) = q
         .pending
@@ -219,7 +216,7 @@ pub(crate) fn remove_admission_disabled(queue: &SharedQueue, item: &QueueItem) -
 
 /// Drops an automatic pick the engine could not prepare, so the next request
 /// walks on through the folder instead of adding a second copy behind it.
-pub(crate) fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> bool {
+pub fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
     let Some(index) = q
         .pending
@@ -246,7 +243,7 @@ pub(crate) fn remove_failed_automatic(queue: &SharedQueue, item: &QueueItem) -> 
     true
 }
 
-pub(crate) fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
+pub fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
     let mut q = queue.lock().unwrap();
     if !q
         .pending
@@ -270,11 +267,11 @@ pub(crate) fn block_reserved(queue: &SharedQueue, item: &QueueItem) -> bool {
 
 /// Blocking lasts one selection: an item that was unavailable is tried again,
 /// ahead of any automatic fill, the next time a track is selected.
-pub(crate) fn unblock_all(queue: &SharedQueue) {
+pub fn unblock_all(queue: &SharedQueue) {
     queue.lock().unwrap().blocked.clear();
 }
 
-pub(crate) fn restore_all(queue: &SharedQueue, items: Vec<QueueItem>) {
+pub fn restore_all(queue: &SharedQueue, items: Vec<QueueItem>) {
     let mut q = queue.lock().unwrap();
     q.pending = items.into();
     q.reserved = None;
@@ -282,7 +279,7 @@ pub(crate) fn restore_all(queue: &SharedQueue, items: Vec<QueueItem>) {
     q.blocked.clear();
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepend_pending_filtered(
     queue: &SharedQueue,
     candidates: &[PathBuf],
@@ -333,14 +330,14 @@ pub fn prepend_pending_filtered(
     n
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueEdit {
     Move { from: usize, to: usize },
     Remove { index: usize },
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditError {
     TooLate,
@@ -349,7 +346,7 @@ pub enum EditError {
     OriginBoundary,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl EditError {
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -361,14 +358,14 @@ impl EditError {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn edit_displayed(
     queue: &SharedQueue,
     edit: QueueEdit,
@@ -429,13 +426,13 @@ pub fn snapshot(queue: &SharedQueue) -> Vec<QueueItem> {
     queue.lock().unwrap().pending.iter().cloned().collect()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn state_snapshot(queue: &SharedQueue) -> (Option<QueueItem>, Vec<QueueItem>) {
     (None, pending_snapshot(queue))
 }
 
-#[cfg(test)]
-pub(crate) fn reserved_track(queue: &SharedQueue) -> Option<PathBuf> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn reserved_track(queue: &SharedQueue) -> Option<PathBuf> {
     reserved_item(queue).map(|item| item.path)
 }
 
@@ -459,18 +456,18 @@ pub type ReservedObserver = Box<dyn FnMut(&QueueItem) + Send>;
 
 pub type FolderPosObserver = Box<dyn FnMut(usize) + Send>;
 
-pub type FolderSkip = Box<dyn FnMut(&Path) -> (bool, Option<AudioBuffer>) + Send>;
+pub type FolderSkip<A> = Box<dyn FnMut(&Path) -> (bool, Option<A>) + Send>;
 
-pub struct HostSource {
+pub struct NormalSupply<A> {
     queue: SharedQueue,
     policy: DrainPolicy,
     calls: usize,
     on_reserved: Option<ReservedObserver>,
     on_folder_pos: Option<FolderPosObserver>,
-    folder_skip: Option<FolderSkip>,
+    folder_skip: Option<FolderSkip<A>>,
 }
 
-impl HostSource {
+impl<A> NormalSupply<A> {
     pub fn new(queue: SharedQueue, policy: DrainPolicy) -> Self {
         Self {
             queue,
@@ -482,7 +479,7 @@ impl HostSource {
         }
     }
 
-    pub fn skip_folder_entry(mut self, skip: FolderSkip) -> Self {
+    pub fn skip_folder_entry(mut self, skip: FolderSkip<A>) -> Self {
         self.folder_skip = Some(skip);
         self
     }
@@ -498,12 +495,14 @@ impl HostSource {
     }
 }
 
-impl TrackSource for HostSource {
+impl<A> Iterator for NormalSupply<A> {
+    type Item = (usize, PathBuf);
     fn next(&mut self) -> Option<(usize, PathBuf)> {
         self.next_with_audio().map(|(index, path, _)| (index, path))
     }
-
-    fn next_with_audio(&mut self) -> Option<(usize, PathBuf, Option<AudioBuffer>)> {
+}
+impl<A> NormalSupply<A> {
+    pub fn next_with_audio(&mut self) -> Option<(usize, PathBuf, Option<A>)> {
         let mut folder_skip = self.folder_skip.take();
         let result = self.next_with_skip(&mut folder_skip);
         self.folder_skip = folder_skip;
@@ -511,11 +510,11 @@ impl TrackSource for HostSource {
     }
 }
 
-impl HostSource {
+impl<A> NormalSupply<A> {
     fn next_with_skip(
         &mut self,
-        folder_skip: &mut Option<FolderSkip>,
-    ) -> Option<(usize, PathBuf, Option<AudioBuffer>)> {
+        folder_skip: &mut Option<FolderSkip<A>>,
+    ) -> Option<(usize, PathBuf, Option<A>)> {
         let (item, audio) = loop {
             let mut q = self.queue.lock().unwrap();
             if let Some(item) = q.usable().cloned() {
@@ -587,8 +586,8 @@ impl HostSource {
 
     fn pick_folder_track(
         policy: &mut DrainPolicy,
-        folder_skip: &mut Option<FolderSkip>,
-    ) -> Option<(PathBuf, Option<AudioBuffer>)> {
+        folder_skip: &mut Option<FolderSkip<A>>,
+    ) -> Option<(PathBuf, Option<A>)> {
         let DrainPolicy::ContinueFolder { tracks, pos } = policy;
         if tracks.is_empty() {
             return None;
@@ -632,14 +631,14 @@ mod tests {
     #[test]
     fn host_source_returns_none_when_pending_and_folder_are_both_empty() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(q, empty_policy());
+        let mut source = NormalSupply::<()>::new(q, empty_policy());
         assert_eq!(source.next(), None);
     }
 
     #[test]
     fn host_source_sees_items_enqueued_after_construction() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(Arc::clone(&q), empty_policy());
+        let mut source = NormalSupply::<()>::new(Arc::clone(&q), empty_policy());
         assert_eq!(source.next(), None);
         enqueue(&q, p("late"));
         assert_eq!(source.next(), Some((0, p("late"))));
@@ -648,7 +647,7 @@ mod tests {
     #[test]
     fn host_source_wraps_around_at_end_of_folder() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(q, folder_policy(&["f1", "f2"]));
+        let mut source = NormalSupply::<()>::new(q, folder_policy(&["f1", "f2"]));
         assert_eq!(source.next(), Some((0, p("f1"))));
         assert_eq!(source.next(), Some((1, p("f2"))));
         assert_eq!(source.next(), Some((2, p("f1"))));
@@ -658,7 +657,7 @@ mod tests {
     #[test]
     fn host_source_repeats_a_single_folder_track_as_distinct_occurrences() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(q, folder_policy(&["only"]));
+        let mut source = NormalSupply::<()>::new(q, folder_policy(&["only"]));
         assert_eq!(source.next(), Some((0, p("only"))));
         assert_eq!(source.next(), Some((1, p("only"))));
         assert_eq!(source.next(), Some((2, p("only"))));
@@ -667,7 +666,7 @@ mod tests {
     #[test]
     fn host_source_skips_folder_entries_matching_predicate() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(q, folder_policy(&["f1", "skip", "f3"]))
+        let mut source = NormalSupply::<()>::new(q, folder_policy(&["f1", "skip", "f3"]))
             .skip_folder_entry(Box::new(|path| {
                 (
                     path.file_name().and_then(|n| n.to_str()) == Some("skip"),
@@ -683,7 +682,7 @@ mod tests {
     fn host_source_folder_skip_does_not_filter_pending() {
         let q = new_shared_queue();
         enqueue(&q, p("pending-non-funkot"));
-        let mut source = HostSource::new(Arc::clone(&q), folder_policy(&["f1"]))
+        let mut source = NormalSupply::<()>::new(Arc::clone(&q), folder_policy(&["f1"]))
             .skip_folder_entry(Box::new(|_| (true, None)));
         assert_eq!(source.next(), Some((0, p("pending-non-funkot"))));
         assert_eq!(source.next(), None);
@@ -692,7 +691,8 @@ mod tests {
     #[test]
     fn host_source_prefers_pending_queue_and_resumes_folder_position() {
         let q = new_shared_queue();
-        let mut source = HostSource::new(Arc::clone(&q), folder_policy(&["f1", "f2", "f3"]));
+        let mut source =
+            NormalSupply::<()>::new(Arc::clone(&q), folder_policy(&["f1", "f2", "f3"]));
         assert_eq!(source.next(), Some((0, p("f1"))));
         enqueue(&q, p("priority"));
         assert_eq!(source.next(), Some((1, p("priority"))));
@@ -707,7 +707,7 @@ mod tests {
         enqueue(&q, p("same"));
         let before = snapshot(&q);
         assert_ne!(before[0].entry_id, before[1].entry_id);
-        let mut source = HostSource::new(q.clone(), empty_policy());
+        let mut source = NormalSupply::<()>::new(q.clone(), empty_policy());
         assert_eq!(source.next(), Some((0, p("same"))));
         assert_eq!(source.next(), Some((1, p("same"))));
         assert_eq!(source.next(), None);
@@ -725,7 +725,7 @@ mod tests {
         let q = new_shared_queue();
         enqueue(&q, p("bad"));
         let bad = snapshot(&q)[0].clone();
-        let mut source = HostSource::new(q.clone(), folder_policy(&["bad", "good"]));
+        let mut source = NormalSupply::<()>::new(q.clone(), folder_policy(&["bad", "good"]));
         assert_eq!(source.next(), Some((0, p("bad"))));
         assert!(block_reserved(&q, &bad));
         assert_eq!(source.next(), Some((1, p("good"))));
@@ -740,7 +740,7 @@ mod tests {
         let q = new_shared_queue();
         enqueue(&q, p("first"));
         enqueue(&q, p("second"));
-        let mut source = HostSource::new(q.clone(), folder_policy(&["auto"]));
+        let mut source = NormalSupply::<()>::new(q.clone(), folder_policy(&["auto"]));
         source.next();
         assert_eq!(snapshot(&q).len(), 2);
         source.next();
@@ -758,7 +758,7 @@ mod tests {
         let q = new_shared_queue();
         enqueue(&q, p("a"));
         let item = snapshot(&q)[0].clone();
-        let mut source = HostSource::new(q.clone(), empty_policy());
+        let mut source = NormalSupply::<()>::new(q.clone(), empty_policy());
         source.next();
         assert!(discard_reserved(&q, &item));
         assert_eq!(source.next(), Some((1, p("a"))));
@@ -770,7 +770,7 @@ mod tests {
         let q = new_shared_queue();
         enqueue(&q, p("a"));
         let before = snapshot(&q);
-        let mut source = HostSource::new(q.clone(), empty_policy());
+        let mut source = NormalSupply::<()>::new(q.clone(), empty_policy());
         source.next();
         block_reserved(&q, &before[0]);
         restore_all(&q, before.clone());
@@ -785,7 +785,7 @@ mod tests {
         enqueue(&queue, p("same"));
         enqueue(&queue, p("same"));
         let expected = snapshot(&queue);
-        let mut source = HostSource::new(queue.clone(), folder_policy(&["auto"]));
+        let mut source = NormalSupply::<()>::new(queue.clone(), folder_policy(&["auto"]));
         assert_eq!(source.next(), Some((0, p("same"))));
         assert_eq!(source.next(), Some((1, p("same"))));
         assert_eq!(source.next(), Some((2, p("auto"))));
@@ -806,7 +806,7 @@ mod tests {
 
         let restarted = new_shared_queue();
         restore_all(&restarted, restored);
-        let mut source = HostSource::new(restarted.clone(), empty_policy());
+        let mut source = NormalSupply::<()>::new(restarted.clone(), empty_policy());
         assert_eq!(source.next(), Some((0, p("same"))));
         assert_eq!(snapshot(&restarted), with_auto);
         assert!(mark_started(&restarted, &expected[0]));
@@ -874,7 +874,7 @@ mod tests {
         enqueue(&q, p("a"));
         enqueue(&q, p("b"));
         let before = snapshot(&q);
-        let mut source = HostSource::new(q.clone(), empty_policy());
+        let mut source = NormalSupply::<()>::new(q.clone(), empty_policy());
         source.next();
         assert_eq!(
             edit_displayed(&q, QueueEdit::Remove { index: 0 }, &before[0], || None),
@@ -921,7 +921,7 @@ mod tests {
         enqueue(&q, p("manual"));
         let reserved = Arc::new(Mutex::new(Vec::new()));
         let reserved_sink = reserved.clone();
-        let mut source = HostSource::new(q.clone(), folder_policy(&["auto"])).on_reserved(
+        let mut source = NormalSupply::<()>::new(q.clone(), folder_policy(&["auto"])).on_reserved(
             Box::new(move |item| reserved_sink.lock().unwrap().push(item.path.clone())),
         );
         source.next();

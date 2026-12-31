@@ -1,11 +1,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LegacyNormalImport {
+pub enum LegacyNormalImport {
     KeepQueue,
     UseCatalog,
     Conflict,
 }
 
-pub(crate) fn classify_legacy_normal<T: PartialEq>(
+pub fn classify_legacy_normal<T: PartialEq>(
     queue: Option<&[T]>,
     normal: Option<&[T]>,
 ) -> LegacyNormalImport {
@@ -18,13 +18,13 @@ pub(crate) fn classify_legacy_normal<T: PartialEq>(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum IdentityRestoration<T> {
+pub enum IdentityRestoration<T> {
     Preserve,
     Reuse(T),
     Create(T),
 }
 
-pub(crate) fn restore_missing_current_identity<T>(
+pub fn restore_missing_current_identity<T>(
     normal: bool,
     existing: Option<&T>,
     matching: Option<T>,

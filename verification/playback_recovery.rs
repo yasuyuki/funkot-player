@@ -1,4 +1,4 @@
-#[path = "../src-tauri/src/playback_recovery.rs"]
+#[path = "../player-core/src/playback_recovery.rs"]
 mod playback_recovery;
 
 #[cfg(kani)]

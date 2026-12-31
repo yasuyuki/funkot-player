@@ -144,6 +144,9 @@ classify() {
             verification/*)
                 enable_everything ;;
 
+            tck/persistence_progress.json)
+                proof_kani=true
+                tck=true ;;
             spec/*|tck/*|.ael/*)
                 tck=true ;;
             player-core/src/transport_fade.rs)
@@ -160,6 +163,17 @@ classify() {
                     proof_tlc_manual_next=true
                     proof_tlc_transport_phase=true
                 fi ;;
+            player-core/src/playlist_progress.rs|player-core/src/queue_progress.rs|player-core/src/playback_recovery.rs|player-core/src/playback_state.rs)
+                proof_kani=true
+                native=true
+                tck=true
+                proof_output_guard=true
+                proof_tlc_source_switch=true ;;
+            player-core/src/playlists.rs|player-core/src/queue.rs|player-core/src/store.rs|player-core/src/ports/driven/persistence.rs|player-core/src/supply_queue.rs)
+                proof_tlc_source_switch=true
+                native=true
+                tck=true
+                proof_output_guard=true ;;
             player-core/src/output_guard.rs)
                 native=true
                 tck=true
@@ -223,9 +237,6 @@ classify() {
                 native=true
                 proof_output_guard=true
                 case $path in
-                    src-tauri/src/playlist_progress.rs|src-tauri/src/queue_progress.rs|src-tauri/src/playback_recovery.rs|src-tauri/src/playback_state.rs)
-                        proof_kani=true
-                        proof_tlc_source_switch=true ;;
                     src-tauri/src/playlist_service.rs)
                         proof_loom=true
                         proof_tlc_source_switch=true ;;
@@ -233,7 +244,7 @@ classify() {
                         proof_loom=true
                         proof_tlc_source_switch=true
                         proof_tlc_cache_lifecycle=true ;;
-                    src-tauri/src/playlists.rs|src-tauri/src/queue.rs|src-tauri/src/store.rs)
+                    src-tauri/src/store.rs)
                         proof_tlc_source_switch=true ;;
                     src-tauri/src/lib.rs)
                         proof_loom=true

@@ -1,0 +1,344 @@
+{
+  "migration": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null}"
+    },
+    "expected": {
+      "originals": true,
+      "schema": 1,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "locale": "ja",
+      "allow_non_funkot": false,
+      "catalog_revision": 7,
+      "in_flight": [
+        "a"
+      ]
+    }
+  },
+  "choose_queue": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null,\"normal\":{\"items\":[{\"entry_id\":\"b\",\"path\":\"two.wav\",\"origin\":\"manual\"}],\"folder_pos\":0}}"
+    },
+    "expected": {
+      "originals": true,
+      "blocked": true,
+      "stale_refused": true,
+      "queue": [
+        "a"
+      ]
+    }
+  },
+  "choose_catalog": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null,\"normal\":{\"items\":[{\"entry_id\":\"b\",\"path\":\"two.wav\",\"origin\":\"manual\"}],\"folder_pos\":0}}"
+    },
+    "expected": {
+      "originals": true,
+      "blocked": true,
+      "stale_refused": true,
+      "queue": [
+        "b"
+      ]
+    }
+  },
+  "malformed": {
+    "files": {
+      "playback-state.json": "{"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "corrupt",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "legacy_corrupt": {
+    "files": {
+      "queue.json": "{"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "corrupt",
+      "scope": "queue.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "missing": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "corrupt",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "duplicate": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"},{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "corrupt",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "invalid": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\" \",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "corrupt",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "future": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":2,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "unsupported_schema",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "old": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":0,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "unsupported_schema",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "read_io": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "originals": true,
+      "refused": true,
+      "reason": "io_error",
+      "scope": "playback-state.json",
+      "supported": [
+        "legacy",
+        1
+      ]
+    }
+  },
+  "migration_partial": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 0
+    }
+  },
+  "migration_rename": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 0
+    }
+  },
+  "migration_crash_before": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 0
+    }
+  },
+  "migration_crash_after": {
+    "files": {
+      "queue.json": "[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}]",
+      "session.json": "{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true}",
+      "settings.json": "{\"allow_non_funkot\":false,\"locale\":\"ja\"}",
+      "playlists.json": "{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 0
+    }
+  },
+  "save_partial": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 9
+    }
+  },
+  "save_rename": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 9
+    }
+  },
+  "save_crash_before": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": true,
+      "queue": [
+        "a"
+      ],
+      "paused": true,
+      "revision": 9
+    }
+  },
+  "save_crash_after": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "interrupted": true,
+      "originals": false,
+      "queue": [
+        "a"
+      ],
+      "paused": false,
+      "revision": 10
+    }
+  },
+  "lock": {
+    "files": {
+      "playlists.lock": "prior owner",
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "refused": true,
+      "reason": "busy",
+      "reopened": true,
+      "originals": true
+    }
+  },
+  "maps": {
+    "files": {
+      "labels.json": "{",
+      "library.json": "{"
+    },
+    "expected": {
+      "labels_refused": true,
+      "library_refused": true,
+      "originals": true
+    }
+  },
+  "feedback": {
+    "files": {
+      "library.json": "{",
+      "flags.json": "{"
+    },
+    "expected": {
+      "corrupt_refused": true,
+      "unreadable_refused": true,
+      "originals": true
+    }
+  },
+  "session": {
+    "files": {
+      "playback-state.json": "{\"schema_version\":1,\"revision\":9,\"queue\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"catalog\":{\"schema_version\":1,\"revision\":7,\"generation\":3,\"next_id\":1,\"active_id\":null},\"session\":{\"in_flight\":[{\"entry_id\":\"a\",\"path\":\"one.wav\",\"origin\":\"manual\"}],\"paused\":true},\"settings\":{\"allow_non_funkot\":false,\"locale\":\"ja\"}}"
+    },
+    "expected": {
+      "failed": true,
+      "retry": true,
+      "originals": true
+    }
+  }
+}

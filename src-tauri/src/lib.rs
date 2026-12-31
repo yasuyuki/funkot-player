@@ -9,15 +9,9 @@ mod library_scan_tests;
 mod manual_plan_log_tests;
 mod mix_duration;
 mod navigation_capture;
-mod playback_recovery;
-mod playback_state;
 #[cfg(test)]
 mod playlist_engine_contract_tests;
-mod playlist_progress;
 mod playlist_service;
-mod playlists;
-mod queue;
-mod queue_progress;
 mod store;
 mod store_cache;
 mod tag_service;
@@ -39,7 +33,9 @@ use funkot_player_core::ports::driven::audio_out::{AudioOut, StreamError};
 use funkot_player_core::render_step::{record_event, RenderSource, RenderStep};
 use funkot_player_core::{audio_power, engine_observation, output_guard, playback_diagnostics};
 
-use queue::{DrainPolicy, HostSource, QueueItem, QueueOrigin, SharedQueue};
+use funkot_player_core::queue::{self, DrainPolicy, QueueItem, QueueOrigin, SharedQueue};
+use funkot_player_core::{playback_state, playlist_progress, playlists, queue_progress};
+type HostSource = queue::NormalSupply<funkot_core::decode::AudioBuffer>;
 
 struct Playback {
     paused: Arc<AtomicBool>,
@@ -1009,9 +1005,7 @@ fn persist_session() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    if let Err(e) = store::save_session(dir, &session) {
-        log::warn!("save_session({}): {e}", dir.display());
-    }
+    store::persist_session(dir, &session);
 }
 
 /// Where the audio thread reports back to the UI. `cpal::Stream` is not `Send`
@@ -3164,14 +3158,17 @@ fn audio_thread(
         FOLDER_POS.store(pos, Ordering::Relaxed);
     }));
     let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
-    let source = playlist_service::configure(&source_owner, source);
+    let source = playlist_service::configure(&source_owner, source).into_engine_source();
     let capture_options = options.clone();
     let create_engine = if labeling_mode || capture_requested {
         Engine::new_with_source
     } else {
         Engine::new_forward_only
     };
-    let mut engine = match create_engine(options, Box::new(source)) {
+    let mut engine = match source
+        .map_err(|e| format!("supply worker: {e}"))
+        .and_then(|source| create_engine(options, Box::new(source)).map_err(|e| e.to_string()))
+    {
         Ok(e) => e,
         Err(e) => {
             say!("FAIL: Engine::new_with_source: {e}");
@@ -5064,26 +5061,29 @@ struct LabelStats {
 }
 
 // Consume the request before queue restoration, with no playback or analysis writers.
-const RESET_ANALYSIS: &str = "reset-analysis-on-start";
+#[cfg(test)]
+use funkot_player_core::ports::driven::persistence::RESET_ANALYSIS;
+use funkot_player_core::ports::driven::persistence::{FilePersistence, Persistence};
 static STARTUP_RESET: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
 #[tauri::command]
 fn reset_analysis(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
-    std::fs::write(Path::new(&dirs.data_dir).join(RESET_ANALYSIS), b"")
+    FilePersistence
+        .request_analysis_reset(Path::new(&dirs.data_dir))
         .map_err(|e| e.to_string())?;
     app.exit(0);
     Ok(())
 }
 
 fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> {
-    match std::fs::remove_file(data.join(RESET_ANALYSIS)) {
-        Ok(()) => Some(
+    match FilePersistence.take_analysis_reset(data) {
+        Ok(true) => Some(
             funkot_core::cache::purge_auto(cache)
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
         ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(false) => None,
         Err(e) => Some(Err(e.to_string())),
     }
 }
@@ -5316,7 +5316,6 @@ fn track_row(
 #[cfg(test)]
 mod cache_state_tests {
     use super::*;
-    use funkot_core::engine::TrackSource;
 
     struct TempDir(PathBuf);
 
@@ -6642,7 +6641,7 @@ mod cache_state_tests {
         let q = queue::new_shared_queue();
         queue::enqueue(&q, PathBuf::from("/music/r.flac"));
         queue::enqueue(&q, PathBuf::from("/music/old.flac"));
-        let mut source = queue::HostSource::new(
+        let mut source = HostSource::new(
             Arc::clone(&q),
             queue::DrainPolicy::ContinueFolder {
                 tracks: Vec::new(),

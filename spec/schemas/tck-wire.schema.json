@@ -20,8 +20,148 @@
         { "$ref": "#/$defs/handshake_req" },
         { "$ref": "#/$defs/seal_req" },
         { "$ref": "#/$defs/pull_req" },
+        { "$ref": "#/$defs/progress_req" },
+        { "$ref": "#/$defs/persistence_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
+    },
+    "progress_input": {
+      "description": "See tck/persistence_progress.json. Playlist identities are [playlist, run, entry], claims are [identity, index, live, cancelled], and progress is [consumed, failed]. Queue fill carries [entry, requested, usable, admitted].",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "domain": {"const": "legacy"},
+            "queue": {"type": ["array", "null"], "items": {"type": "integer", "minimum": 0, "maximum": 255}},
+            "catalog": {"type": ["array", "null"], "items": {"type": "integer", "minimum": 0, "maximum": 255}}
+          },
+          "required": ["domain", "queue", "catalog"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "domain": {"const": "identity"},
+            "normal": {"type": "boolean"},
+            "existing": {"type": ["integer", "null"], "minimum": 0, "maximum": 255},
+            "matching": {"type": ["integer", "null"], "minimum": 0, "maximum": 255},
+            "created": {"type": "integer", "minimum": 0, "maximum": 255}
+          },
+          "required": ["domain", "normal", "existing", "matching", "created"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "domain": {"const": "queue"},
+            "target": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "present": {"type": "boolean"},
+            "event": {"type": ["object", "string"]}
+          },
+          "required": ["domain", "target", "present", "event"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "domain": {"const": "playlist"},
+            "target": {"type": ["array", "null"]},
+            "before": {"type": "array", "items": {"type": "boolean"}},
+            "claim": {"type": ["array", "null"]},
+            "event": {"type": ["object", "string"]}
+          },
+          "required": ["domain", "target", "before", "claim", "event"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "progress_req": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "progress"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/progress_input"}}
+      },
+      "required": ["type", "id", "op", "inputs"],
+      "additionalProperties": false
+    },
+    "progress_ok": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "results": {"type": "array", "items": {"type": ["string", "array"]}}
+      },
+      "required": ["type", "id", "ok", "results"],
+      "additionalProperties": false,
+      "description": "Results in input order. Playlist returns [consumed, failed, cause], queue [present, accepted], legacy a source or conflict, and identity [action, id, creation count]."
+    },
+    "persistence_req": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "persistence"},
+        "scenario": {
+          "enum": [
+            "migration",
+            "choose_queue",
+            "choose_catalog",
+            "malformed",
+            "legacy_corrupt",
+            "missing",
+            "duplicate",
+            "invalid",
+            "future",
+            "old",
+            "read_io",
+            "migration_partial",
+            "migration_rename",
+            "migration_crash_before",
+            "migration_crash_after",
+            "save_partial",
+            "save_rename",
+            "save_crash_before",
+            "save_crash_after",
+            "lock",
+            "maps",
+            "feedback",
+            "session"
+          ]
+        },
+        "files": {
+          "type": "object",
+          "properties": {
+            "flags.json": {"type": "string"},
+            "labels.json": {"type": "string"},
+            "library.json": {"type": "string"},
+            "playback-state.json": {"type": "string"},
+            "playlists.json": {"type": "string"},
+            "playlists.lock": {"type": "string"},
+            "queue.json": {"type": "string"},
+            "session.json": {"type": "string"},
+            "settings.json": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "id", "op", "scenario", "files"],
+      "additionalProperties": false,
+      "description": "Install the exact UTF-8 file contents in a fresh directory. The scenario identifies the operation and, where applicable, the fault or crash point in tck/persistence.json."
+    },
+    "persistence_ok": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "observed": {"type": "object", "properties": {"originals": {"type": "boolean"}}, "required": ["originals"]}
+      },
+      "required": ["type", "id", "ok", "observed"],
+      "additionalProperties": false,
+      "description": "The observations for this scenario use the fields and types in tck/persistence.json. originals compares every supplied file byte for byte."
     },
     "samples": {
       "description": "IEEE-754 binary32 bit patterns as unsigned integers, including NaN and infinity.",
@@ -106,6 +246,8 @@
     "res": {
       "oneOf": [
         { "$ref": "#/$defs/handshake_ok" },
+        { "$ref": "#/$defs/progress_ok" },
+        { "$ref": "#/$defs/persistence_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },
         { "$ref": "#/$defs/pull_ok" },

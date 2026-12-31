@@ -13,37 +13,22 @@
 //! `history.json` have never lived in the cache, so they are not part of
 //! [`migrate_from`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
-use crate::playback_state::PlaybackStore;
-use crate::playlists::LoadState;
-use crate::queue::{QueueItem, QueueOrigin};
-
-const QUEUE_FILE: &str = "queue.json";
-const LIBRARY_FILE: &str = "library.json";
-const FLAGS_FILE: &str = "flags.json";
-const LABELS_FILE: &str = "labels.json";
+#[cfg(test)]
+use crate::queue::QueueItem;
+use crate::queue::QueueOrigin;
+pub use funkot_player_core::store::*;
 const HISTORY_FILE: &str = "history.json";
-const DISMISSED_FILE: &str = "dismissed.json";
-const META_FILE: &str = "meta.json";
-const SESSION_FILE: &str = "session.json";
-const SETTINGS_FILE: &str = "settings.json";
 #[cfg(desktop)]
 const WINDOW_FILE: &str = "window.json";
 const HASH_INDEX_FILE: &str = "hash-index.json";
 const PLAY_LOG_FILE: &str = "play-log.jsonl";
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct FeedbackMeta {
-    pub version_name: String,
-    pub version_code: u32,
-    pub funkot_core_git: String,
-    pub device_model: String,
-    pub sent_at: String,
-}
 
 pub fn utc_rfc3339_from_unix_secs(secs: u64) -> String {
     const SECONDS_PER_DAY: u64 = 86_400;
@@ -80,155 +65,6 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     (year as i32, m, d)
-}
-
-pub fn migrate_from(old_dir: &Path, dir: &Path) {
-    if old_dir == dir {
-        return;
-    }
-    for name in [QUEUE_FILE, LIBRARY_FILE, FLAGS_FILE, DISMISSED_FILE] {
-        let from = old_dir.join(name);
-        let to = dir.join(name);
-        if !from.exists() || to.exists() {
-            continue;
-        }
-        match fs::rename(&from, &to) {
-            Ok(()) => log::info!("moved {name} out of {}", old_dir.display()),
-            Err(e) => log::warn!("cannot move {name} out of {}: {e}", old_dir.display()),
-        }
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum PersistedQueueItem {
-    Current(QueueItem),
-    Legacy(PathBuf),
-}
-
-impl PersistedQueueItem {
-    fn into_item(self) -> QueueItem {
-        match self {
-            Self::Current(item) => item,
-            Self::Legacy(path) => QueueItem::manual(path),
-        }
-    }
-}
-
-pub(crate) fn load_legacy_queue_strict(dir: &Path) -> Result<Option<Vec<QueueItem>>, LoadState> {
-    let path = dir.join(QUEUE_FILE);
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(LoadState::IoError),
-    };
-    let items: Vec<PersistedQueueItem> =
-        serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
-    Ok(Some(
-        items
-            .into_iter()
-            .map(PersistedQueueItem::into_item)
-            .collect(),
-    ))
-}
-
-#[cfg(test)]
-pub fn load_queue(dir: &Path) -> io::Result<Vec<QueueItem>> {
-    PlaybackStore::open(dir.to_path_buf())
-        .snapshot()
-        .map(|state| state.queue)
-        .map_err(persistence_io_error)
-}
-
-pub fn save_queue<T>(dir: &Path, queue: &VecDeque<T>) -> io::Result<()>
-where
-    T: Clone + Into<QueueItem>,
-{
-    let queue = queue.iter().cloned().map(Into::into).collect();
-    PlaybackStore::open(dir.to_path_buf())
-        .update(|state| {
-            state.queue = queue;
-            Ok(())
-        })
-        .map_err(persistence_io_error)
-}
-
-pub fn save_queue_and_session<T>(
-    dir: &Path,
-    queue: &VecDeque<T>,
-    session: &Session,
-) -> io::Result<()>
-where
-    T: Clone + Into<QueueItem>,
-{
-    let queue = queue.iter().cloned().map(Into::into).collect();
-    let session = session.clone();
-    PlaybackStore::open(dir.to_path_buf())
-        .update(|state| {
-            state.queue = queue;
-            state.session = session;
-            Ok(())
-        })
-        .map_err(persistence_io_error)
-}
-
-#[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Session {
-    #[serde(default)]
-    #[serde(deserialize_with = "deserialize_queue_items")]
-    pub in_flight: Vec<QueueItem>,
-    #[serde(default)]
-    pub paused: bool,
-}
-
-fn deserialize_queue_items<'de, D>(deserializer: D) -> Result<Vec<QueueItem>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let items: Vec<PersistedQueueItem> = serde::Deserialize::deserialize(deserializer)?;
-    Ok(items
-        .into_iter()
-        .map(PersistedQueueItem::into_item)
-        .collect())
-}
-
-impl Session {
-    pub const fn new() -> Self {
-        Self {
-            in_flight: Vec::new(),
-            paused: false,
-        }
-    }
-}
-
-pub(crate) fn load_legacy_session_strict(dir: &Path) -> Result<Session, LoadState> {
-    let bytes = match fs::read(dir.join(SESSION_FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Session::new()),
-        Err(_) => return Err(LoadState::IoError),
-    };
-    serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)
-}
-
-#[cfg(test)]
-pub fn load_session(dir: &Path) -> Session {
-    match PlaybackStore::open(dir.to_path_buf()).snapshot() {
-        Ok(state) => state.session,
-        Err(error) => {
-            log::warn!("cannot load coherent playback state: {error:?}");
-            Session::new()
-        }
-    }
-}
-
-pub fn save_session(dir: &Path, session: &Session) -> io::Result<()> {
-    let session = session.clone();
-    PlaybackStore::open(dir.to_path_buf())
-        .update(|state| {
-            state.session = session;
-            Ok(())
-        })
-        .map_err(persistence_io_error)
 }
 
 #[cfg(desktop)]
@@ -293,172 +129,6 @@ pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(frame)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_atomic(&dir.join(WINDOW_FILE), &json)
-}
-
-#[cfg(test)]
-pub fn save_restored_queue_and_clear_session(
-    dir: &Path,
-    queue: &VecDeque<QueueItem>,
-) -> io::Result<()> {
-    let queue = queue.iter().cloned().collect();
-    PlaybackStore::open(dir.to_path_buf())
-        .update(|state| {
-            state.queue = queue;
-            state.session = Session::new();
-            Ok(())
-        })
-        .map_err(persistence_io_error)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Settings {
-    #[serde(default)]
-    pub music_dir: Option<PathBuf>,
-    #[serde(default = "default_allow_non_funkot")]
-    pub allow_non_funkot: bool,
-    #[serde(default)]
-    pub labeling_mode: bool,
-    #[serde(default)]
-    pub arrivals_baseline_done: bool,
-    #[serde(default)]
-    pub locale: Option<String>,
-}
-
-fn default_allow_non_funkot() -> bool {
-    true
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            music_dir: None,
-            allow_non_funkot: default_allow_non_funkot(),
-            labeling_mode: false,
-            arrivals_baseline_done: false,
-            locale: None,
-        }
-    }
-}
-
-pub(crate) fn load_legacy_settings_strict(dir: &Path) -> Result<Settings, LoadState> {
-    let bytes = match fs::read(dir.join(SETTINGS_FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
-        Err(_) => return Err(LoadState::IoError),
-    };
-    serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)
-}
-
-pub fn load_settings(dir: &Path) -> Settings {
-    match PlaybackStore::open(dir.to_path_buf()).settings_snapshot() {
-        Ok(settings) => settings,
-        Err(error) => {
-            log::warn!("cannot load coherent playback state: {error:?}");
-            Settings::default()
-        }
-    }
-}
-
-pub fn save_settings(dir: &Path, settings: &Settings) -> io::Result<()> {
-    let settings = settings.clone();
-    PlaybackStore::open(dir.to_path_buf())
-        .update(|state| {
-            state.settings = settings;
-            Ok(())
-        })
-        .map_err(persistence_io_error)
-}
-
-fn persistence_io_error(error: crate::playlists::PlaylistError) -> io::Error {
-    io::Error::other(format!("{error:?}"))
-}
-
-pub fn restored_pending(in_flight: &[QueueItem], saved_queue: &[QueueItem]) -> Vec<QueueItem> {
-    let active = in_flight.first().cloned();
-    let mut combined: Vec<QueueItem> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for item in in_flight.iter().chain(saved_queue.iter()) {
-        if seen.insert(item.entry_id.as_str()) {
-            combined.push(item.clone());
-        }
-    }
-    let mut restored = Vec::new();
-    if let Some(active) = active {
-        if let Some(pos) = combined
-            .iter()
-            .position(|item| item.entry_id == active.entry_id)
-        {
-            combined.remove(pos);
-        }
-        restored.push(active);
-    }
-    restored.extend(
-        combined
-            .iter()
-            .filter(|item| item.origin == QueueOrigin::Manual)
-            .cloned(),
-    );
-    restored.extend(
-        combined
-            .into_iter()
-            .filter(|item| item.origin == QueueOrigin::Automatic),
-    );
-    restored
-}
-
-pub fn retire_revoked(in_flight: &mut Vec<QueueItem>, revoked: &QueueItem) {
-    if let Some(pos) = in_flight
-        .iter()
-        .position(|item| item.entry_id == revoked.entry_id)
-    {
-        in_flight.remove(pos);
-    }
-}
-
-pub fn restored_folder_pos(tracks: &[PathBuf], last_reserved: Option<&Path>) -> usize {
-    let Some(last_reserved) = last_reserved else {
-        return 0;
-    };
-    match tracks.iter().position(|p| p.as_path() == last_reserved) {
-        Some(idx) => (idx + 1) % tracks.len(),
-        None => 0,
-    }
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct BarOverride {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intro_bars: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outro_structure_bars: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub funkot: Option<bool>,
-}
-
-pub fn effective_is_funkot(analysis_is_funkot: bool, override_funkot: Option<bool>) -> bool {
-    override_funkot.unwrap_or(analysis_is_funkot)
-}
-
-pub type Overrides = BTreeMap<String, BarOverride>;
-
-pub fn load_overrides(dir: &Path) -> Overrides {
-    let bytes = match fs::read(dir.join(LIBRARY_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Overrides::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{LIBRARY_FILE} is unreadable, starting empty: {e}");
-            Overrides::new()
-        }
-    }
-}
-
-pub fn save_overrides(dir: &Path, overrides: &Overrides) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(overrides)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(LIBRARY_FILE), &json)
 }
 
 pub const METADATA_VERSION: u32 = 1;
@@ -703,49 +373,6 @@ pub fn arrivals_commit_plan(kind: ArrivalsKind, complete: bool) -> ArrivalsCommi
     }
 }
 
-fn unique_tmp_beside(dest: &Path) -> PathBuf {
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    let name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("file");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    parent.join(format!(".{name}.{}.{nanos}.part", std::process::id()))
-}
-
-pub fn write_atomic_with(
-    dest: &Path,
-    bytes: &[u8],
-    write_tmp: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
-    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
-    remove_tmp: impl FnOnce(&Path),
-) -> io::Result<()> {
-    if dest.parent().is_none() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "dest has no parent",
-        ));
-    }
-    let tmp = unique_tmp_beside(dest);
-    let result = write_tmp(&tmp, bytes).and_then(|()| rename(&tmp, dest));
-    if result.is_err() {
-        remove_tmp(&tmp);
-    }
-    result
-}
-
-fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(
-        dest,
-        bytes,
-        |tmp, b| fs::write(tmp, b),
-        |from, to| fs::rename(from, to),
-        |tmp| {
-            let _ = fs::remove_file(tmp);
-        },
-    )
-}
-
 fn file_mtime_ms_and_len(path: &Path) -> Option<(u64, u64)> {
     let meta = fs::metadata(path).ok()?;
     let len = meta.len();
@@ -954,35 +581,6 @@ pub fn save_flags(dir: &Path, flags: &Flags) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(flags)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_atomic(&dir.join(FLAGS_FILE), &json)
-}
-
-/// Source of truth for the Funkot label; [`BarOverride::funkot`] mirrors this one-way.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TrackLabel {
-    pub verdict: bool,
-    pub labeled_at_ms: u64,
-}
-
-pub type Labels = BTreeMap<String, TrackLabel>;
-
-pub fn load_labels(dir: &Path) -> Labels {
-    let bytes = match fs::read(dir.join(LABELS_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Labels::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{LABELS_FILE} is unreadable, starting empty: {e}");
-            Labels::new()
-        }
-    }
-}
-
-pub fn save_labels(dir: &Path, labels: &Labels) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(labels)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(LABELS_FILE), &json)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1247,51 +845,6 @@ pub fn play_origin_label(origin: QueueOrigin) -> &'static str {
         QueueOrigin::Manual => "manual",
         QueueOrigin::Automatic => "automatic",
     }
-}
-
-const EMPTY_JSON_OBJECT: &[u8] = b"{}";
-
-fn read_json_or_empty_object(path: &Path) -> Vec<u8> {
-    match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(_) => EMPTY_JSON_OBJECT.to_vec(),
-    }
-}
-
-fn stored_zip_options() -> zip::write::SimpleFileOptions {
-    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
-}
-
-pub fn write_feedback_zip_bytes(
-    library_json: &[u8],
-    flags_json: &[u8],
-    meta_json: &[u8],
-    dest: &Path,
-) -> io::Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let file = fs::File::create(dest)?;
-    let mut zip = zip::ZipWriter::new(file);
-    zip.start_file(LIBRARY_FILE, stored_zip_options())
-        .map_err(io::Error::other)?;
-    zip.write_all(library_json)?;
-    zip.start_file(FLAGS_FILE, stored_zip_options())
-        .map_err(io::Error::other)?;
-    zip.write_all(flags_json)?;
-    zip.start_file(META_FILE, stored_zip_options())
-        .map_err(io::Error::other)?;
-    zip.write_all(meta_json)?;
-    zip.finish().map_err(io::Error::other)?;
-    Ok(())
-}
-
-pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> io::Result<()> {
-    let library = read_json_or_empty_object(&data_dir.join(LIBRARY_FILE));
-    let flags = read_json_or_empty_object(&data_dir.join(FLAGS_FILE));
-    let meta_json = serde_json::to_vec_pretty(meta)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_feedback_zip_bytes(&library, &flags, &meta_json, dest)
 }
 
 pub type Dismissed = BTreeSet<String>;

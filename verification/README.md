@@ -1,7 +1,7 @@
 # Playlist occurrence progress
 
 This check addresses [player #44's consumption contract](https://github.com/yasuyuki/funkot-player/issues/44#issuecomment-5841328990).
-It directly imports `src-tauri/src/playlist_progress.rs`. Production
+It directly imports `player-core/src/playlist_progress.rs`. Production
 `Catalog::observe_progress` and the standalone driver call the same `observe`
 function. No Kani branch substitutes the transition and no verifier dependency
 enters Cargo or the Android APK.
@@ -120,7 +120,7 @@ production source. These mutations do not identify a device failure's cause.
 ## Playback recovery
 
 `verification/playback_recovery.rs` directly imports
-`src-tauri/src/playback_recovery.rs`. The classifier proof represents each
+`player-core/src/playback_recovery.rs`. The classifier proof represents each
 legacy queue and catalog source as absent or as a sequence of zero to two
 arbitrary `u8` equality IDs. It proves that an absent catalog keeps the queue,
 an absent queue or equal sources use the catalog, and unequal present sources
@@ -142,7 +142,7 @@ passing mutation fails the run.
 ## Queue membership
 
 `verification/queue_progress.rs` imports production
-`src-tauri/src/queue_progress.rs`. `membership_update` quantifies an arbitrary
+`player-core/src/queue_progress.rs`. `membership_update` quantifies an arbitrary
 `u64` occurrence ID, before-membership, and every event variant. Only an
 authorized add, automatic fill, delete, admission rejection, failed preparation
 of an automatic pick, or accepted playback start may change membership. A

@@ -98,3 +98,6 @@ codegen-units = 16
 
 [profile.release.package."*"]
 codegen-units = 1
+
+[dev-dependencies]
+funkot-player-core = { path = "../player-core", features = ["test-support"] }

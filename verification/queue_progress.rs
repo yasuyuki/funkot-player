@@ -1,4 +1,4 @@
-#[path = "../src-tauri/src/queue_progress.rs"]
+#[path = "../player-core/src/queue_progress.rs"]
 mod queue_progress;
 
 #[cfg(kani)]

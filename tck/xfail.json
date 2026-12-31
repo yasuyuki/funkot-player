@@ -1,3 +1,25 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "req_id": "FP-DATA-006",
+      "issue": 292,
+      "test_id": "persistence.maps",
+      "reason": "Corrupt labels and library data load as empty maps and edits overwrite the originals.",
+      "removal_condition": "Both stores refuse edits and preserve unreadable originals."
+    },
+    {
+      "req_id": "FP-DATA-009",
+      "issue": 292,
+      "test_id": "persistence.feedback",
+      "reason": "Feedback exports malformed input verbatim and substitutes {} on read errors.",
+      "removal_condition": "Export fails with a reason on malformed or unreadable input."
+    },
+    {
+      "req_id": "FP-DATA-002",
+      "issue": 292,
+      "test_id": "persistence.session",
+      "reason": "A failed playback progress save only logs a warning.",
+      "removal_condition": "The failure is observable and a retry is pending."
+    }
+  ]
 }

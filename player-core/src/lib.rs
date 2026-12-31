@@ -4,7 +4,15 @@ pub mod audio_power;
 pub mod engine_observation;
 pub mod output_guard;
 pub mod playback_diagnostics;
+pub mod playback_recovery;
+pub mod playback_state;
+pub mod playlist_progress;
+pub mod playlists;
+pub mod queue;
+pub mod queue_progress;
 pub mod render_step;
+pub mod store;
+pub mod supply_queue;
 pub mod transport_fade;
 
 pub mod ports {
@@ -19,7 +27,7 @@ pub mod ports {
         pub mod audio_out;
         pub mod time {}
         pub mod media_files {}
-        pub mod persistence {}
+        pub mod persistence;
         pub mod core_engine {}
         pub mod core_media {}
         pub mod execution {}
@@ -44,9 +52,26 @@ pub mod wire {
     #[serde(tag = "op", rename_all = "snake_case")]
     pub enum Operation {
         Handshake(HandshakeRequest),
+        Progress(ProgressRequest),
+        Persistence(PersistenceRequest),
         Seal(SealRequest),
         Pull(PullRequest),
         Shutdown(ShutdownRequest),
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ProgressRequest {
+        pub id: String,
+        pub inputs: Vec<Value>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct PersistenceRequest {
+        pub id: String,
+        pub scenario: String,
+        pub files: std::collections::BTreeMap<String, String>,
     }
 
     #[derive(Debug, Deserialize)]

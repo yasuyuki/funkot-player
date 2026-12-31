@@ -98,3 +98,28 @@ fn adopted_core_revoke_preserves_current_audio_but_only_returns_a_prepared_path(
     assert!(engine.frames_until_transition().unwrap() < before);
     assert!(out.iter().any(|sample| *sample != 0.0));
 }
+
+#[test]
+fn from_prepared_audition_does_not_advance_the_main_engine() {
+    let mut main =
+        Engine::from_prepared(EngineOptions::default(), vec![track(0), track(1)]).unwrap();
+    let mut out = [0.; 128];
+    assert!(main.render(&mut out) > 0);
+    let before = (main.current_index(), main.frames_until_transition());
+    let mut audition =
+        Engine::from_prepared(EngineOptions::default(), vec![track(8), track(9)]).unwrap();
+    while audition.render(&mut out) > 0 {}
+    assert!(audition
+        .poll_events()
+        .iter()
+        .any(|event| matches!(event, EngineEvent::Finished)));
+    assert_eq!(
+        (main.current_index(), main.frames_until_transition()),
+        before
+    );
+    assert!(main
+        .poll_events()
+        .iter()
+        .all(|event| !matches!(event, EngineEvent::Finished)));
+    assert!(main.render(&mut out) > 0);
+}

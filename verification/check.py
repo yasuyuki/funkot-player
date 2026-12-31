@@ -86,15 +86,15 @@ try:
          "(Some(_), Some(_)) => LegacyNormalImport::UseCatalog,"),
     )
     for label, name, harness, original, broken in mutations:
-        source = Path(f"src-tauri/src/{name}.rs")
+        source = Path(f"player-core/src/{name}.rs")
         text = source.read_text()
         assert text.count(original) == 1, f"{name}: sensitivity edit no longer matches production"
         with tempfile.TemporaryDirectory(prefix=f"kani-sensitivity-{label}-") as temporary:
             tree = Path(temporary)
             (tree / "verification").mkdir()
-            (tree / "src-tauri/src").mkdir(parents=True)
+            (tree / "player-core/src").mkdir(parents=True)
             (tree / f"verification/{name}.rs").write_bytes(Path(f"verification/{name}.rs").read_bytes())
-            (tree / f"src-tauri/src/{name}.rs").write_text(text.replace(original, broken))
+            (tree / f"player-core/src/{name}.rs").write_text(text.replace(original, broken))
             log_path = result / f"{label}-sensitivity.log"
             json_path = result / f"{label}-sensitivity.json"
             json_path.unlink(missing_ok=True)
