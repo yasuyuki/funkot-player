@@ -4,9 +4,9 @@
 slot_cache = ["node_modules", "src-tauri/target"]
 
 # Cargo never removes superseded units: each core pin or feature change adds
-# new hashes of the two local crates. Drop them at retire; dependencies stay.
+# new hashes of the local crates. Drop them at retire; dependencies stay.
 [[slot_prune]]
-argv = ["cargo", "clean", "--manifest-path", "src-tauri/Cargo.toml", "-p", "funkot-player", "-p", "funkot-core"]
+argv = ["cargo", "clean", "--manifest-path", "src-tauri/Cargo.toml", "-p", "funkot-player", "-p", "funkot-player-core", "-p", "funkot-core"]
 
 [[validation]]
 argv = ["./scripts/check-release-invariants.sh"]

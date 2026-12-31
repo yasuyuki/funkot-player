@@ -5,6 +5,7 @@
 #                            or the browser UI.
 #   native                   false when every changed file is frontend or documentation,
 #                            which the Rust build and tests do not read.
+#   tck                      true for the spec, harness, SUT, or native implementation.
 #   cycle_reference          true when the change can reach the diagnostic cycle reference
 #                            example: the example, transport_fade.rs, build.rs, or the core pin.
 #   dev_attribution          true when the change touches dev.sh, dev_source_guard.py,
@@ -56,6 +57,7 @@ enable_all_tlc() {
 enable_everything() {
     frontend=true
     native=true
+    tck=true
     cycle_reference=true
     dev_attribution=true
     enable_all_proofs
@@ -64,6 +66,7 @@ enable_everything() {
 classify() {
     frontend=false
     native=false
+    tck=false
     cycle_reference=false
     dev_attribution=false
     proof_kani=false
@@ -77,6 +80,9 @@ classify() {
     proof_tlc_cache_lifecycle=false
 
     while IFS= read -r path; do
+        case $path in
+            src-tauri/*|funkot-core.commit|rust-toolchain.toml) tck=true ;;
+        esac
         case $path in
             # Before *.md: verification skills and files belong to their proofs.
             .claude/skills/verify-playback-recovery/*|.claude/skills/verify-playback-recovery)
@@ -124,7 +130,12 @@ classify() {
             verification/*)
                 enable_everything ;;
 
-            docs/*|.ael/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
+            spec/*|tck/*|.ael/*)
+                tck=true ;;
+            player-core/*)
+                native=true
+                tck=true ;;
+            docs/*|.claude/*|*.md|LICENSE|packaging/msix/*) ;;
 
             package.json|package-lock.json|.npmrc|vite.config.ts|svelte.config.js|tsconfig.json|playwright.config.mjs)
                 frontend=true ;;
@@ -221,7 +232,7 @@ classify() {
         "$proof_kani" "$proof_loom" "$proof_output_guard"
     printf 'proof_tlc_source_switch=%s\nproof_tlc_manual_next=%s\nproof_tlc_audition=%s\nproof_tlc_transport_phase=%s\nproof_tlc_audio_focus=%s\nproof_tlc_cache_lifecycle=%s\n' \
         "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle"
-    printf 'proofs=%s\n' "$proofs"
+    printf 'proofs=%s\ntck=%s\n' "$proofs" "$tck"
 }
 
 base() {

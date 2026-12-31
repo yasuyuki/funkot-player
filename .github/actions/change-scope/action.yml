@@ -14,6 +14,8 @@ outputs:
     value: ${{ steps.scope.outputs.frontend }}
   native:
     value: ${{ steps.scope.outputs.native }}
+  tck:
+    value: ${{ steps.scope.outputs.tck }}
   cycle_reference:
     value: ${{ steps.scope.outputs.cycle_reference }}
   dev_attribution:

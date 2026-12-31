@@ -1267,6 +1267,7 @@ dependencies = [
  "cpal",
  "env_logger",
  "funkot-core",
+ "funkot-player-core",
  "funkot-shell",
  "jni 0.22.4",
  "libc",
@@ -1283,6 +1284,14 @@ dependencies = [
  "unicode-normalization",
  "windows-sys 0.101.0",
  "zip",
+]
+
+[[package]]
+name = "funkot-player-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/xfail-ledger.schema.json",
+  "title": "Expected-failure ledger",
+  "description": "Known defects of the current player. A listed test that passes fails the TCK run (XPASS), so the entry goes away in the change that fixes the defect.",
+  "type": "object",
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "required": ["entries"],
+  "additionalProperties": false,
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "req_id": {
+          "description": "The permanent requirement ID that the test checks.",
+          "type": "string",
+          "pattern": "^FP-(ORCH|DATA|AUD|PLAT)-[0-9]{3}$"
+        },
+        "test_id": {
+          "description": "The test ID that the runner prints. Each ID appears once.",
+          "$ref": "#/$defs/text"
+        },
+        "issue": {
+          "description": "Number of the funkot-player Issue that tracks the fix.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "removal_condition": { "$ref": "#/$defs/text" },
+        "reason": { "$ref": "#/$defs/text" }
+      },
+      "required": ["req_id", "test_id", "issue", "removal_condition", "reason"],
+      "additionalProperties": false
+    }
+  }
+}

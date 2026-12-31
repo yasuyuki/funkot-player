@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/trace-envelope.schema.json",
+  "title": "Trace envelope v1",
+  "description": "One line of an NDJSON trace. The harness, not the SUT, records a replaced store (actor store) and a killed process (actor process). data names songs, items and scans by opaque id, never by path.",
+  "type": "object",
+  "properties": {
+    "v": { "const": 1 },
+    "seq": {
+      "description": "Assigned inside the critical section that makes the recorded change.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "run_id": {
+      "description": "Shared by every process of one test run, across crash and restart.",
+      "type": "string",
+      "minLength": 1
+    },
+    "actor": {
+      "enum": ["control", "audio", "loader", "analysis", "device", "store", "process"]
+    },
+    "ev": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "op": {
+      "description": "The command or port operation that caused the event.",
+      "type": "string",
+      "minLength": 1
+    },
+    "data": { "type": "object" }
+  },
+  "required": ["v", "seq", "run_id", "actor", "ev", "op", "data"],
+  "additionalProperties": false
+}

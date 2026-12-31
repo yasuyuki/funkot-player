@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/tck-wire.schema.json",
+  "title": "TCK wire protocol v1",
+  "description": "One UTF-8 JSON object per line. The harness writes req lines to the stdin of the SUT. The SUT writes res and event lines, and nothing else, to its stdout. Each req gets one res with the same id. Diagnostics go to stderr.",
+  "oneOf": [
+    { "$ref": "#/$defs/req" },
+    { "$ref": "#/$defs/res" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "id": {
+      "description": "Chosen by the harness and unique within one SUT process.",
+      "type": "string",
+      "minLength": 1
+    },
+    "wire_version": { "type": "integer", "minimum": 1 },
+    "req": {
+      "oneOf": [
+        { "$ref": "#/$defs/handshake_req" },
+        { "$ref": "#/$defs/shutdown_req" }
+      ]
+    },
+    "handshake_req": {
+      "description": "The first req of every SUT process.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "req" },
+        "id": { "$ref": "#/$defs/id" },
+        "op": { "const": "handshake" },
+        "wire_version": { "$ref": "#/$defs/wire_version" }
+      },
+      "required": ["type", "id", "op", "wire_version"],
+      "additionalProperties": false
+    },
+    "shutdown_req": {
+      "description": "The SUT answers, writes nothing more and exits with status 0.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "req" },
+        "id": { "$ref": "#/$defs/id" },
+        "op": { "const": "shutdown" }
+      },
+      "required": ["type", "id", "op"],
+      "additionalProperties": false
+    },
+    "res": {
+      "oneOf": [
+        { "$ref": "#/$defs/handshake_ok" },
+        { "$ref": "#/$defs/shutdown_ok" },
+        { "$ref": "#/$defs/unsupported_version_res" },
+        { "$ref": "#/$defs/invalid_request_res" }
+      ]
+    },
+    "handshake_ok": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": true },
+        "wire_version": { "const": 1 },
+        "spec_edition": {
+          "description": "Edition of spec/README.md that the SUT implements.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+        },
+        "sut_name": { "type": "string", "minLength": 1 },
+        "capabilities": {
+          "description": "Groups of ops and events that the SUT supports.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+          "contains": { "const": "handshake" },
+          "uniqueItems": true
+        }
+      },
+      "required": ["type", "id", "ok", "wire_version", "spec_edition", "sut_name", "capabilities"],
+      "additionalProperties": false
+    },
+    "shutdown_ok": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": true }
+      },
+      "required": ["type", "id", "ok"],
+      "additionalProperties": false
+    },
+    "unsupported_version_res": {
+      "description": "Refuses a handshake whose wire_version the SUT does not speak.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": false },
+        "wire_version": {
+          "description": "The version that the SUT speaks.",
+          "const": 1
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": { "const": "unsupported_wire_version" },
+            "message": { "type": "string", "minLength": 1 }
+          },
+          "required": ["code", "message"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "id", "ok", "wire_version", "error"],
+      "additionalProperties": false
+    },
+    "invalid_request_res": {
+      "description": "Refuses a line that is not a req of this schema. The id is empty when the line has none.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "type": "string" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": { "const": "invalid_request" },
+            "message": { "type": "string", "minLength": 1 }
+          },
+          "required": ["code", "message"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "id", "ok", "error"],
+      "additionalProperties": false
+    },
+    "event": {
+      "description": "Sent without a req. Edition 1.0.0 defines the frame and no event name.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "event" },
+        "ev": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "data": { "type": "object" }
+      },
+      "required": ["type", "ev", "data"],
+      "additionalProperties": false
+    }
+  }
+}

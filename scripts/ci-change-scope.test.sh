@@ -21,6 +21,7 @@ flags() {
     proof_tlc_audio_focus=false
     proof_tlc_cache_lifecycle=false
     proofs=false
+    tck=false
     for arg in "$@"; do
         case $arg in
             all)
@@ -28,7 +29,7 @@ flags() {
                 proof_kani=true proof_loom=true proof_output_guard=true
                 proof_tlc_source_switch=true proof_tlc_manual_next=true
                 proof_tlc_audition=true proof_tlc_transport_phase=true
-                proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true proofs=true ;;
+                proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true proofs=true tck=true ;;
             *=*)
                 eval "$arg" ;;
         esac
@@ -36,10 +37,10 @@ flags() {
     case "$proof_kani$proof_loom$proof_output_guard$proof_tlc_source_switch$proof_tlc_manual_next$proof_tlc_audition$proof_tlc_transport_phase$proof_tlc_audio_focus$proof_tlc_cache_lifecycle" in
         *true*) proofs=true ;;
     esac
-    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_audio_focus=%s proof_tlc_cache_lifecycle=%s proofs=%s ' \
+    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_audio_focus=%s proof_tlc_cache_lifecycle=%s proofs=%s tck=%s ' \
         "$frontend" "$native" "$cycle_reference" "$dev_attribution" \
         "$proof_kani" "$proof_loom" "$proof_output_guard" \
-        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle" "$proofs"
+        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle" "$proofs" "$tck"
 }
 
 expect() {
@@ -89,49 +90,49 @@ classified .claude/skills/verify-unknown/SKILL.md \
 
 classified package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json \
     packaging/msix/Package.appxmanifest packaging/msix/scripts/pack-msix.ps1 packaging/msix/README.md docs/store-submission.md \
-    | expect "$(flags frontend=true native=true)" 'release version bump files'
+    | expect "$(flags frontend=true native=true tck=true)" 'release version bump files'
 
 classified src-tauri/Cargo.lock src-tauri/Cargo.toml src-tauri/deny.toml src-tauri/.cargo/config.toml \
-    | expect "$native_only" 'cargo lock and manifest only'
+    | expect "$(flags native=true tck=true)" 'cargo lock and manifest only'
 
 classified shell/Cargo.toml shell/build.rs shell/src/lib.rs scripts/keep_built_crates.py \
     | expect "$native_only" 'app shell crate'
 
 classified src-tauri/tauri.conf.json src-tauri/capabilities/default.json src-tauri/icons/icon.png src-tauri/tests/a.rs \
-    | expect "$native_only" 'tauri config and non-src native files'
+    | expect "$(flags native=true tck=true)" 'tauri config and non-src native files'
 
 classified src-tauri/src/mix_duration.rs \
-    | expect "$(flags native=true proof_output_guard=true)" 'general rust source'
+    | expect "$(flags native=true tck=true proof_output_guard=true)" 'general rust source'
 
 classified src-tauri/src/output_guard.rs \
-    | expect "$(flags native=true proof_output_guard=true)" 'output guard source'
+    | expect "$(flags native=true tck=true proof_output_guard=true)" 'output guard source'
 
 classified src-tauri/src/playback_recovery.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_kani=true proof_tlc_source_switch=true)" 'playback recovery source'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_kani=true proof_tlc_source_switch=true)" 'playback recovery source'
 
 classified src-tauri/src/engine_observation.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_loom=true)" 'engine observation source'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true)" 'engine observation source'
 
 classified src-tauri/src/playlist_service.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true)" 'playlist service source'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true)" 'playlist service source'
 
 classified src-tauri/src/playlist_service/tests.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'playlist service tests source'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'playlist service tests source'
 
 classified src-tauri/src/lib.rs \
-    | expect "$(flags native=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'lib.rs'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'lib.rs'
 
 classified src/App.svelte src-tauri/src/mix_duration.rs \
-    | expect "$(flags frontend=true native=true proof_output_guard=true)" 'frontend and general rust'
+    | expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'frontend and general rust'
 
 classified src-tauri/src/transport_fade.rs \
-    | expect "$(flags native=true cycle_reference=true proof_output_guard=true)" 'transport fade'
+    | expect "$(flags native=true tck=true cycle_reference=true proof_output_guard=true)" 'transport fade'
 
 classified src-tauri/examples/diagnostic_cycle_reference.rs \
-    | expect "$(flags native=true cycle_reference=true proof_output_guard=true)" 'cycle reference example'
+    | expect "$(flags native=true tck=true cycle_reference=true proof_output_guard=true)" 'cycle reference example'
 
 classified src-tauri/build.rs \
-    | expect "$(flags native=true cycle_reference=true proof_output_guard=true)" 'build script'
+    | expect "$(flags native=true tck=true cycle_reference=true proof_output_guard=true)" 'build script'
 
 classified dev.sh scripts/dev_source_guard.py scripts/test-dev-source-attribution.py scripts/check-funkot-core-commit.sh \
     | expect "$(flags native=true dev_attribution=true)" 'dev attribution scripts'
@@ -140,16 +141,23 @@ classified Dockerfile toolchain.versions \
     | expect "$(flags frontend=true native=true dev_attribution=true)" 'toolchain and dockerfile'
 
 classified rust-toolchain.toml \
-    | expect "$(flags frontend=true native=true dev_attribution=true proof_loom=true proof_output_guard=true)" 'rust-toolchain pin'
+    | expect "$(flags frontend=true native=true tck=true dev_attribution=true proof_loom=true proof_output_guard=true)" 'rust-toolchain pin'
 
 classified scripts/check-rust-toolchain.sh \
     | expect "$none" 'rust toolchain invariant script'
 
-classified .ael/system.k .ael/tags/tags.k .ael/ael.pins scripts/ael.sh scripts/android-interruption.py \
-    | expect "$none" 'AEL spec and device scripts'
+classified scripts/ael.sh scripts/android-interruption.py \
+    | expect "$none" 'AEL and device scripts'
+
+for file in .ael/system.k .ael/ael.pins spec/README.md spec/schemas/tck-wire.schema.json tck/runner.py; do
+    classified "$file" | expect "$(flags tck=true)" "$file"
+done
+
+classified player-core/Cargo.toml player-core/src/lib.rs player-core/src/bin/tck_sut.rs \
+    | expect "$(flags native=true tck=true)" 'player core and headless SUT'
 
 classified funkot-core.commit \
-    | expect "$(flags frontend=true native=true cycle_reference=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'core commit pin'
+    | expect "$(flags frontend=true native=true tck=true cycle_reference=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true)" 'core commit pin'
 
 classified verification/check.py verification/playlist_progress.rs \
     | expect "$(flags proof_kani=true)" 'kani harness'
@@ -202,21 +210,21 @@ commit src/App.svelte first
 topic | expect "$frontend_only" 'frontend topic'
 commit src-tauri/src/mix_duration.rs changed
 commit src/App.svelte second
-topic | expect "$(flags frontend=true native=true proof_output_guard=true)" 'a later frontend push keeps the topic native'
+topic | expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'a later frontend push keeps the topic native'
 
 before=$(git -C "$repo" rev-parse HEAD)
 commit docs/note.md note
 resolved GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main BEFORE="$before" | expect "$none" 'main push range'
-resolved GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main BEFORE="$main" | expect "$(flags frontend=true native=true proof_output_guard=true)" 'main push of a merged topic'
+resolved GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main BEFORE="$main" | expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'main push of a merged topic'
 resolved GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
     BEFORE=0000000000000000000000000000000000000000 | expect "$everything" 'main push without a previous commit'
 resolved GITHUB_EVENT_NAME=push GITHUB_REF=refs/tags/v1.0.0 | expect "$everything" 'tag push'
-resolved GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main | expect "$(flags frontend=true native=true proof_output_guard=true)" 'pull request'
+resolved GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main | expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'pull request'
 resolved GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=absent | expect "$everything" 'pull request without its base'
 resolved GITHUB_EVENT_NAME=workflow_dispatch | expect "$everything" 'other event'
 
 out="$tmp/output"
 (cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/topic "$scope" >/dev/null 2>&1)
-expect "$(flags frontend=true native=true proof_output_guard=true)" 'step output' < "$out"
+expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'step output' < "$out"
 
 echo "ci-change-scope tests: OK"

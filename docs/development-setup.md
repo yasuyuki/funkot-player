@@ -272,7 +272,7 @@ derived packet timestamps and unchanged callback rows.
 
 ## AEL spec
 
-`.ael/` holds design decisions and contracts in [AEL](https://ael.sh/), bound to the code and tests that carry them. It covers the current-track API, manual tags, idle suspension and the control size. The script runs a pinned release on Linux and Windows x86_64:
+`.ael/` holds design decisions and contracts in [AEL](https://ael.sh/), bound to the code and tests that carry them. It covers the current-track API, manual tags, idle suspension, the control size and [the contracts that every implementation of the player keeps](../spec/README.md). The script runs a pinned release on Linux and Windows x86_64:
 
 ```sh
 ./scripts/ael.sh check --strict

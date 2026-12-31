@@ -52,6 +52,31 @@ jobs:
             printf '%s\n' "$SCOPE_OUTPUTS" | jq -r 'to_entries[] | select(.value == "true" or .value == "false") | "| `\(.key)` | \(if .value == "true" then "run" else "skipped by change scope" end) |"'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  tck-self-sensitivity:
+    name: TCK self-sensitivity and headless SUT
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        uses: ./.github/actions/change-scope
+      - name: Check the harness and its sensitivity to faults
+        if: steps.scope.outputs.tck == 'true'
+        run: |
+          python3 -m unittest discover -s tck -p "test_*.py" -v
+          python3 tck/runner.py --self-check
+      - name: Test the player core and run the isolated SUT
+        if: steps.scope.outputs.tck == 'true'
+        run: |
+          rustup toolchain install "${{ steps.scope.outputs.rust }}" --profile minimal
+          cargo test --locked --manifest-path player-core/Cargo.toml
+          cargo build --locked --manifest-path player-core/Cargo.toml --bin funkot-player-tck-sut
+          python3 tck/runner.py --sut "./player-core/target/debug/funkot-player-tck-sut" --xfail tck/xfail.json --repo-root .
+
   source-switch-model:
     name: Source switch model (${{ matrix.active }})
     runs-on: ubuntu-latest

@@ -48,7 +48,7 @@ function rustPackages(temp) {
   const packages = new Map();
   for (const license of JSON.parse(readFileSync(file, "utf8")).licenses) {
     for (const { crate } of license.used_by) {
-      if (crate.name === "funkot-player" || crate.name === "funkot-shell") continue;
+      if (["funkot-player", "funkot-player-core", "funkot-shell"].includes(crate.name)) continue;
       const own = crate.name === "funkot-core";
       const entry = packages.get(crate.id) ?? {
         name: crate.name, version: crate.version, licenses: new Set(), texts: [],

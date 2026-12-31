@@ -1,0 +1,26 @@
+# 04 プラットフォーム、リリース、UI
+
+## 規範
+
+本文は [`.ael/contracts/platform.k`](../.ael/contracts/platform.k) にある。
+
+| ID | 名前 |
+|---|---|
+| FP-PLAT-001 | 薄い殻 |
+| FP-PLAT-002 | リリース不変条件 |
+| FP-PLAT-003 | 適合試験の駆動口 |
+
+FP-PLAT-002 の項目は [`check-release-invariants.sh`](../scripts/check-release-invariants.sh) が定める。
+FP-PLAT-003 の形式は [`tck-wire.schema.json`](schemas/tck-wire.schema.json) が定める。
+
+### 語彙の対応
+
+| 用語 | 識別子 |
+|---|---|
+| 適合試験を受ける実装 | SUT |
+| 対応する仕様エディション | `spec_edition` |
+| 対応する機能の組 | `capabilities` |
+
+## 参考
+
+UI 機能の完全な契約は計画中である。現在の判断は [`docs/ui-design.md`](../docs/ui-design.md) と `.ael/` にある。

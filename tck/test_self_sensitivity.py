@@ -1,0 +1,169 @@
+"""The TCK accepts a conforming SUT and rejects every deliberately broken one."""
+
+import contextlib
+import io
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import runner
+
+FAKE_SUT = Path(__file__).with_name("fake_sut.py")
+ENTRY = {
+    "req_id": "FP-PLAT-003",
+    "test_id": "wire.unsupported_version",
+    "issue": 1,
+    "removal_condition": "the SUT refuses an unsupported version",
+    "reason": "self-check",
+}
+
+
+def command_line(*arguments):
+    quote = (lambda text: f'"{text}"') if os.name == "nt" else shlex.quote
+    return " ".join(quote(str(argument)) for argument in arguments)
+
+
+class SelfSensitivityTest(unittest.TestCase):
+    def setUp(self):
+        # The space proves that --sut keeps a quoted path together.
+        directory = tempfile.TemporaryDirectory(prefix="tck self check ")
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.checkout = self.directory / "checkout"
+        self.checkout.mkdir()
+        self.git("init", "-q")
+        with open(self.checkout / ".git" / "config", "a", encoding="utf-8") as config:
+            config.write(
+                "[user]\nname = TCK self-check\nemail = tck@example.invalid\n"
+                "[commit]\ngpgsign = false\n[core]\nhooksPath = no-hooks\n"
+            )
+        (self.checkout / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+        for name in ("tracked.txt", "dirty.txt"):
+            (self.checkout / name).write_text("committed\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        # A run is legitimate in a checkout with edits; only further changes are not.
+        (self.checkout / "dirty.txt").write_text("edited before the run\n", encoding="utf-8")
+
+    def git(self, *arguments):
+        subprocess.run(
+            ["git", "-C", str(self.checkout), *arguments],
+            check=True, capture_output=True, stdin=subprocess.DEVNULL,
+        )
+
+    def run_command(self, command, entries=(), timeout=30):
+        ledger = self.directory / "xfail.json"
+        ledger.write_text(json.dumps({"entries": list(entries)}), encoding="utf-8")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            status = runner.main([
+                "--sut", command, "--xfail", str(ledger),
+                "--repo-root", str(self.checkout), "--timeout", str(timeout),
+            ])
+        return status, output.getvalue()
+
+    def run_fake(self, fault, *arguments, **options):
+        command = command_line(sys.executable, "-B", FAKE_SUT, fault, *arguments)
+        return self.run_command(command, **options)
+
+    def assert_rejected(self, fault, *expected, arguments=(), **options):
+        with self.subTest(fault=fault):
+            status, output = self.run_fake(fault, *arguments, **options)
+            self.assertEqual(status, 1, output)
+            for text in expected:
+                self.assertIn(text, output)
+
+    def test_conforming_sut_passes(self):
+        for behavior in ("none", "sends_event"):
+            with self.subTest(behavior=behavior):
+                status, output = self.run_fake(behavior)
+                self.assertEqual(status, 0, output)
+                self.assertEqual(output.count("PASS "), len(runner.CASES), output)
+
+    def test_broken_handshake_fails(self):
+        self.assert_rejected("wrong_wire_version", "FAIL wire.handshake", "invalid message")
+        self.assert_rejected("boolean_wire_version", "FAIL wire.handshake", "invalid message")
+        self.assert_rejected("wrong_edition", "FAIL wire.handshake", "spec_edition is 2.0.0")
+        self.assert_rejected("undeclared_handshake", "FAIL wire.handshake", "invalid message")
+        self.assert_rejected("wrong_id", "FAIL wire.handshake", "has id 'another'")
+        self.assert_rejected("undocumented_member", "FAIL wire.handshake", "invalid message")
+
+    def test_unsupported_version_must_be_refused(self):
+        self.assert_rejected("accepts_any_version", "FAIL wire.unsupported_version")
+        self.assert_rejected("wrong_error_code", "FAIL wire.unsupported_version", "invalid_request")
+
+    def test_malformed_output_fails(self):
+        self.assert_rejected("malformed_json", "FAIL wire.handshake", "invalid message")
+        self.assert_rejected("logs_to_stdout", "FAIL wire.handshake", "invalid message")
+
+    def test_crash_and_silence_fail(self):
+        self.assert_rejected("crashes", "FAIL wire.handshake", "fake crash report")
+        self.assert_rejected("never_answers", "FAIL wire.handshake", "no answer in 1 s", timeout=1)
+
+    def test_unclean_shutdown_fails(self):
+        self.assert_rejected("talks_after_shutdown", "FAIL wire.shutdown", "output after shutdown")
+        self.assert_rejected("wrong_exit_status", "FAIL wire.shutdown", "exit status 3")
+        self.assert_rejected("ignores_shutdown", "FAIL wire.shutdown", timeout=3)
+
+    def test_each_run_gets_a_new_directory_and_removes_it(self):
+        record = self.directory / "workdirs.txt"
+        status, output = self.run_fake("records_workdir", record)
+        self.assertEqual(status, 0, output)
+        workdirs = record.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(set(workdirs)), len(runner.CASES))
+        for workdir in workdirs:
+            self.assertFalse(Path(workdir).exists(), workdir)
+
+    def test_checkout_change_fails(self):
+        for fault in ("adds_file", "adds_ignored_file", "changes_file", "changes_dirty_file",
+                      "stages_file", "commits_file"):
+            self.assert_rejected(fault, "NOT ISOLATED", arguments=[self.checkout])
+
+    def test_xfail_does_not_cover_a_checkout_change(self):
+        entries = [{**ENTRY, "test_id": case.test_id} for case in runner.CASES]
+        self.assert_rejected(
+            "changes_file", "NOT ISOLATED", arguments=[self.checkout], entries=entries
+        )
+
+    def test_listed_failure_is_expected(self):
+        status, output = self.run_fake("accepts_any_version", entries=[ENTRY])
+        self.assertEqual(status, 0, output)
+        self.assertIn("XFAIL wire.unsupported_version", output)
+
+    def test_listed_failure_covers_no_other_test(self):
+        self.assert_rejected("wrong_edition", "FAIL wire.handshake", entries=[ENTRY])
+
+    def test_xpass_fails(self):
+        self.assert_rejected("none", "XPASS wire.unsupported_version", entries=[ENTRY])
+
+    def test_invalid_ledger_stops_the_run(self):
+        invalid = {
+            "no requirement ID": [{k: v for k, v in ENTRY.items() if k != "req_id"}],
+            "malformed requirement ID": [{**ENTRY, "req_id": "PLAT-3"}],
+            "requirement of another test": [{**ENTRY, "req_id": "FP-PLAT-001"}],
+            "no Issue": [{k: v for k, v in ENTRY.items() if k != "issue"}],
+            "blank removal condition": [{**ENTRY, "removal_condition": " "}],
+            "unknown test": [{**ENTRY, "test_id": "wire.unknown"}],
+            "repeated test": [ENTRY, ENTRY],
+        }
+        for problem, entries in invalid.items():
+            with self.subTest(problem=problem):
+                status, output = self.run_fake("none", entries=entries)
+                self.assertEqual(status, 2, output)
+
+    def test_missing_program_stops_the_run(self):
+        entries = [{**ENTRY, "test_id": case.test_id} for case in runner.CASES]
+        missing = self.directory / "no-such-program"
+        status, output = self.run_command(command_line(missing), entries=entries)
+        self.assertEqual(status, 2, output)
+
+
+if __name__ == "__main__":
+    unittest.main()

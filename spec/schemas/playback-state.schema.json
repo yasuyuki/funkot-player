@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/playback-state.schema.json",
+  "title": "playback-state.json, schema version 1",
+  "description": "The files that the player reads as its playback state. An omitted optional member has the default given here, and unknown members are ignored. The reader also applies rules that this schema cannot express: item, playlist and entry IDs are unique, playlist names are unique, every playlist has a run and every run a playlist, active_id and a playlist current name existing records, and one item ID always means one path and origin.",
+  "type": "object",
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "$ref": "#/$defs/u64" },
+    "queue": {
+      "description": "再生待ち",
+      "type": "array",
+      "items": { "$ref": "#/$defs/queue_item" }
+    },
+    "session": {
+      "description": "Items that are reserved or playing, and whether playback is paused.",
+      "type": "object",
+      "properties": {
+        "in_flight": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/queue_item" },
+          "default": []
+        },
+        "paused": { "type": "boolean", "default": false }
+      }
+    },
+    "catalog": { "$ref": "#/$defs/catalog" },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "music_dir": { "type": ["string", "null"], "default": null },
+        "allow_non_funkot": { "type": "boolean", "default": true },
+        "labeling_mode": { "type": "boolean", "default": false },
+        "arrivals_baseline_done": { "type": "boolean", "default": false },
+        "locale": { "type": ["string", "null"], "default": null }
+      }
+    }
+  },
+  "required": ["schema_version", "revision", "queue", "session", "catalog", "settings"],
+  "$defs": {
+    "u64": { "type": "integer", "minimum": 0, "maximum": 18446744073709551615 },
+    "queue_item": {
+      "description": "項目: one occurrence of a song.",
+      "type": "object",
+      "properties": {
+        "entry_id": { "type": "string", "pattern": "\\S" },
+        "path": { "type": "string" },
+        "origin": { "$ref": "#/$defs/queue_origin" }
+      },
+      "required": ["entry_id", "path", "origin"]
+    },
+    "queue_origin": {
+      "description": "手動選曲 or 自動選曲",
+      "enum": ["manual", "automatic"]
+    },
+    "track_ref": {
+      "type": "object",
+      "properties": {
+        "content_hash": { "type": "string" },
+        "preferred_path": { "type": "string" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" }
+      },
+      "required": ["content_hash", "preferred_path", "title", "artist"]
+    },
+    "hashed_track_ref": {
+      "$ref": "#/$defs/track_ref",
+      "properties": { "content_hash": { "type": "string", "minLength": 1 } }
+    },
+    "catalog": {
+      "description": "Playlists, the progress of each, and the playback source.",
+      "type": "object",
+      "properties": {
+        "schema_version": { "const": 1 },
+        "revision": { "$ref": "#/$defs/u64" },
+        "generation": { "$ref": "#/$defs/u64" },
+        "next_id": { "$ref": "#/$defs/u64" },
+        "active_id": {
+          "description": "The playlist that is the playback source, or null for 再生待ち.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "definitions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/playlist" },
+          "default": []
+        },
+        "runs": {
+          "description": "Progress by playlist ID.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/run" },
+          "default": {}
+        },
+        "current": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/normal_current" },
+            { "$ref": "#/$defs/playlist_current" }
+          ],
+          "default": null
+        },
+        "normal": {
+          "description": "The 再生待ち to return to after a playlist.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/normal_resume" }],
+          "default": null
+        }
+      },
+      "required": ["schema_version", "revision", "generation", "next_id"]
+    },
+    "playlist": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "pattern": "\\S" },
+        "revision": { "$ref": "#/$defs/u64" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "entry_id": { "type": "string" },
+              "track": { "$ref": "#/$defs/hashed_track_ref" }
+            },
+            "required": ["entry_id", "track"]
+          }
+        }
+      },
+      "required": ["id", "name", "revision", "entries"]
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "run_id": { "$ref": "#/$defs/u64" },
+        "consumed": {
+          "description": "Entry IDs that this run has played.",
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "failures": {
+          "description": "Reason by entry ID.",
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {}
+        }
+      },
+      "required": ["run_id"]
+    },
+    "normal_current": {
+      "description": "現在の項目 when it came from 再生待ち.",
+      "type": "object",
+      "properties": {
+        "playlist_id": { "type": "null" },
+        "run_id": { "$ref": "#/$defs/u64" },
+        "entry_id": { "type": "null" },
+        "track_ref": { "$ref": "#/$defs/track_ref" },
+        "origin": { "const": "normal" },
+        "queue_origin": { "$ref": "#/$defs/queue_origin" },
+        "queue_item": { "$ref": "#/$defs/queue_item" }
+      },
+      "required": ["run_id", "track_ref", "origin", "queue_origin", "queue_item"]
+    },
+    "playlist_current": {
+      "description": "現在の項目 when it came from a playlist.",
+      "type": "object",
+      "properties": {
+        "playlist_id": { "type": "string" },
+        "run_id": { "$ref": "#/$defs/u64" },
+        "entry_id": { "type": "string" },
+        "track_ref": { "$ref": "#/$defs/hashed_track_ref" },
+        "origin": { "const": "playlist" },
+        "queue_origin": { "type": "null" },
+        "queue_item": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/queue_item" }]
+        }
+      },
+      "required": ["playlist_id", "run_id", "entry_id", "track_ref", "origin"]
+    },
+    "normal_resume": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/queue_item" }
+        },
+        "folder_pos": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/u64" }]
+        }
+      },
+      "required": ["items"]
+    }
+  }
+}

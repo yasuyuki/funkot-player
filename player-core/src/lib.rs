@@ -1,0 +1,101 @@
+//! Player logic shared by the application and the headless TCK.
+
+pub mod ports {
+    pub mod driving {
+        pub mod transport {}
+        pub mod source_order {}
+        pub mod library {}
+        pub mod observation {}
+    }
+
+    pub mod driven {
+        pub mod audio_out {}
+        pub mod time {}
+        pub mod media_files {}
+        pub mod persistence {}
+        pub mod core_engine {}
+        pub mod core_media {}
+        pub mod execution {}
+        pub mod media_session {}
+    }
+}
+
+pub mod wire {
+    use serde::{Deserialize, Serialize};
+    use serde_json::{Map, Value};
+
+    pub const WIRE_VERSION: u64 = 1;
+    pub const SPEC_EDITION: &str = "1.0.0";
+
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub enum Request {
+        Req(Operation),
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    pub enum Operation {
+        Handshake(HandshakeRequest),
+        Shutdown(ShutdownRequest),
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct HandshakeRequest {
+        pub id: String,
+        pub wire_version: u64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ShutdownRequest {
+        pub id: String,
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(tag = "type", rename = "res")]
+    pub struct HandshakeResponse {
+        pub id: String,
+        pub ok: bool,
+        pub wire_version: u64,
+        pub spec_edition: &'static str,
+        pub sut_name: &'static str,
+        pub capabilities: &'static [&'static str],
+    }
+
+    #[derive(Debug, Serialize)]
+    #[serde(tag = "type", rename = "res")]
+    pub struct ShutdownResponse {
+        pub id: String,
+        pub ok: bool,
+    }
+
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TraceEnvelope {
+        pub v: u64,
+        pub seq: u64,
+        pub run_id: String,
+        pub actor: String,
+        pub ev: String,
+        pub op: String,
+        pub data: Map<String, Value>,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wire::*;
+    use serde_json::json;
+
+    #[test]
+    fn trace_preserves_the_envelope_and_event_data() {
+        let event = json!({
+            "v": WIRE_VERSION, "seq": 1, "run_id": "run-1", "actor": "control",
+            "ev": "accepted", "op": "play", "data": {"source": "app"}
+        });
+        let trace: TraceEnvelope = serde_json::from_value(event.clone()).unwrap();
+        assert_eq!(serde_json::to_value(trace).unwrap(), event);
+    }
+}

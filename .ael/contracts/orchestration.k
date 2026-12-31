@@ -1,0 +1,103 @@
+import ael.impl
+import ael.ref
+import ext
+
+ext.PermanentRequirement("FP-ORCH-001") {
+    title = "Playback state and phase"
+    statement = "User intent, sound supply, output state and audition state are separate, and the visible phase is derived from them."
+    description = """The user's intent is to play, paused by the user, paused by an interruption, or ended.
+The output is running, dormant, reopening or lost.
+The phase is idle, starting, playing, paused, stalled, failed or disconnected.
+A dormant output saves power. It never appears as a state of its own to the user."""
+}
+
+ext.PermanentRequirement("FP-ORCH-002") {
+    title = "Ordered observation"
+    statement = "An observer receives one consistent snapshot, then every meaningful event in the order in which it happened."
+    description = "Position updates may be merged. No snapshot combines values from two different moments."
+}
+
+ext.PermanentRequirement("FP-ORCH-003") {
+    title = "Event loss"
+    statement = "When events overflow, the observer learns that some are missing and the player state stays consistent."
+}
+
+ext.PermanentRequirement("FP-ORCH-004") {
+    title = "Play and pause"
+    statement = "Play, pause, resume and toggle name their origin, and an accepted command that changes nothing still produces an event."
+    description = "The origin is the app, the operating system's media session or the notification."
+}
+
+ext.PermanentRequirement("FP-ORCH-005") {
+    title = "Manual Next"
+    statement = "A manual Next request reports whether it was accepted, ignored, waiting, sent or discarded, and applies at most once."
+    description = """While playback is paused, the player switches to the next item at once and stays paused.
+While the output is lost, failed or not started, the request is discarded and the result says so."""
+}
+
+ext.PermanentRequirement("FP-ORCH-006") {
+    title = "Isolated audition"
+    statement = "A transition audition leaves the main playback order, position and play counts as they were."
+    description = "Main rendering and its events stop during an audition. An audition may also start before any main playback."
+}
+
+ext.PermanentRequirement("FP-ORCH-007") {
+    title = "Return from audition"
+    statement = "Returning from an audition to normal playback starts playing, even if playback was paused before the audition."
+}
+
+ext.PermanentRequirement("FP-ORCH-008") {
+    title = "Playback source switch"
+    statement = "A source switch is saved before it is published, applies at most once, and changes nothing when it fails."
+    description = "A track prepared for the previous source never starts after the switch."
+}
+
+ext.PermanentRequirement("FP-ORCH-009") {
+    title = "Reservation and start"
+    statement = "Taking an item from the supply queue only reserves it, and the item counts as played once its playback starts."
+    description = "After a crash between the two, the item is still unplayed."
+}
+
+ext.PermanentRequirement("FP-ORCH-010") {
+    title = "Resume after an interruption"
+    statement = "Only a pause caused by an interruption resumes by itself, and only while no later event has cancelled that resumption."
+    description = """The user's play or pause, removal of the output device and loss of the operating system's observation each cancel it.
+A manual Next request keeps it. No fixed time limit applies."""
+}
+
+ext.PermanentRequirement("FP-ORCH-011") {
+    title = "Interruption during audition"
+    statement = "An interruption or a removed output device also stops an audition, and playback stays paused afterwards."
+}
+
+ext.PermanentRequirement("FP-ORCH-012") {
+    title = "Output recovery"
+    statement = "The player distinguishes reopening the output from losing it, and shows a lost output only after reopening fails."
+    description = """An error from a dormant output starts recovery at once, before the user next presses play.
+If the first open fails, playback has failed. On Windows, a lost device is replaced by the default device.
+On Android, removing the output device pauses playback."""
+}
+
+ext.PermanentRequirement("FP-ORCH-013") {
+    title = "Library scan"
+    statement = "A scan reports unreadable folders and files separately from an empty library, and never fixes the first baseline from a failed read."
+}
+
+ext.PermanentRequirement("FP-ORCH-014") {
+    title = "Edits during a scan"
+    statement = "A saved correction or label is never replaced by the result of a scan or analysis that began before it."
+    description = "This holds for a label on one song, a label on a folder and a corrected bar count."
+}
+
+ext.PermanentRequirement("FP-ORCH-015") {
+    title = "Analysis outcome"
+    statement = "Every song ends up analyzed or visibly failed, and each new scan retries a failed song once."
+}
+
+orchestration_gaps = [impl.Bind(ref.requirement(r)) {
+    unverified = [impl.Gap {reason = "The TCK has no playback, audition or library commands, so it cannot detect a violation."}]
+} for r in [
+    "FP-ORCH-001", "FP-ORCH-002", "FP-ORCH-003", "FP-ORCH-004", "FP-ORCH-005"
+    "FP-ORCH-006", "FP-ORCH-007", "FP-ORCH-008", "FP-ORCH-009", "FP-ORCH-010"
+    "FP-ORCH-011", "FP-ORCH-012", "FP-ORCH-013", "FP-ORCH-014", "FP-ORCH-015"
+]]
