@@ -18,8 +18,67 @@
     "req": {
       "oneOf": [
         { "$ref": "#/$defs/handshake_req" },
+        { "$ref": "#/$defs/seal_req" },
+        { "$ref": "#/$defs/pull_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
+    },
+    "samples": {
+      "description": "IEEE-754 binary32 bit patterns as unsigned integers, including NaN and infinity.",
+      "type": "array",
+      "items": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+    },
+    "seal_req": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "req" },
+        "id": { "$ref": "#/$defs/id" },
+        "op": { "const": "seal" },
+        "samples": { "$ref": "#/$defs/samples" }
+      },
+      "required": ["type", "id", "op", "samples"],
+      "additionalProperties": false
+    },
+    "pull_req": {
+      "description": "A fresh stream of interleaved stereo pairs, pulled in blocks of frames with a final short block. lock_miss holds the render lock across every pull. An odd sample count is invalid.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "req" },
+        "id": { "$ref": "#/$defs/id" },
+        "op": { "const": "pull" },
+        "sample_rate": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "frames": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "lock_miss": { "type": "boolean" },
+        "paused": { "type": "boolean" },
+        "samples": { "$ref": "#/$defs/samples" }
+      },
+      "required": ["type", "id", "op", "sample_rate", "frames", "lock_miss", "paused", "samples"],
+      "additionalProperties": false
+    },
+    "seal_ok": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": true },
+        "samples": { "$ref": "#/$defs/samples" }
+      },
+      "required": ["type", "id", "ok", "samples"],
+      "additionalProperties": false
+    },
+    "pull_ok": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "res" },
+        "id": { "$ref": "#/$defs/id" },
+        "ok": { "const": true },
+        "samples": { "$ref": "#/$defs/samples" },
+        "render_lock_misses": { "type": "integer", "minimum": 0 },
+        "render_lock_missed_frames": { "type": "integer", "minimum": 0 },
+        "events_dropped": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["type", "id", "ok", "samples", "render_lock_misses", "render_lock_missed_frames", "events_dropped"],
+      "additionalProperties": false
     },
     "handshake_req": {
       "description": "The first req of every SUT process.",
@@ -48,6 +107,8 @@
       "oneOf": [
         { "$ref": "#/$defs/handshake_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
+        { "$ref": "#/$defs/seal_ok" },
+        { "$ref": "#/$defs/pull_ok" },
         { "$ref": "#/$defs/unsupported_version_res" },
         { "$ref": "#/$defs/invalid_request_res" }
       ]

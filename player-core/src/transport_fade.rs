@@ -1,11 +1,11 @@
-pub(super) struct TransportFade {
+pub struct TransportFade {
     level: usize,
     full: usize,
     muted: bool,
 }
 
 impl TransportFade {
-    pub(super) fn new(sample_rate: u32) -> Self {
+    pub fn new(sample_rate: u32) -> Self {
         let frames = (f64::from(sample_rate) * 0.010).round().max(2.0) as usize;
         let full = frames - 1;
         Self {
@@ -15,18 +15,16 @@ impl TransportFade {
         }
     }
 
-    pub(super) fn is_silent(&self) -> bool {
+    pub fn is_silent(&self) -> bool {
         self.muted
     }
 
-    // The desktop callback uses this. The diagnostic example shares only the rendering path.
-    #[allow(dead_code)]
-    pub(super) fn silence(&mut self) {
+    pub fn silence(&mut self) {
         self.level = 0;
         self.muted = true;
     }
 
-    pub(super) fn render(
+    pub fn render(
         &mut self,
         out: &mut [f32],
         paused: bool,

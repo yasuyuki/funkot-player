@@ -9,8 +9,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-#[path = "../src/transport_fade.rs"]
-mod transport_fade;
+use funkot_player_core::transport_fade;
 
 const CORE_MARKER: &str = concat!(
     "FUNKOT_CYCLE_CORE_REVISION:",
@@ -384,7 +383,7 @@ fn run_args(args: &[PathBuf]) -> Result<(), String> {
     }
     let result = json!({ "schema": 1, "runtime": { "core_revision": env!("FUNKOT_CORE_GIT"), "marker": std::hint::black_box(CORE_MARKER) },
         "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))),
-        "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
+        "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../../player-core/src/transport_fade.rs"))),
         "core_source_sha256": hex(&Sha256::digest(include_bytes!("../../../funkot-autodj-for-ui/funkot-core/src/engine.rs"))),
         "executable_sha256": hash(&std::env::current_exe().map_err(|e| e.to_string())?)?,
         "startup_model": "first_live_engine_v1", "historical_candidate": false, "input_manifest": { "path": args[0], "sha256": hash(&args[0])? },
@@ -582,7 +581,7 @@ fn compose(args: &[PathBuf]) -> Result<(), String> {
         return Err("cycle source changed while rendering".into());
     }
     let result = json!({ "schema": 1, "startup_model": "first_live_engine_v1", "historical_candidate": false, "runtime": { "core_revision": env!("FUNKOT_CORE_GIT") }, "engine_start_frame": 0, "engine_end_frame": engine.render_frame(),
-        "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))), "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../src/transport_fade.rs"))),
+        "driver_source_sha256": hex(&Sha256::digest(include_bytes!("diagnostic_cycle_reference.rs"))), "transport_source_sha256": hex(&Sha256::digest(include_bytes!("../../player-core/src/transport_fade.rs"))),
         "reference_sha256": hash(&args[0])?, "callbacks_sha256": hash(&args[2])?, "trace_sha256": hash(&args[3])?, "output": { "file": wave, "sha256": hash(&wave)?, "frames": output.len() / 2 }, "spans": spans, "sources": sources,
         "first_live": { "preparation": preparation, "upgrade": upgrade, "schedule": schedule }, "actual_first_live": actual,
         "preview_wait_frames": engine.render_diagnostics().preview_wait_frames, "outcome": null });

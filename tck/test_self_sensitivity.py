@@ -87,6 +87,12 @@ class SelfSensitivityTest(unittest.TestCase):
                 self.assertEqual(status, 0, output)
                 self.assertEqual(output.count("PASS "), len(runner.CASES), output)
 
+    def test_broken_audio_fails(self):
+        self.assert_rejected("no_seal", "FAIL audio.seal")
+        self.assert_rejected("reset_fade", "FAIL audio.render")
+        self.assert_rejected("lost_miss", "FAIL audio.early_return")
+        self.assert_rejected("unsafe_return", "FAIL audio.early_return")
+
     def test_broken_handshake_fails(self):
         self.assert_rejected("wrong_wire_version", "FAIL wire.handshake", "invalid message")
         self.assert_rejected("boolean_wire_version", "FAIL wire.handshake", "invalid message")
@@ -127,7 +133,7 @@ class SelfSensitivityTest(unittest.TestCase):
             self.assert_rejected(fault, "NOT ISOLATED", arguments=[self.checkout])
 
     def test_xfail_does_not_cover_a_checkout_change(self):
-        entries = [{**ENTRY, "test_id": case.test_id} for case in runner.CASES]
+        entries = [{**ENTRY, "test_id": case.test_id, "req_id": case.req_id} for case in runner.CASES]
         self.assert_rejected(
             "changes_file", "NOT ISOLATED", arguments=[self.checkout], entries=entries
         )
@@ -159,7 +165,7 @@ class SelfSensitivityTest(unittest.TestCase):
                 self.assertEqual(status, 2, output)
 
     def test_missing_program_stops_the_run(self):
-        entries = [{**ENTRY, "test_id": case.test_id} for case in runner.CASES]
+        entries = [{**ENTRY, "test_id": case.test_id, "req_id": case.req_id} for case in runner.CASES]
         missing = self.directory / "no-such-program"
         status, output = self.run_command(command_line(missing), entries=entries)
         self.assertEqual(status, 2, output)

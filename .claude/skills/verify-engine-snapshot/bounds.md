@@ -29,17 +29,17 @@ These concrete indexes stand for absent, one stored index, and a different store
 
 ## Single writer
 
-Production `publish` runs while the render mutex is held. Callers at the sync commit:
+Production `publish` runs while the render mutex is held. Current callers:
 
 - `Playback::publish_engine_observation` and `resume_finished_engine` in `src-tauri/src/lib.rs`
-- the main-engine publish in `open_output_stream`, after `render.try_lock`, and only when this buffer is not auditioning
+- the main-engine publish in `RenderStep::pull` in `player-core/src/render_step.rs`, after `render.try_lock`, and only when this buffer is not auditioning
 - `publish_engine_observation` in `src-tauri/src/playlist_service.rs` on the save-failure and stale-token paths, each after `playback.render.lock`
 - `commit_future_update_on` in `src-tauri/src/lib.rs`, the source-replacement commit for both `playlist_service.rs` callers, after `playback.render.lock`
 - `Playback::publish_paused_engine` in `src-tauri/src/lib.rs`, from `switch_while_paused` with the guard `dispatch_manual_next` holds, and from `refresh_next_while_paused` after `playback.render.try_lock`
 
 A new caller that publishes without that mutex makes this proof blocked. Two overlapping writers are outside the model.
 
-`WRITER_COUNTS` in `verification/engine_snapshot/check.py` is the executable record of every `publish_engine_observation(` and `observation.publish(` under `src-tauri`. The production callers above are in that set. So are the tests in `engine_observation.rs` and `playlist_service/tests.rs`. Those tests are not production writers. A different file or a different count fails the official script. That failure is not a completed mutex review and is not a passing proof. Update the count only after re-reading each call. The count does not notice a deleted lock that leaves the call in place. `--applies` selects that edit when it falls in the 200 lines above the publish. The farthest production lock found at the sync commit is the audio callback, 86 lines above its publish. A lock farther than 200 lines above its publish is outside that selection.
+`WRITER_COUNTS` in `verification/engine_snapshot/check.py` is the executable record of every `publish_engine_observation(` and `observation.publish(` under `src-tauri` and `player-core`. The production callers above are in that set. So are the tests in `engine_observation.rs` and `playlist_service/tests.rs`. Those tests are not production writers. A different file or a different count fails the official script. That failure is not a completed mutex review and is not a passing proof. Update the count only after re-reading each call. The count does not notice a deleted lock that leaves the call in place. `--applies` selects that edit when it falls in the 200 lines above the publish. The farthest production lock found at the sync commit is the audio callback, 86 lines above its publish. A lock farther than 200 lines above its publish is outside that selection.
 
 ## Writer review for crash recovery
 

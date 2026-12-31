@@ -16,7 +16,8 @@ import check_source_switch as shared
 SPEC = "verification/transport_phase/TransportPhase.tla"
 CONFIG = "verification/transport_phase/TransportPhase.cfg"
 SOURCE = "src-tauri/src/lib.rs"
-PLAYER_SOURCES = (SOURCE, SPEC, CONFIG, "verification/check_transport_phase.py")
+RENDER = "player-core/src/render_step.rs"
+PLAYER_SOURCES = (SOURCE, RENDER, SPEC, CONFIG, "verification/check_transport_phase.py")
 
 # Rules the code at the sync commit breaks. Each must still break; every
 # other rule must hold.
@@ -36,13 +37,13 @@ VARIANTS = (
 # the model accounts for it.
 PHASE_WRITERS = {
     "record_pause_change": 1,
-    "open_output_stream": 2,
+    "pull_output": 2,
     "audio_thread": 8,
     "start_impl": 2,
 }
 SOURCE_REFERENCE_COUNT = 37
 SOURCE_REFERENCE = re.compile(
-    r"\\\*\s+lib\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
+    r"\\\*\s+(?P<file>lib|render_step)\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
 # Any atomic method other than load counts as a write.
 PHASE_WRITE = re.compile(r"\bset_phase\(|\bPHASE\s*\.\s*(?!load\b)\w+\(")
@@ -92,18 +93,21 @@ def function_bodies(text):
 
 
 def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
-    bodies = function_bodies((tree / SOURCE).read_text())
+    sources = {"lib": function_bodies((tree / SOURCE).read_text())}
     references = 0
     for line_number, line in enumerate((tree / SPEC).read_text().splitlines(), start=1):
-        if "\\* lib.rs" not in line:
+        if "\\* lib.rs" not in line and "\\* render_step.rs" not in line:
             continue
         match = SOURCE_REFERENCE.search(line)
         location = f"TransportPhase.tla:{line_number}"
         if match is None:
-            raise RuntimeError(f"source reference {location} must read 'lib.rs:<fn> | <fragment>'")
+            raise RuntimeError(f"source reference {location} must read '<file>.rs:<fn> | <fragment>'")
+        if match["file"] not in sources:
+            sources["render_step"] = function_bodies((tree / RENDER).read_text())
+        bodies = sources[match["file"]]
         function, fragment = match["function"], match["fragment"]
         if function not in bodies:
-            raise RuntimeError(f"source reference {location} names fn {function}, which lib.rs no longer defines")
+            raise RuntimeError(f"source reference {location} names fn {function}, which the source no longer defines")
         if not any(layout_free(fragment) in layout_free(body) for body in bodies[function]):
             raise RuntimeError(
                 f"source reference {location} expects fn {function} to contain {fragment!r}"

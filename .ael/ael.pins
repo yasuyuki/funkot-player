@@ -3,7 +3,56 @@
     "requirement.FP-AUD-001": {
       "verifier_files": {
         "verification/output_guard/check.py": {
-          "content_hash": "7295c4b5db2879267c85f81f9e45437726a6fce533f8bb8993c697428e486e42"
+          "content_hash": "cded3f022d07047bf6f3f889f01fbcb5fd45a15af305aa333f06eb93eede11b5"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_seal_bits": {
+          "file": "tck/conformance.py",
+          "signature_hash": "65c751b0eb2e1d6aeaf6bec3643401b8ad16124b679486910b9cbdf847cb6428",
+          "body_hash": "8308b48852aad97bea2eada02d2056b6bdddaefe6dc0a71a1707000940e1030d"
+        }
+      }
+    },
+    "requirement.FP-AUD-002": {
+      "verifier_files": {
+        "tck/audio.json": {
+          "content_hash": "90f209441272325c04ab74a16d96cce08566060a75270be699ad5213dd379bee"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_render_envelopes": {
+          "file": "tck/conformance.py",
+          "signature_hash": "b4321c87d33961254ee606c8f4b3199d663000d86b2e248ed32fd7bd59741568",
+          "body_hash": "cac8e703dcc5dd5e2f6a7777197b0e250fc68cf0ec1f6472952cfce8a9f368c2"
+        }
+      }
+    },
+    "requirement.FP-AUD-003": {
+      "verifier_symbols": {
+        "tck::conformance::test_early_return": {
+          "file": "tck/conformance.py",
+          "signature_hash": "65291274fd83090f87af415a41d669161c494e657503561d96b4d64c78b3e115",
+          "body_hash": "6d8863850cbc4dc321c8175b38902135329ddffff73028a67a41cc98db482c88"
+        }
+      }
+    },
+    "requirement.FP-AUD-004": {
+      "verifier_symbols": {
+        "player-core::src::audio_power::tests::pause_right_after_resume_waits_for_the_callback_in_progress": {
+          "file": "player-core/src/audio_power.rs",
+          "signature_hash": "9e0a32a2ef58e0e8e92bfc1b15e024363f17f2512a8438321ebf1f4e545be058",
+          "body_hash": "5d866d603661c40bbfe40f41c15c3e96e946c35ae1a8cf96243ad93322a3f75d"
+        },
+        "player-core::src::render_step::tests::callback_progress_clears_only_recoverable_errors": {
+          "file": "player-core/src/render_step.rs",
+          "signature_hash": "d65adcd635e62f55f31f8f2ba35c2388f3e271e231cf750ac33617576296ed02",
+          "body_hash": "48dfbb76684d956f75922448de114e4af72e07749d2c77c128bc866d9bf7de42"
+        },
+        "player-core::src::render_step::tests::overflow_counts_every_dropped_event": {
+          "file": "player-core/src/render_step.rs",
+          "signature_hash": "663ad1da3eac2b08551b6ad18061700896e4b3d34ee60bb5c825d8f761e4879d",
+          "body_hash": "b0953e9e96bf6ceb73d33fdcc3f33ce70d99532a4ad63dec55e987f945c413cd"
         }
       }
     },
@@ -95,10 +144,20 @@
     },
     "invariant.tck_rejects_broken_players": {
       "verifier_symbols": {
+        "tck::test_schemas::SchemasTest::test_audio_wire_rejects_near_misses": {
+          "file": "tck/test_schemas.py",
+          "signature_hash": "55fc983821fa768971e4c91cc11e36a7966cec9b97bcb799f5704347ed54160d",
+          "body_hash": "9ac44287bad60e6c8e049222e73663c6d9cadc3f30002a3b1c014eb57b933e1d"
+        },
         "tck::test_schemas::SchemasTest::test_every_schema_uses_supported_keywords": {
           "file": "tck/test_schemas.py",
           "signature_hash": "182adbcefcf3bd75c87a2f6a2d874296137586f4188e32a66d2193a29cadc5b8",
           "body_hash": "d6cd70ac7f526696b0ba748423968bc10117a9b4b568db6432fad7606d29803d"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_audio_fails": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "1853f284b05374e4f8d4a9e322d9e47e995a04d34b360f22983e849d3e5a689d",
+          "body_hash": "83dddac24a844535dff51bd387a32f355eecbbb805d60c9d86a6a9e3ef7b902c"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_handshake_fails": {
           "file": "tck/test_self_sensitivity.py",
@@ -137,7 +196,7 @@
         "tck::test_self_sensitivity::SelfSensitivityTest::test_xfail_does_not_cover_a_checkout_change": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "26e03d94874eb194fd0ccde85279e18f668522d847158837a12cd8626316d8fd",
-          "body_hash": "8c6a0c6014c4fc65145f7affa590fe6bee3f836e45d12c0638ca6b3dd9740f97"
+          "body_hash": "233aa1130151e77acf9069a53779b360eb1e24846b2cf76ca3a9c5f72b0d3093"
         }
       }
     },
@@ -257,14 +316,14 @@
     },
     "operation.output_suspension::suspend_stream": {
       "signatures": {
-        "src-tauri::src::audio_power::should_suspend_stream": {
-          "file": "src-tauri/src/audio_power.rs",
-          "signature_hash": "fe322264132504a3cec2c28b8578162f1e5b4a54ec94803edbc84d1a6e2fa434"
+        "player-core::src::audio_power::should_suspend_stream": {
+          "file": "player-core/src/audio_power.rs",
+          "signature_hash": "db993c0fa4d338204b6d336885b25ed3f421c1c95825ae08e63b481ce6f73bab"
         }
       },
       "verifier_symbols": {
-        "src-tauri::src::audio_power::tests::suspends_only_when_paused_silent_and_unobserved": {
-          "file": "src-tauri/src/audio_power.rs",
+        "player-core::src::audio_power::tests::suspends_only_when_paused_silent_and_unobserved": {
+          "file": "player-core/src/audio_power.rs",
           "signature_hash": "b417c17f0388afb2952eb78c214115c1e91e2a70c5066e705ea02309ecd50df4",
           "body_hash": "475da8032ec8cda3ad7b990d08116a4eace45575acd47af911666d835a7b7aad"
         }
@@ -272,23 +331,23 @@
     },
     "operation.output_suspension::wake_audio_thread": {
       "signatures": {
-        "src-tauri::src::audio_power::StreamWake::notify": {
-          "file": "src-tauri/src/audio_power.rs",
-          "signature_hash": "58f5eb9c805ad01799ab3455a5e6effedf8d927ffcaabe1bd73dab63be297fe6"
+        "player-core::src::audio_power::StreamWake::notify": {
+          "file": "player-core/src/audio_power.rs",
+          "signature_hash": "e5a5436437bc277bc56ee3ffecdd889f890c2ac3dc21657ae8749f1ef1623f66"
         },
-        "src-tauri::src::audio_power::StreamWake::wait_since": {
-          "file": "src-tauri/src/audio_power.rs",
-          "signature_hash": "ddc0311e3c9178136e91ab86b1d1b0e895eac9f5b0b11e85108919a6895b1469"
+        "player-core::src::audio_power::StreamWake::wait_since": {
+          "file": "player-core/src/audio_power.rs",
+          "signature_hash": "ac220a60cd79cd2342b24429051ee6710303ade6d6b6629cf5ed3728040f593b"
         }
       },
       "verifier_symbols": {
-        "src-tauri::src::audio_power::tests::stream_wake_does_not_lose_notify_before_wait": {
-          "file": "src-tauri/src/audio_power.rs",
+        "player-core::src::audio_power::tests::stream_wake_does_not_lose_notify_before_wait": {
+          "file": "player-core/src/audio_power.rs",
           "signature_hash": "6d8658321abb37278d9f0e9964249c1620099051f2dc2333305a622a713f0673",
           "body_hash": "0976cbcd6171badac6291719a51fe673b3e35193d036c01308f6429ae78a0357"
         },
-        "src-tauri::src::audio_power::tests::stream_wake_returns_immediately_on_notify_during_wait": {
-          "file": "src-tauri/src/audio_power.rs",
+        "player-core::src::audio_power::tests::stream_wake_returns_immediately_on_notify_during_wait": {
+          "file": "player-core/src/audio_power.rs",
           "signature_hash": "4c98aa34eea60225ef5c1e0f2bfca490ac673396446a92b853ab799bc01fa665",
           "body_hash": "c5d4107b7a802a91479188b6cd201d19494db7d03e12069acf760ff3998e5f15"
         }
@@ -404,7 +463,7 @@
         "tck::test_self_sensitivity::SelfSensitivityTest::test_missing_program_stops_the_run": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "b073cc7a71989fabe5591cf3102f25d69052970001ada79e23cbfdbce644622f",
-          "body_hash": "88951f5af0ac2d4b126f318ab430f2cc0a92f94f64659417599739e262a3df3d"
+          "body_hash": "b0f2ab6c7dcc75e364f23d8f69bd9e2c0653be8a537b0651526436c0d5ac29fd"
         }
       }
     },

@@ -7,7 +7,7 @@ ael.Component("output_suspension") {
     statement = "Decides when the audio thread may suspend the output stream and wakes that thread."
 }
 
-impl.Bind(ref.component("output_suspension")) {owns = [impl.glob("src-tauri/src/audio_power.rs")]}
+impl.Bind(ref.component("output_suspension")) {owns = [impl.glob("player-core/src/audio_power.rs")]}
 
 ael.Operation(ref.component("output_suspension"), "suspend_stream") {
     title = "Suspend the output stream"

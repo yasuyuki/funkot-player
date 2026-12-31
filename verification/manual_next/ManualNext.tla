@@ -435,7 +435,7 @@ PollRefreshes ==
                    saves, slotVars, apc, historyVars, pauseVars>>
 
 ----------------------------------------------------------------------------
-\* The audio callback in open_output_stream, under the render mutex
+\* The audio callback in RenderStep::pull, under the render mutex
 \* (try_lock: a miss renders nothing and changes nothing here).
 
 \* Engine::render: drain_nav_commands, then one step of the engine.
@@ -450,7 +450,7 @@ Drain ==
 
 CallbackRenders ==
     /\ cb = "idle" /\ lock = "none"
-    /\ ~(paused /\ silent)            \* lib.rs:open_output_stream | if requested_pause && transport_fade.is_silent() {
+    /\ ~(paused /\ silent)            \* render_step.rs:pull | let already_silent = requested_pause && self.fade.is_silent();
     /\ lock' = "cb" /\ cb' = "c1"
     /\ LET d == Drain IN
        /\ chan' = d.c
@@ -473,7 +473,7 @@ CallbackRenders ==
              /\ fin' = TRUE /\ req' = FALSE /\ UNCHANGED <<nxt, xfade, cur>>
     /\ UNCHANGED <<fence, hostVars, cbDone, fz, saves, slotVars, apc,
                    sentDuringDecode, pauseVars>>
-                                       \* lib.rs:open_output_stream | let frames = transport_fade.render(out, requested_pause, |out| engine.render(out));
+                                       \* render_step.rs:pull | let frames = self.fade.render(out, requested_pause, |out| state.render(out));
 
 CallbackStoresPrepared ==
     /\ cb = "c1"
@@ -505,9 +505,9 @@ CallbackClearsInFlight ==
 
 CallbackPublishes ==
     /\ cb = "c5"
-    /\ obsCur' = cur /\ obsFin' = fin  \* lib.rs:open_output_stream | observation.publish(state.engine.current_index(), state.engine.is_finished());
+    /\ obsCur' = cur /\ obsFin' = fin  \* render_step.rs:pull | self.observation.publish(snapshot.current, snapshot.finished);
     /\ silent' \in IF lock = "poll" THEN {silent} ELSE {FALSE, paused}
-                                       \* lib.rs:open_output_stream | paused.load(Ordering::Relaxed) && transport_fade.is_silent(),
+                                       \* render_step.rs:pull | paused.load(Ordering::Relaxed) && self.fade.is_silent(),
     /\ cb' = "idle" /\ lock' = "none"
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, busy,
                    cbDone, fz, saves, slotVars, apc, historyVars, paused>>

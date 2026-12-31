@@ -96,6 +96,8 @@ impl.Bind(ref.invariant("tck_rejects_broken_players")) {
         impl.symbol("SelfSensitivityTest::test_unsupported_version_must_be_refused")
         impl.symbol("SelfSensitivityTest::test_unclean_shutdown_fails")
         impl.symbol("SelfSensitivityTest::test_crash_and_silence_fail")
+        impl.symbol("SelfSensitivityTest::test_broken_audio_fails")
+        impl.symbol("SchemasTest::test_audio_wire_rejects_near_misses")
         impl.symbol("SchemasTest::test_every_schema_uses_supported_keywords", purpose = "Refuses a schema rule that the validator would otherwise ignore.")
     ]
 }

@@ -1,18 +1,14 @@
 #[cfg(test)]
 mod analysis_queue_tests;
 mod audio_metadata;
-mod audio_power;
 #[cfg(any(target_os = "windows", test))]
 mod current_track_http;
-mod engine_observation;
 #[cfg(test)]
 mod library_scan_tests;
 #[cfg(test)]
 mod manual_plan_log_tests;
 mod mix_duration;
 mod navigation_capture;
-mod output_guard;
-mod playback_diagnostics;
 mod playback_recovery;
 mod playback_state;
 #[cfg(test)]
@@ -26,7 +22,6 @@ mod store;
 mod store_cache;
 mod tag_service;
 mod track_tags;
-mod transport_fade;
 #[cfg(all(target_os = "windows", any(test, feature = "verified-capture")))]
 mod verified_capture_control;
 
@@ -40,6 +35,9 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use funkot_core::engine::{prepare_tracks_parallel, Engine, EngineEvent, NavAction, PreparedTrack};
 use funkot_core::EngineOptions;
+use funkot_player_core::ports::driven::audio_out::{AudioOut, StreamError};
+use funkot_player_core::render_step::{record_event, RenderSource, RenderStep};
+use funkot_player_core::{audio_power, engine_observation, output_guard, playback_diagnostics};
 
 use queue::{DrainPolicy, HostSource, QueueItem, QueueOrigin, SharedQueue};
 
@@ -78,9 +76,7 @@ impl Playback {
     }
 
     fn send_event(&self, event: PlaybackEvent) {
-        if self.event_tx.try_send(event).is_err() {
-            EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-        }
+        record_event(&self.event_tx, &EVENTS_DROPPED, event);
     }
     fn publish_engine_observation(&self, engine: &Engine) {
         self.observation
@@ -234,6 +230,7 @@ fn get_phase() -> Phase {
 }
 
 fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
+    audio_power::STREAM_FADE_SILENT.invalidate();
     if now_paused {
         // One read-modify-write: the audio thread can store Disconnected or
         // Failed between a separate load and store.
@@ -1204,7 +1201,7 @@ mod cb_watch_tests {
         ] {
             let mark = StreamErrorMark::new();
             let mut w = CallbackWatch::new(5);
-            mark.report(kind);
+            mark.report(stream_error(kind));
             mark.callback_started();
             assert!(!output_lost(Running, &mut w, 6, mark.is_set()), "{kind}");
             assert!(
@@ -1217,7 +1214,7 @@ mod cb_watch_tests {
     #[test]
     fn an_xrun_just_before_the_stream_sleeps_is_not_a_loss() {
         let mark = StreamErrorMark::new();
-        mark.report(ErrorKind::Xrun);
+        mark.report(stream_error(ErrorKind::Xrun));
         let mut w = CallbackWatch::new(5);
         assert!(!output_lost(SuspendedPaused, &mut w, 5, mark.is_set()));
     }
@@ -1226,8 +1223,8 @@ mod cb_watch_tests {
     fn an_error_no_callback_followed_is_a_loss_awake_or_asleep() {
         let mark = StreamErrorMark::new();
         mark.callback_started();
-        mark.report(ErrorKind::DeviceNotAvailable); // while that callback runs
-        mark.report(ErrorKind::Xrun);
+        mark.report(stream_error(ErrorKind::DeviceNotAvailable)); // while that callback runs
+        mark.report(stream_error(ErrorKind::Xrun));
         let mut w = CallbackWatch::new(5);
         assert!(output_lost(Running, &mut w, 5, mark.is_set()));
         assert!(output_lost(SuspendedPaused, &mut w, 5, mark.is_set()));
@@ -1238,8 +1235,8 @@ mod cb_watch_tests {
     #[test]
     fn a_stream_that_must_be_rebuilt_is_reopened_at_the_next_sleep() {
         let mark = StreamErrorMark::new();
-        mark.report(ErrorKind::StreamInvalidated);
-        mark.report(ErrorKind::BackendError);
+        mark.report(stream_error(ErrorKind::StreamInvalidated));
+        mark.report(stream_error(ErrorKind::BackendError));
         mark.callback_started();
         let mut w = CallbackWatch::new(5);
         assert!(!output_lost(Running, &mut w, 6, mark.is_set()));
@@ -2662,9 +2659,58 @@ fn output_buffer_sizes() -> &'static [cpal::BufferSize] {
     }
 }
 
-// Stream setup needs the device, render state, and event endpoints.
-#[allow(clippy::too_many_arguments)]
-fn open_output_stream(
+fn stream_error(kind: cpal::ErrorKind) -> StreamError {
+    use cpal::ErrorKind;
+    match kind {
+        ErrorKind::Xrun => StreamError::Xrun,
+        ErrorKind::DeviceChanged => StreamError::DeviceChanged,
+        ErrorKind::RealtimeDenied => StreamError::RealtimeDenied,
+        ErrorKind::StreamInvalidated => StreamError::StreamInvalidated,
+        _ => StreamError::Other,
+    }
+}
+
+impl RenderSource for RenderState {
+    type Events = Vec<EngineEvent>;
+
+    fn poll_events(&mut self, frames: usize) -> Self::Events {
+        let audition = self.audition.is_some();
+        let engine = self.audition.as_mut().unwrap_or(&mut self.engine);
+        if !audition {
+            MAIN_FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
+            let (next_ready, finished) = publish_next_state(engine);
+            YIELD_FOR_LOADER.store(!next_ready && !finished, Ordering::Relaxed);
+            FRAMES_UNTIL_TRANSITION.store(
+                engine.frames_until_transition().unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
+        }
+        engine.poll_events()
+    }
+
+    fn position(&self) -> u64 {
+        self.engine.render_frame()
+    }
+
+    fn render(&mut self, out: &mut [f32]) -> usize {
+        self.audition
+            .as_mut()
+            .unwrap_or(&mut self.engine)
+            .render(out)
+    }
+
+    fn main_snapshot(&self) -> Option<engine_observation::EngineSnapshot> {
+        self.audition
+            .is_none()
+            .then(|| engine_observation::EngineSnapshot {
+                current: self.engine.current_index(),
+                finished: self.engine.is_finished(),
+            })
+    }
+}
+
+#[derive(Clone)]
+struct OutputConfig {
     sample_rate: u32,
     render: Arc<Mutex<RenderState>>,
     paused: Arc<AtomicBool>,
@@ -2673,261 +2719,313 @@ fn open_output_stream(
     diagnostics: Arc<playback_diagnostics::PlaybackDiagnostics>,
     err_log: Sender<String>,
     capture: Option<navigation_capture::CaptureSink>,
-) -> Result<cpal::Stream, String> {
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| "no default output device".to_string())?;
-    let supported = device
-        .default_output_config()
-        .map_err(|e| format!("default_output_config: {e}"))?;
-    if supported.channels() != 2 {
-        return Err(format!(
-            "engine renders interleaved stereo; device wants {} ch",
-            supported.channels()
-        ));
-    }
-    if let Some(capture) = &capture {
-        let endpoint_id = device
-            .id()
-            .map_err(|e| format!("output device id: {e}"))?
-            .id()
-            .to_owned();
-        capture
-            .open_output_stream(endpoint_id, sample_rate)
-            .map_err(|e| format!("navigation capture output-stream receipt: {e}"))?;
-    }
-    let mut last_err = None;
-    let mut opened = None;
-    for &buffer_size in output_buffer_sizes() {
-        let config = cpal::StreamConfig {
-            channels: 2,
-            sample_rate,
-            buffer_size,
-        };
-        let render = Arc::clone(&render);
-        let paused = Arc::clone(&paused);
-        let event_tx = event_tx.clone();
-        let observation = Arc::clone(&observation);
-        let diagnostics = Arc::clone(&diagnostics);
-        let err_log = err_log.clone();
-        let capture = capture.clone();
-        let mut transport_fade = transport_fade::TransportFade::new(sample_rate);
-        let mut core_diagnostics =
-            playback_diagnostics::CoreDiagnosticsPublisher::new(&diagnostics);
-        let mut first_live_preparation_captured = false;
-        match device.build_output_stream(
-            config,
-            output_guard::guarded(
-                sample_rate,
-                move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                    STREAM_ERROR_SEEN.callback_started();
-                    let sequence = CALLBACK_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
-                    let output_frames = (out.len() / 2) as u64;
-                    let timestamp = capture.as_ref().map(|_| info.timestamp());
-                    let record_capture = |engine_start,
-                                          engine_end,
-                                          paused,
-                                          audition,
-                                          render_lock_miss,
-                                          trace_dropped| {
-                        if let (Some(capture), Some(timestamp)) = (&capture, &timestamp) {
-                            capture.record(navigation_capture::CallbackRecord {
-                                sequence,
-                                callback_qpc_100ns: (timestamp.callback.as_nanos() / 100) as u64,
-                                playback_qpc_100ns: (timestamp.playback.as_nanos() / 100) as u64,
-                                output_frames,
-                                engine_start,
-                                engine_end,
-                                paused,
-                                audition,
-                                render_lock_miss,
-                                trace_dropped,
-                            });
-                        }
-                    };
-                    if navigation_capture::gate_output(capture.as_ref(), out) {
-                        record_capture(None, None, true, false, false, 0);
-                        return;
-                    }
-                    let Ok(mut state) = render.try_lock() else {
-                        record_capture(None, None, paused.load(Ordering::Relaxed), false, true, 0);
-                        diagnostics.record_render_lock_miss((out.len() / 2) as u64);
-                        navigation_capture::silence_device_output(out);
-                        return;
-                    };
-                    let requested_pause = paused.load(Ordering::Relaxed);
-                    if requested_pause && transport_fade.is_silent() {
-                        let frame = state.engine.render_frame();
-                        record_capture(
-                            Some(frame),
-                            Some(frame),
-                            true,
-                            state.audition.is_some(),
-                            false,
-                            state.engine.navigation_trace_dropped() as u64,
-                        );
-                        navigation_capture::silence_device_output(out);
-                        state.stall.reset_silence();
-                        set_phase(Phase::Paused);
-                        audio_power::set_fade_silent(true);
-                        return;
-                    }
-                    let audition = state.audition.is_some();
-                    let engine_start = state.engine.render_frame();
-                    let (events, in_transition, render_diagnostics, rendered_silence) = {
-                        let engine = match state.audition.as_mut() {
-                            Some(aud) => aud,
-                            None => &mut state.engine,
-                        };
-                        let frames =
-                            transport_fade.render(out, requested_pause, |out| engine.render(out));
-                        let rendered_silence =
-                            navigation_capture::finalize_rendered_output(capture.as_ref(), out);
-                        if !audition {
-                            MAIN_FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
-                            let (next_ready, finished) = publish_next_state(engine);
-                            YIELD_FOR_LOADER.store(!next_ready && !finished, Ordering::Relaxed);
-                            FRAMES_UNTIL_TRANSITION.store(
-                                engine.frames_until_transition().unwrap_or(u64::MAX),
-                                Ordering::Relaxed,
-                            );
-                        }
-                        let events = engine.poll_events();
-                        if !audition {
-                            if let Some(capture) = &capture {
-                                for event in &events {
-                                    if let EngineEvent::TrackStarted {
-                                        index,
-                                        entry_frame_out,
-                                        ..
-                                    } = event
-                                    {
-                                        capture.source_started(
-                                            *index,
-                                            *entry_frame_out,
-                                            engine_start,
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        let in_transition = engine.transition_frames_into().is_some();
-                        let render_diagnostics = (!audition).then(|| engine.render_diagnostics());
-                        (events, in_transition, render_diagnostics, rendered_silence)
-                    };
-                    #[cfg(debug_assertions)]
-                    if !audition {
-                        if let Some(event) = state.next_ready_event() {
-                            if event_tx.try_send(event).is_err() {
-                                EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    if let Some(render_diagnostics) = render_diagnostics {
-                        if let Some(snapshot) = core_diagnostics.observe(
-                            render_diagnostics,
-                            || MAIN_FRAMES.load(Ordering::Relaxed),
-                            &diagnostics,
-                        ) {
-                            if let Some(capture) = &capture {
-                                capture.preview_upgrade(snapshot, sequence);
-                            }
-                        }
-                    }
-                    if !audition
-                        && !first_live_preparation_captured
-                        && state.engine.is_first_live_full_ready()
-                    {
-                        FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
-                        if let Some(capture) = &capture {
-                            if let Some(observation) = state.engine.first_live_replay_observation()
-                            {
-                                capture.first_live_preparation(observation, sequence);
-                            }
-                        }
-                        first_live_preparation_captured = true;
-                    }
-                    record_capture(
-                        Some(engine_start),
-                        Some(state.engine.render_frame()),
-                        requested_pause,
-                        audition,
-                        false,
-                        state.engine.navigation_trace_dropped() as u64,
-                    );
-                    if !audition {
-                        observation
-                            .publish(state.engine.current_index(), state.engine.is_finished());
-                    }
-                    let silent = rendered_silence;
-                    let total_frames = (out.len() / 2) as u64;
-                    let phase = if !audition && state.engine.is_finished() {
-                        paused.store(true, Ordering::Relaxed);
-                        transport_fade.silence();
-                        Phase::Paused
-                    } else if requested_pause {
-                        state.stall.reset_silence();
-                        Phase::Paused
-                    } else {
-                        state.stall.observe(total_frames, silent)
-                    };
-                    set_phase(phase);
-                    audio_power::set_fade_silent(
-                        paused.load(Ordering::Relaxed) && transport_fade.is_silent(),
-                    );
+}
 
-                    for ev in events {
-                        if event_tx
-                            .try_send(PlaybackEvent::Engine {
-                                event: ev,
-                                audition,
-                            })
-                            .is_err()
-                        {
-                            EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                    if state.was_in_transition
-                        && !in_transition
-                        && event_tx
-                            .try_send(PlaybackEvent::TransitionEnded { audition })
-                            .is_err()
-                    {
-                        EVENTS_DROPPED.fetch_add(1, Ordering::Relaxed);
-                    }
-                    state.was_in_transition = in_transition;
+struct CpalOutput {
+    stream: cpal::Stream,
+    state: audio_power::OutputStreamState,
+}
+
+impl AudioOut for CpalOutput {
+    type Config = OutputConfig;
+    type Error = String;
+
+    fn state(&self) -> audio_power::OutputStreamState {
+        self.state
+    }
+
+    fn play(&mut self) -> Result<(), String> {
+        self.stream.play().map_err(|e| e.to_string())?;
+        self.state = audio_power::OutputStreamState::Running;
+        Ok(())
+    }
+
+    fn pause(&mut self) -> Result<(), String> {
+        self.stream.pause().map_err(|e| e.to_string())?;
+        self.state = audio_power::OutputStreamState::SuspendedPaused;
+        Ok(())
+    }
+
+    fn open(config: OutputConfig) -> Result<Self, String> {
+        let OutputConfig {
+            sample_rate,
+            render,
+            paused,
+            event_tx,
+            observation,
+            diagnostics,
+            err_log,
+            capture,
+        } = config;
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "no default output device".to_string())?;
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("default_output_config: {e}"))?;
+        if supported.channels() != 2 {
+            return Err(format!(
+                "engine renders interleaved stereo; device wants {} ch",
+                supported.channels()
+            ));
+        }
+        if let Some(capture) = &capture {
+            let endpoint_id = device
+                .id()
+                .map_err(|e| format!("output device id: {e}"))?
+                .id()
+                .to_owned();
+            capture
+                .open_output_stream(endpoint_id, sample_rate)
+                .map_err(|e| format!("navigation capture output-stream receipt: {e}"))?;
+        }
+        let mut last_err = None;
+        let mut opened = None;
+        for &buffer_size in output_buffer_sizes() {
+            let config = cpal::StreamConfig {
+                channels: 2,
+                sample_rate,
+                buffer_size,
+            };
+            let render = Arc::clone(&render);
+            let paused = Arc::clone(&paused);
+            let event_tx = event_tx.clone();
+            let observation = Arc::clone(&observation);
+            let diagnostics = Arc::clone(&diagnostics);
+            let err_log = err_log.clone();
+            let capture = capture.clone();
+            let mut step = RenderStep::new(
+                sample_rate,
+                &audio_power::STREAM_FADE_SILENT,
+                Arc::clone(&paused),
+                observation,
+                Arc::clone(&diagnostics),
+            );
+            let mut recorder = RenderRecorder {
+                core_diagnostics: playback_diagnostics::CoreDiagnosticsPublisher::new(&diagnostics),
+                diagnostics,
+                capture,
+                event_tx,
+                first_live_preparation_captured: false,
+            };
+            match device.build_output_stream(
+                config,
+                output_guard::guarded(
+                    sample_rate,
+                    move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                        let tick = RenderStep::begin(&STREAM_ERROR_SEEN, &CALLBACK_TICKS);
+                        recorder.pull_output(&mut step, &render, &paused, out, info, tick.0);
+                    },
+                ),
+                move |e| {
+                    let m = format!("stream error: {e}");
+                    log::error!("{m}");
+                    let _ = err_log.send(m);
+                    STREAM_ERROR_SEEN.report(stream_error(e.kind()));
                 },
-            ),
-            move |e| {
-                let m = format!("stream error: {e}");
-                log::error!("{m}");
-                let _ = err_log.send(m);
-                STREAM_ERROR_SEEN.report(e.kind());
-            },
-            None,
-        ) {
-            Ok(stream) => {
-                log::info!("output stream opened: {sample_rate} Hz, buffer={buffer_size:?}");
-                opened = Some(stream);
-                break;
-            }
-            Err(e) => {
-                log::warn!("build_output_stream ({buffer_size:?}): {e}");
-                last_err = Some(e);
+                None,
+            ) {
+                Ok(stream) => {
+                    log::info!("output stream opened: {sample_rate} Hz, buffer={buffer_size:?}");
+                    opened = Some(stream);
+                    break;
+                }
+                Err(e) => {
+                    log::warn!("build_output_stream ({buffer_size:?}): {e}");
+                    last_err = Some(e);
+                }
             }
         }
+        let stream = opened.ok_or_else(|| {
+            format!(
+                "build_output_stream: {}",
+                last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "no supported buffer size".into())
+            )
+        })?;
+        stream.play().map_err(|e| format!("stream.play: {e}"))?;
+        Ok(Self {
+            stream,
+            state: audio_power::OutputStreamState::Running,
+        })
     }
-    let stream = opened.ok_or_else(|| {
-        format!(
-            "build_output_stream: {}",
-            last_err
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| "no supported buffer size".into())
-        )
-    })?;
-    stream.play().map_err(|e| format!("stream.play: {e}"))?;
-    Ok(stream)
+}
+
+struct RenderRecorder {
+    diagnostics: Arc<playback_diagnostics::PlaybackDiagnostics>,
+    capture: Option<navigation_capture::CaptureSink>,
+    event_tx: SyncSender<PlaybackEvent>,
+    core_diagnostics: playback_diagnostics::CoreDiagnosticsPublisher,
+    first_live_preparation_captured: bool,
+}
+
+impl RenderRecorder {
+    fn pull_output(
+        &mut self,
+        step: &mut RenderStep<'_>,
+        render: &Mutex<RenderState>,
+        paused: &AtomicBool,
+        out: &mut [f32],
+        info: &cpal::OutputCallbackInfo,
+        sequence: u64,
+    ) {
+        let Self {
+            diagnostics,
+            capture,
+            event_tx,
+            core_diagnostics,
+            first_live_preparation_captured,
+        } = self;
+        let output_frames = (out.len() / 2) as u64;
+        let timestamp = capture.as_ref().map(|_| info.timestamp());
+        let record_capture =
+            |engine_start, engine_end, paused, audition, render_lock_miss, trace_dropped| {
+                if let (Some(capture), Some(timestamp)) = (capture.as_ref(), &timestamp) {
+                    capture.record(navigation_capture::CallbackRecord {
+                        sequence,
+                        callback_qpc_100ns: (timestamp.callback.as_nanos() / 100) as u64,
+                        playback_qpc_100ns: (timestamp.playback.as_nanos() / 100) as u64,
+                        output_frames,
+                        engine_start,
+                        engine_end,
+                        paused,
+                        audition,
+                        render_lock_miss,
+                        trace_dropped,
+                    });
+                }
+            };
+        if navigation_capture::gate_output(capture.as_ref(), out) {
+            record_capture(None, None, true, false, false, 0);
+            return;
+        }
+        if !step.pull(render, out, |state, out, result| {
+            let requested_pause = result.requested_pause;
+            if result.already_silent {
+                let frame = state.engine.render_frame();
+                record_capture(
+                    Some(frame),
+                    Some(frame),
+                    true,
+                    state.audition.is_some(),
+                    false,
+                    state.engine.navigation_trace_dropped() as u64,
+                );
+                state.stall.reset_silence();
+                set_phase(Phase::Paused);
+                return;
+            }
+            let audition = state.audition.is_some();
+            let engine_start = result.start;
+            let (events, in_transition, render_diagnostics, rendered_silence) = {
+                let engine = match state.audition.as_mut() {
+                    Some(aud) => aud,
+                    None => &mut state.engine,
+                };
+                let rendered_silence =
+                    navigation_capture::finalize_rendered_output(capture.as_ref(), out);
+                let events = result.events;
+                if !audition {
+                    if let Some(capture) = capture.as_ref() {
+                        for event in &events {
+                            if let EngineEvent::TrackStarted {
+                                index,
+                                entry_frame_out,
+                                ..
+                            } = event
+                            {
+                                capture.source_started(*index, *entry_frame_out, engine_start);
+                            }
+                        }
+                    }
+                }
+                let in_transition = engine.transition_frames_into().is_some();
+                let render_diagnostics = (!audition).then(|| engine.render_diagnostics());
+                (events, in_transition, render_diagnostics, rendered_silence)
+            };
+            #[cfg(debug_assertions)]
+            if !audition {
+                if let Some(event) = state.next_ready_event() {
+                    record_event(event_tx, &EVENTS_DROPPED, event);
+                }
+            }
+            if let Some(render_diagnostics) = render_diagnostics {
+                if let Some(snapshot) = core_diagnostics.observe(
+                    playback_diagnostics::RenderDiagnostics {
+                        preview_wait_frames: render_diagnostics.preview_wait_frames,
+                        preview_upgrades: render_diagnostics.preview_upgrades,
+                        last_preview_upgrade: render_diagnostics.last_preview_upgrade.map(|u| {
+                            playback_diagnostics::PreviewUpgrade {
+                                playlist_index: u.playlist_index,
+                                playhead: u.playhead,
+                                preview_frames: u.preview_frames,
+                            }
+                        }),
+                    },
+                    || MAIN_FRAMES.load(Ordering::Relaxed),
+                    diagnostics,
+                ) {
+                    if let (Some(capture), Some(adoption)) =
+                        (capture.as_ref(), render_diagnostics.last_preview_upgrade)
+                    {
+                        capture.preview_upgrade(
+                            navigation_capture::CapturedPreviewUpgrade { snapshot, adoption },
+                            sequence,
+                        );
+                    }
+                }
+            }
+            if !audition
+                && !*first_live_preparation_captured
+                && state.engine.is_first_live_full_ready()
+            {
+                FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                if let Some(capture) = capture.as_ref() {
+                    if let Some(observation) = state.engine.first_live_replay_observation() {
+                        capture.first_live_preparation(observation, sequence);
+                    }
+                }
+                *first_live_preparation_captured = true;
+            }
+            record_capture(
+                Some(engine_start),
+                Some(state.engine.render_frame()),
+                requested_pause,
+                audition,
+                false,
+                state.engine.navigation_trace_dropped() as u64,
+            );
+            let phase = if result.finished {
+                Phase::Paused
+            } else if requested_pause {
+                state.stall.reset_silence();
+                Phase::Paused
+            } else {
+                state.stall.observe(output_frames, rendered_silence)
+            };
+            set_phase(phase);
+
+            for event in events {
+                record_event(
+                    event_tx,
+                    &EVENTS_DROPPED,
+                    PlaybackEvent::Engine { event, audition },
+                );
+            }
+            if state.was_in_transition && !in_transition {
+                record_event(
+                    event_tx,
+                    &EVENTS_DROPPED,
+                    PlaybackEvent::TransitionEnded { audition },
+                );
+            }
+            state.was_in_transition = in_transition;
+        }) {
+            record_capture(None, None, paused.load(Ordering::Relaxed), false, true, 0);
+        }
+    }
 }
 
 // Pass the audio thread its launch inputs and shared state explicitly.
@@ -3147,16 +3245,17 @@ fn audio_thread(
         log::warn!("spawn funkot-events: {e}");
     }
 
-    let mut stream: Option<cpal::Stream> = match open_output_stream(
+    let output_config = OutputConfig {
         sample_rate,
-        Arc::clone(&render),
-        Arc::clone(&paused),
-        event_tx.clone(),
-        Arc::clone(&observation),
-        Arc::clone(&diagnostics),
-        log.clone(),
-        capture.clone(),
-    ) {
+        render: Arc::clone(&render),
+        paused: Arc::clone(&paused),
+        event_tx: event_tx.clone(),
+        observation: Arc::clone(&observation),
+        diagnostics: Arc::clone(&diagnostics),
+        err_log: log.clone(),
+        capture: capture.clone(),
+    };
+    let mut stream = match CpalOutput::open(output_config.clone()) {
         Ok(s) => Some(s),
         Err(e) => {
             say!("FAIL: {e}");
@@ -3171,10 +3270,12 @@ fn audio_thread(
     let mut cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
     let mut reported_lost = false;
     let mut retry_after: Option<Instant> = None;
-    let mut stream_state = audio_power::OutputStreamState::Running;
     let mut wake_seq = stream_wake().current();
     loop {
-        let wait_dur = match stream_state {
+        let wait_dur = match stream
+            .as_ref()
+            .map_or(audio_power::OutputStreamState::Running, AudioOut::state)
+        {
             audio_power::OutputStreamState::Running => Duration::from_secs(1),
             audio_power::OutputStreamState::SuspendedPaused => Duration::from_secs(60),
         };
@@ -3192,7 +3293,7 @@ fn audio_thread(
             }
         }
 
-        if stream.is_none() {
+        let Some(output) = stream.as_mut() else {
             set_phase(Phase::Disconnected);
             let ready = retry_after.map(|t| Instant::now() >= t).unwrap_or(true);
             if ready {
@@ -3200,20 +3301,10 @@ fn audio_thread(
                     state.stall.reset_silence();
                 }
                 audio_power::set_fade_silent(false);
-                match open_output_stream(
-                    sample_rate,
-                    Arc::clone(&render),
-                    Arc::clone(&paused),
-                    event_tx.clone(),
-                    Arc::clone(&observation),
-                    Arc::clone(&diagnostics),
-                    log.clone(),
-                    capture.clone(),
-                ) {
+                match CpalOutput::open(output_config.clone()) {
                     Ok(s) => {
                         cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
                         stream = Some(s);
-                        stream_state = audio_power::OutputStreamState::Running;
                         reported_lost = false;
                         retry_after = None;
                         say!("output device reopened");
@@ -3233,7 +3324,7 @@ fn audio_thread(
                 events_dropped_seen = dropped;
             }
             continue;
-        }
+        };
 
         let is_paused = paused.load(Ordering::Relaxed);
         let want_suspend = audio_power::should_suspend_stream(
@@ -3244,37 +3335,32 @@ fn audio_thread(
             capture.is_some(),
         );
         let mut resume_failed = false;
-        if stream_state == audio_power::OutputStreamState::Running && want_suspend {
-            if let Some(s) = stream.as_ref() {
-                match s.pause() {
-                    Ok(()) => {
-                        stream_state = audio_power::OutputStreamState::SuspendedPaused;
-                        stalled_since = None;
-                        log::info!("output stream paused while idle");
-                    }
-                    Err(e) => log::warn!("stream.pause: {e}"),
+        if output.state() == audio_power::OutputStreamState::Running && want_suspend {
+            match output.pause() {
+                Ok(()) => {
+                    stalled_since = None;
+                    log::info!("output stream paused while idle");
                 }
+                Err(e) => log::warn!("stream.pause: {e}"),
             }
-        } else if stream_state == audio_power::OutputStreamState::SuspendedPaused && !want_suspend {
-            if let Some(s) = stream.as_ref() {
-                match s.play() {
-                    Ok(()) => {
-                        stream_state = audio_power::OutputStreamState::Running;
-                        cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
-                        stalled_since = None;
-                        log::info!("output stream resumed");
-                    }
-                    Err(e) => {
-                        log::warn!("stream.play (resume): {e}");
-                        resume_failed = true;
-                    }
+        } else if output.state() == audio_power::OutputStreamState::SuspendedPaused && !want_suspend
+        {
+            match output.play() {
+                Ok(()) => {
+                    cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+                    stalled_since = None;
+                    log::info!("output stream resumed");
+                }
+                Err(e) => {
+                    log::warn!("stream.play (resume): {e}");
+                    resume_failed = true;
                 }
             }
         }
 
         let lost = resume_failed
             || output_lost(
-                stream_state,
+                output.state(),
                 &mut cb_watch,
                 CALLBACK_TICKS.load(Ordering::Relaxed),
                 STREAM_ERROR_SEEN.is_set(),
@@ -3311,8 +3397,9 @@ fn audio_thread(
             }
             // Drop *before* clearing the flag: stream drop joins cpal's worker
             // so the error callback finishes first.
-            drop(stream.take());
-            stream_state = audio_power::OutputStreamState::Running;
+            if let Some(output) = stream.take() {
+                output.close();
+            }
             audio_power::set_fade_silent(false);
             STREAM_ERROR_SEEN.clear();
             stalled_since = None;

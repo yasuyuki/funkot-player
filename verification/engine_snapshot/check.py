@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the engine snapshot Loom proof and write summary.json."""
 import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "verification" / "engine_snapshot"
-PRODUCTION = ROOT / "src-tauri" / "src" / "engine_observation.rs"
+PRODUCTION = ROOT / "player-core" / "src" / "engine_observation.rs"
 TESTS = [
     "proof::index_and_finished_move_together",
     "proof::absent_current_hides_the_stale_index",
@@ -21,13 +22,15 @@ TESTS = [
 ]
 # Production and test publishes of this snapshot. A different set fails the run.
 WRITER_COUNTS = {
-    "src-tauri/src/lib.rs": 8,
+    "src-tauri/src/lib.rs": 7,
+    "player-core/src/render_step.rs": 1,
     "src-tauri/src/playlist_service.rs": 4,
-    "src-tauri/src/engine_observation.rs": 2,
+    "player-core/src/engine_observation.rs": 2,
     "src-tauri/src/playlist_service/tests.rs": 2,
 }
 COVERED = (
-    "src-tauri/src/engine_observation.rs",
+    "player-core/src/render_step.rs",
+    "player-core/src/engine_observation.rs",
     "verification/engine_snapshot/",
     "scripts/check-engine-snapshot.sh",
     ".claude/skills/verify-engine-snapshot/",
@@ -84,7 +87,7 @@ def clean_log(text):
 
 def unittest_block(log_text):
     marker = "Running unittests src/lib.rs"
-    start = log_text.find(marker)
+    start = log_text.replace("\\", "/").find(marker)
     if start < 0:
         return None
     rest = log_text[start:]
@@ -119,10 +122,8 @@ def judge_unittests(log_text):
 
 def scan_writers(root):
     counts = {}
-    base = root / "src-tauri"
-    if not base.is_dir():
-        return counts
-    for path in base.rglob("*.rs"):
+    sources = ((root / base).rglob("*.rs") for base in ("src-tauri", "player-core"))
+    for path in chain.from_iterable(sources):
         if "target" in path.parts:
             continue
         count = len(PUBLISH_RE.findall(path.read_text(errors="replace")))
@@ -245,13 +246,13 @@ def decide(name_status, unified_diff, files, old_files=None):
 
 def self_test(verbose=False):
     condition = "\n".join([
-        "diff --git a/src-tauri/src/engine_observation.rs b/src-tauri/src/engine_observation.rs",
+        "diff --git a/player-core/src/engine_observation.rs b/player-core/src/engine_observation.rs",
         "@@ -53 +53 @@",
         "-(before == after)",
         "+(before % 2 == 0)",
     ])
     renamed = decide(
-        "R100\tsrc-tauri/src/engine_observation.rs\tsrc-tauri/src/snapshot_gate.rs",
+        "R100\tplayer-core/src/engine_observation.rs\tsrc-tauri/src/snapshot_gate.rs",
         "",
         {},
     )
@@ -290,7 +291,7 @@ def self_test(verbose=False):
         {"src-tauri/src/lib.rs": new}, {"src-tauri/src/lib.rs": old})
     assert lock_decision["proof_required"] and lock_decision["assumption_review"]
     assert publish_spans(old.replace("observation.publish(", "observation\n        .publish(")) == [(2, 5)]
-    condition_decision = decide("M\tsrc-tauri/src/engine_observation.rs", condition, {})
+    condition_decision = decide("M\tplayer-core/src/engine_observation.rs", condition, {})
     assert condition_decision["proof_required"] and not condition_decision["assumption_review"]
     far = "\n".join([
         "diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs",
@@ -354,7 +355,7 @@ def applicability_cli_regression():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         checker = root / "verification" / "engine_snapshot" / "check.py"
-        production = root / "src-tauri" / "src" / "engine_observation.rs"
+        production = root / "player-core" / "src" / "engine_observation.rs"
         unrelated = root / "src" / "App.tsx"
         checker.parent.mkdir(parents=True)
         production.parent.mkdir(parents=True)

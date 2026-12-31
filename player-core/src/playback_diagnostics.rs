@@ -1,9 +1,20 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use funkot_core::engine::{PreviewUpgrade, RenderDiagnostics};
+/// Engine-independent counters sampled after rendering the main track.
+pub struct RenderDiagnostics {
+    pub preview_wait_frames: u64,
+    pub preview_upgrades: u64,
+    pub last_preview_upgrade: Option<PreviewUpgrade>,
+}
+
+pub struct PreviewUpgrade {
+    pub playlist_index: usize,
+    pub playhead: u64,
+    pub preview_frames: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PreviewUpgradeSnapshot {
+pub struct PreviewUpgradeSnapshot {
     pub count: u64,
     pub playlist_index: usize,
     pub playhead: u64,
@@ -12,20 +23,15 @@ pub(crate) struct PreviewUpgradeSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CapturedPreviewUpgrade {
-    pub snapshot: PreviewUpgradeSnapshot,
-    pub adoption: PreviewUpgrade,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DiagnosticsSnapshot {
+pub struct DiagnosticsSnapshot {
     pub render_lock_misses: u64,
     pub render_lock_missed_frames: u64,
     pub preview_wait_frames: u64,
     pub upgrade: Option<PreviewUpgradeSnapshot>,
 }
 
-pub(crate) struct PlaybackDiagnostics {
+#[derive(Default)]
+pub struct PlaybackDiagnostics {
     render_lock_misses: AtomicU64,
     render_lock_missed_frames: AtomicU64,
     preview_wait_frames: AtomicU64,
@@ -38,21 +44,11 @@ pub(crate) struct PlaybackDiagnostics {
 }
 
 impl PlaybackDiagnostics {
-    pub(crate) fn new() -> Self {
-        Self {
-            render_lock_misses: AtomicU64::new(0),
-            render_lock_missed_frames: AtomicU64::new(0),
-            preview_wait_frames: AtomicU64::new(0),
-            upgrade_sequence: AtomicU64::new(0),
-            upgrade_count: AtomicU64::new(0),
-            upgrade_index: AtomicUsize::new(0),
-            upgrade_playhead: AtomicU64::new(0),
-            upgrade_preview_frames: AtomicU64::new(0),
-            upgrade_main_callback_frame: AtomicU64::new(0),
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    pub(crate) fn record_render_lock_miss(&self, frames: u64) {
+    pub fn record_render_lock_miss(&self, frames: u64) {
         self.render_lock_misses.fetch_add(1, Ordering::Relaxed);
         self.render_lock_missed_frames
             .fetch_add(frames, Ordering::Relaxed);
@@ -83,7 +79,7 @@ impl PlaybackDiagnostics {
         self.upgrade_sequence.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub(crate) fn read(&self) -> Option<DiagnosticsSnapshot> {
+    pub fn read(&self) -> Option<DiagnosticsSnapshot> {
         self.read_after_before(|| {})
     }
 
@@ -117,13 +113,13 @@ impl PlaybackDiagnostics {
     }
 }
 
-pub(crate) struct CoreDiagnosticsPublisher {
+pub struct CoreDiagnosticsPublisher {
     preview_wait_frames: u64,
     preview_upgrades: u64,
 }
 
 impl CoreDiagnosticsPublisher {
-    pub(crate) fn new(target: &PlaybackDiagnostics) -> Self {
+    pub fn new(target: &PlaybackDiagnostics) -> Self {
         let (preview_wait_frames, preview_upgrades) = target.published_core_values();
         Self {
             preview_wait_frames,
@@ -131,12 +127,12 @@ impl CoreDiagnosticsPublisher {
         }
     }
 
-    pub(crate) fn observe(
+    pub fn observe(
         &mut self,
         diagnostics: RenderDiagnostics,
         main_callback_frame: impl FnOnce() -> u64,
         target: &PlaybackDiagnostics,
-    ) -> Option<CapturedPreviewUpgrade> {
+    ) -> Option<PreviewUpgradeSnapshot> {
         if diagnostics.preview_wait_frames != self.preview_wait_frames {
             self.preview_wait_frames = diagnostics.preview_wait_frames;
             target.publish_preview_wait_frames(diagnostics.preview_wait_frames);
@@ -152,10 +148,7 @@ impl CoreDiagnosticsPublisher {
                     main_callback_frame: main_callback_frame(),
                 };
                 target.publish_upgrade(snapshot);
-                return Some(CapturedPreviewUpgrade {
-                    snapshot,
-                    adoption: upgrade,
-                });
+                return Some(snapshot);
             }
         }
         None
@@ -173,8 +166,6 @@ mod tests {
             playlist_index: index,
             playhead: 12,
             preview_frames: 34,
-            render_frame: 7,
-            evidence: None,
         }
     }
 
@@ -197,21 +188,18 @@ mod tests {
         );
         assert_eq!(
             observed,
-            Some(CapturedPreviewUpgrade {
-                snapshot: PreviewUpgradeSnapshot {
-                    count: 1,
-                    playlist_index: usize::MAX,
-                    playhead: 12,
-                    preview_frames: 34,
-                    main_callback_frame: 50
-                },
-                adoption: upgrade(usize::MAX),
+            Some(PreviewUpgradeSnapshot {
+                count: 1,
+                playlist_index: usize::MAX,
+                playhead: 12,
+                preview_frames: 34,
+                main_callback_frame: 50
             })
         );
         assert_eq!(main_frame_samples.get(), 1);
         let first = target.read().unwrap();
         assert_eq!(first.preview_wait_frames, 4);
-        assert_eq!(first.upgrade, observed.map(|value| value.snapshot));
+        assert_eq!(first.upgrade, observed);
         assert_eq!(
             publisher.observe(
                 RenderDiagnostics {

@@ -11,7 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "verification" / "output_guard"
-PRODUCTION = ROOT / "src-tauri" / "src" / "output_guard.rs"
+PRODUCTION = ROOT / "player-core" / "src" / "output_guard.rs"
 TESTS = [
     "proof::seal_maps_every_f32_into_full_scale_and_keeps_in_range_samples",
     "proof::the_wrapped_callback_leaves_only_full_scale_samples_for_every_f32",

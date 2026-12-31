@@ -8,7 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::SystemTime;
 
-use crate::playback_diagnostics::CapturedPreviewUpgrade;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CapturedPreviewUpgrade {
+    pub snapshot: crate::playback_diagnostics::PreviewUpgradeSnapshot,
+    pub adoption: funkot_core::engine::PreviewUpgrade,
+}
 use funkot_core::engine::{Engine, FirstLiveReplayObservation, NavigationTrace};
 use funkot_core::EngineOptions;
 

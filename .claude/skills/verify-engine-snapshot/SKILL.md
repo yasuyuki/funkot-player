@@ -3,7 +3,7 @@ name: verify-engine-snapshot
 description: >-
   Proves a funkot-player engine snapshot read returns one completed
   (current, finished) publication or nothing. Use when a change touches
-  src-tauri/src/engine_observation.rs, a publish of that observation, or
+  player-core/src/engine_observation.rs, a publish of that observation, or
   verification/engine_snapshot, including a condition-only edit, a rename,
   or a new caller. A diff that lacks the old symbol names still requires
   this check.
@@ -13,7 +13,7 @@ description: >-
 
 A reader of `EngineObservation` gets `None` or one completed pair of `current` and `finished`. A torn pair lets playlist consumption and queue retirement treat an old index as finished.
 
-Keep the existing Kani harness names, unwind bounds, and cover counts in `verification/check.py`. This check compiles `src-tauri/src/engine_observation.rs` and leaves that file unchanged.
+Keep the existing Kani harness names, unwind bounds, and cover counts in `verification/check.py`. This check compiles `player-core/src/engine_observation.rs` and leaves that file unchanged.
 
 ## Sync record
 
@@ -21,7 +21,7 @@ Keep the existing Kani harness names, unwind bounds, and cover counts in `verifi
 
 The proof meaning is the same when three facts stay true. `publish` and `read` keep the same atomic steps, in the same order, under the same conditions. Every production caller still publishes only while it holds the render mutex, and `WRITER_COUNTS` still names that set. The property in `bounds.md` still describes that behavior.
 
-A comment or a formatting edit keeps those three facts. The outcome is `in sync`. Leave `.claude/skills/verify-engine-snapshot/` and `verification/engine_snapshot/` as they are. Run the official script on the current source. Completion is `summary.json` status `PASS`, `source` ending in `src-tauri/src/engine_observation.rs`, and an empty `git diff` for those two directories.
+A comment or a formatting edit keeps those three facts. The outcome is `in sync`. Leave `.claude/skills/verify-engine-snapshot/` and `verification/engine_snapshot/` as they are. Run the official script on the current source. Completion is `summary.json` status `PASS`, `source` ending in `player-core/src/engine_observation.rs`, and an empty `git diff` for those two directories.
 
 An intentional change to a `publish` or `read` step is `updated`. Write the new steps into `bounds.md`, rerun the official script to `PASS`, and move `sync_commit` to the commit those steps describe.
 
@@ -31,7 +31,7 @@ A caller that publishes without the render mutex makes the single-writer assumpt
 
 ## CI and the agent
 
-The Checks job `Engine snapshot coherence` runs `./scripts/check-engine-snapshot.sh` on the pushed commit. A green job means `summary.json` is `PASS` for that commit. It means the four named tests ran and passed, the compiled file is `src-tauri/src/engine_observation.rs`, and the writer set matches `WRITER_COUNTS` in `verification/engine_snapshot/check.py`. It does not re-read a lock edit that leaves those counts unchanged. A green job is not a reason to skip the steps below.
+The Checks job `Engine snapshot coherence` runs `./scripts/check-engine-snapshot.sh` on the pushed commit. A green job means `summary.json` is `PASS` for that commit. It means the four named tests ran and passed, the compiled file is `player-core/src/engine_observation.rs`, and the writer set matches `WRITER_COUNTS` in `verification/engine_snapshot/check.py`. It does not re-read a lock edit that leaves those counts unchanged. A green job is not a reason to skip the steps below.
 
 Before committing, from the `funkot-player` root:
 
@@ -45,7 +45,7 @@ Exit 0 means run the official script before finishing. When the JSON field `assu
 
 `--applies` uses paths and call sites. These diffs require a run:
 
-- any change to `src-tauri/src/engine_observation.rs`, including a condition that does not mention `EngineObservation` or `publish`
+- any change to `player-core/src/engine_observation.rs`, including a condition that does not mention `EngineObservation` or `publish`
 - a rename or delete of that file
 - an added, removed, or edited `publish_engine_observation(` or `observation.publish(`
 - an edit inside the span from the nearest lock within 200 lines above a publish through that publish, using the file text before the edit as well as after it
@@ -64,7 +64,7 @@ From the `funkot-player` root, on Linux x86_64:
 
 `--setup` builds the existing image `funkot-player-kani:0.68.0` when Docker is available. Without Docker, the script runs the package with the Rust version in `rust-toolchain.toml`. Loom 0.7.2 is pinned in `verification/engine_snapshot/Cargo.toml`.
 
-Done when `summary.json` has `"status": "PASS"`, `source` ends with `src-tauri/src/engine_observation.rs`, and `source_sha256` matches that file. `PASS` means each name in the `TESTS` list ran once with `ok`, and the lib-test summary has no failures, ignores, or filtered tests. A Cargo exit code of 0 is not that result. Docker without the image exits 2. Read [bounds.md](bounds.md) before treating a pass as the whole player.
+Done when `summary.json` has `"status": "PASS"`, `source` ends with `player-core/src/engine_observation.rs`, and `source_sha256` matches that file. `PASS` means each name in the `TESTS` list ran once with `ok`, and the lib-test summary has no failures, ignores, or filtered tests. A Cargo exit code of 0 is not that result. Docker without the image exits 2. Read [bounds.md](bounds.md) before treating a pass as the whole player.
 
 ## Failure
 
@@ -87,8 +87,8 @@ ENGINE_OBSERVATION_RS="$copy" ENGINE_OBSERVATION_ALLOW_SUBSTITUTE=1 \
   cargo test --locked --manifest-path verification/engine_snapshot/Cargo.toml -- --test-threads=1
 ```
 
-4. Rerun the official script. Completion: `PASS`, and `git diff -- src-tauri/src/engine_observation.rs` is empty.
-5. If `check.py` or the test list changed, copy `verification/engine_snapshot` and the four writer files named by `WRITER_COUNTS` to a temp tree, delete one `#[test]` from the copy, and run that copy's `check.py`. Completion: the copy's summary is `FAIL` and names the missing test, even when Cargo's exit code would be 0. Delete the temp tree. Do not point the official script at the copy.
+4. Rerun the official script. Completion: `PASS`, and `git diff -- player-core/src/engine_observation.rs` is empty.
+5. If `check.py` or the test list changed, copy `verification/engine_snapshot` and the writer files named by `WRITER_COUNTS` to a temp tree, delete one `#[test]` from the copy, and run that copy's `check.py`. Completion: the copy's summary is `FAIL` and names the missing test, even when Cargo's exit code would be 0. Delete the temp tree. Do not point the official script at the copy.
 6. Apply the Sync record section. Its completion lines are the completion of this step.
 
 `/maintain-formal-verification-skill` covers edits that skipped this skill.

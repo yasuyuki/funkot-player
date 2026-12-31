@@ -20,27 +20,25 @@ pub fn seal(sample: f32) -> f32 {
     }
 }
 
-/// Stereo-linked gain rider: instant attack, exponential release.
+/// Stereo-linked gain rider: instant attack, linear release.
 ///
 /// It only keeps overs from being flattened by `seal`; the bound itself is
 /// `seal`'s. While nothing exceeds full scale the gain is exactly 1.0 and the
 /// buffer is untouched.
 pub struct Limiter {
     gain: f64,
-    release: f64,
+    release_frames: u32,
+    remaining: u32,
+    step: f64,
 }
-
-/// Time constant of the return to unity gain.
-const RELEASE_SECS: f64 = 1.0;
-/// Below this distance from unity the gain snaps back to exactly 1.0.
-const UNITY_SNAP: f64 = 1e-6;
 
 impl Limiter {
     pub fn new(sample_rate: u32) -> Self {
-        let frames = f64::from(sample_rate.max(1)) * RELEASE_SECS;
         Self {
             gain: 1.0,
-            release: 1.0 - (-1.0 / frames).exp(),
+            release_frames: sample_rate.max(1),
+            remaining: 0,
+            step: 0.0,
         }
     }
 
@@ -52,14 +50,14 @@ impl Limiter {
                 frame[1] = 0.0;
                 continue;
             }
-            if self.gain < 1.0 {
-                self.gain += (1.0 - self.gain) * self.release;
-                if 1.0 - self.gain < UNITY_SNAP {
-                    self.gain = 1.0;
-                }
+            if self.remaining > 0 {
+                self.remaining -= 1;
+                self.gain = 1.0 - f64::from(self.remaining) * self.step;
             }
-            if peak > 1.0 {
-                self.gain = self.gain.min(1.0 / f64::from(peak));
+            if peak > 1.0 && self.gain * f64::from(peak) > 1.0 {
+                self.gain = 1.0 / f64::from(peak);
+                self.remaining = self.release_frames;
+                self.step = (1.0 - self.gain) / f64::from(self.release_frames);
             }
             if self.gain < 1.0 {
                 let gain = self.gain as f32;
@@ -133,10 +131,8 @@ mod tests {
         let mut limiter = Limiter::new(48_000);
         limiter.process(&mut [4.0, 0.0]);
         let mut quiet = vec![0.5f32; 2 * 48_000];
-        for _ in 0..20 {
-            quiet.fill(0.5);
-            limiter.process(&mut quiet);
-        }
+        limiter.process(&mut quiet);
+        assert!(quiet[quiet.len() - 3] < 0.5);
         assert_eq!(quiet[quiet.len() - 1], 0.5);
         assert_eq!(limiter.gain, 1.0);
     }

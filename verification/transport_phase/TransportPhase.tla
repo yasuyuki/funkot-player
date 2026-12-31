@@ -1,7 +1,7 @@
 ---------------------------- MODULE TransportPhase ----------------------------
 (* The transport phase (#161): every store to PHASE in src-tauri/src/lib.rs,
    by start_impl, audio_thread (setup and watchdog), the cpal audio callback
-   in open_output_stream, and the pause/play commands (toggle_pause and the
+   in RenderStep::pull, and the pause/play commands (toggle_pause and the
    0 | 4 | 5 arm of onNativeControl, through flip_paused, set_paused and
    record_pause_change).
 
@@ -136,7 +136,7 @@ FirstOpenFails ==
 
 WatchdogSeesNoStream ==
     /\ tpc = "loop" /\ ~stream
-    /\ phase' = "disconnected"           \* lib.rs:audio_thread | if stream.is_none() {
+    /\ phase' = "disconnected"           \* lib.rs:audio_thread | let Some(output) = stream.as_mut() else {
     /\ tpc' = "reopen"
     /\ UNCHANGED <<paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>
@@ -167,7 +167,7 @@ WatchdogLosesStream ==
 \* Dropping the stream joins cpal's worker, so a callback in flight ends first.
 WatchdogDropsStream ==
     /\ tpc = "dropping" /\ cpc = "idle"
-    /\ stream' = FALSE                   \* lib.rs:audio_thread | drop(stream.take());
+    /\ stream' = FALSE                   \* lib.rs:audio_thread | if let Some(output) = stream.take() { output.close(); }
     /\ tpc' = "loop"
     /\ UNCHANGED <<phase, paused, finished, playbackSet, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>
@@ -188,19 +188,19 @@ DeviceBack ==
                    spc, tpc, cpc, cbPhase, kpc, kDesired, presses>>
 
 ----------------------------------------------------------------------------
-\* The audio callback in open_output_stream. It holds the render mutex from
+\* The audio callback in RenderStep::pull. It holds the render mutex from
 \* try_lock to its end; it reads `paused` at the start and stores the phase
 \* at the end.
 
 CallbackRenders ==
     /\ cpc = "idle" /\ stream /\ deviceUp
     /\ \E ends, silent, long \in BOOLEAN :
-         IF paused                       \* lib.rs:open_output_stream | let requested_pause = paused.load(Ordering::Relaxed);
-         THEN /\ cbPhase' = "paused"     \* lib.rs:open_output_stream | } else if requested_pause {
+         IF paused                       \* render_step.rs:pull | let requested_pause = paused.load(Ordering::Relaxed);
+         THEN /\ cbPhase' = "paused"     \* lib.rs:pull_output | } else if requested_pause {
               /\ cpc' = "writing"
               /\ UNCHANGED <<finished, heard>>
          ELSE /\ finished' = (finished \/ ends)
-              /\ IF finished'            \* lib.rs:open_output_stream | let phase = if !audition && state.engine.is_finished() {
+              /\ IF finished'            \* lib.rs:pull_output | let phase = if result.finished {
                  THEN /\ cbPhase' = "paused" /\ cpc' = "finishing"
                       /\ UNCHANGED heard
                  ELSE /\ cpc' = "writing"  \* lib.rs:observe | fn observe(&mut self, frames: u64, silent: bool) -> Phase {
@@ -213,15 +213,15 @@ CallbackRenders ==
 
 CallbackPausesFinished ==
     /\ cpc = "finishing"
-    /\ paused' = TRUE                    \* lib.rs:open_output_stream | paused.store(true, Ordering::Relaxed);
+    /\ paused' = TRUE                    \* render_step.rs:pull | paused.store(true, Ordering::Relaxed);
     /\ cpc' = "writing"
     /\ UNCHANGED <<phase, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cbPhase, kpc, kDesired, presses>>
 
 CallbackStoresPhase ==
     /\ cpc = "writing"
-    /\ phase' = cbPhase                  \* lib.rs:open_output_stream | set_phase(phase);
-                                         \* lib.rs:open_output_stream | set_phase(Phase::Paused);
+    /\ phase' = cbPhase                  \* lib.rs:pull_output | set_phase(phase);
+                                         \* lib.rs:pull_output | set_phase(Phase::Paused);
     /\ cpc' = "idle"
     /\ UNCHANGED <<paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cbPhase, kpc, kDesired, presses>>

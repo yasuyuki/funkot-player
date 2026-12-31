@@ -1,9 +1,85 @@
+use funkot_player_core::audio_power::{FadeSignal, StreamErrorMark};
+use funkot_player_core::engine_observation::{EngineObservation, EngineSnapshot};
+use funkot_player_core::output_guard;
+use funkot_player_core::playback_diagnostics::PlaybackDiagnostics;
+use funkot_player_core::render_step::{record_event, RenderSource, RenderStep};
 use funkot_player_core::wire::{
-    HandshakeResponse, Operation, Request, ShutdownResponse, SPEC_EDITION, WIRE_VERSION,
+    HandshakeResponse, Operation, PullRequest, Request, ShutdownResponse, SPEC_EDITION,
+    WIRE_VERSION,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+
+struct Samples<'a> {
+    bits: &'a [u32],
+    cursor: usize,
+}
+
+impl RenderSource for Samples<'_> {
+    type Events = ();
+    fn poll_events(&mut self, _: usize) {}
+    fn position(&self) -> u64 {
+        (self.cursor / 2) as u64
+    }
+    fn main_snapshot(&self) -> Option<EngineSnapshot> {
+        Some(EngineSnapshot {
+            current: Some(0),
+            finished: false,
+        })
+    }
+    fn render(&mut self, out: &mut [f32]) -> usize {
+        for sample in out.iter_mut() {
+            *sample = f32::from_bits(self.bits[self.cursor]);
+            self.cursor += 1;
+        }
+        out.len() / 2
+    }
+}
+
+// One request simulates one fresh stream, preserving both envelopes across pulls.
+fn pull(req: PullRequest) -> Value {
+    let rate = req.sample_rate.get();
+    let source = Mutex::new(Samples {
+        bits: &req.samples,
+        cursor: 0,
+    });
+    let diagnostics = Arc::new(PlaybackDiagnostics::new());
+    let fade = FadeSignal::new();
+    let mut step = RenderStep::new(
+        rate,
+        &fade,
+        Arc::new(AtomicBool::new(req.paused)),
+        Arc::new(EngineObservation::new(None, false)),
+        Arc::clone(&diagnostics),
+    );
+    let errors = StreamErrorMark::new();
+    let ticks = AtomicU64::new(0);
+    let dropped = AtomicU64::new(0);
+    let (events, recorded) = mpsc::sync_channel(1);
+    let mut callback = output_guard::guarded(rate, |out, _: &()| {
+        let tick = RenderStep::begin(&errors, &ticks);
+        step.pull(&source, out, |_, _, _| {
+            record_event(&events, &dropped, tick)
+        });
+    });
+    let _contention = req.lock_miss.then(|| source.lock().unwrap());
+    // Pre-fill with a finite, in-range, non-zero value so a missing silence fill
+    // on an early return is NOT masked by output_guard turning NaN into 0.0.
+    let mut out = vec![0.25_f32; req.samples.len()];
+    for chunk in out.chunks_mut((req.frames.get() as usize).saturating_mul(2)) {
+        callback(chunk, &());
+        let _ = recorded.try_recv();
+    }
+    let stats = diagnostics.read().unwrap();
+    json!({"type":"res", "id":req.id, "ok":true,
+        "samples":out.into_iter().map(f32::to_bits).collect::<Vec<_>>(),
+        "render_lock_misses":stats.render_lock_misses,
+        "render_lock_missed_frames":stats.render_lock_missed_frames,
+        "events_dropped":dropped.load(Ordering::Relaxed)})
+}
 
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut line = Vec::new();
@@ -29,7 +105,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         wire_version: WIRE_VERSION,
                         spec_edition: SPEC_EDITION,
                         sut_name: env!("CARGO_BIN_NAME"),
-                        capabilities: &["handshake"],
+                        capabilities: &["handshake", "audio"],
                     },
                 )?;
             }
@@ -42,6 +118,20 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     }),
                 )?;
             }
+            Some(Operation::Seal(req)) => {
+                let samples: Vec<_> = req
+                    .samples
+                    .into_iter()
+                    .map(|bits| output_guard::seal(f32::from_bits(bits)).to_bits())
+                    .collect();
+                serde_json::to_writer(
+                    &mut output,
+                    &json!({"type":"res", "id":req.id, "ok":true, "samples":samples}),
+                )?;
+            }
+            Some(Operation::Pull(req)) if req.samples.len().is_multiple_of(2) => {
+                serde_json::to_writer(&mut output, &pull(req))?;
+            }
             Some(Operation::Shutdown(req)) => {
                 serde_json::to_writer(
                     &mut output,
@@ -51,12 +141,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     },
                 )?;
             }
-            None => {
+            None | Some(Operation::Pull(_)) => {
                 serde_json::to_writer(
                     &mut output,
                     &json!({
                         "type": "res", "id": id, "ok": false,
-                        "error": {"code": "invalid_request", "message": "expected a handshake or shutdown request"}
+                        "error": {"code": "invalid_request", "message": "invalid operation or request fields"}
                     }),
                 )?;
             }
@@ -113,7 +203,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.0.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

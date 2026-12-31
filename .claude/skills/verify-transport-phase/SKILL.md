@@ -5,14 +5,14 @@ description: >-
   paused, stalled, failed, disconnected) with TLC after any change to a
   set_phase call or PHASE write, Phase, record_pause_change, flip_paused, set_paused,
   playback_session_alive, start_impl, audio_thread, the audio callback in
-  open_output_stream, or verification/transport_phase. Also use it to redraw
+  RenderStep::pull or RenderRecorder::pull_output, or verification/transport_phase. Also use it to redraw
   the transport phase statechart.
 ---
 # Verify the transport phase
 
 `PHASE` in `src-tauri/src/lib.rs` is written by four threads with no single
 owner: `start_impl`, `audio_thread` (setup, first open, the watchdog loop),
-the cpal audio callback in `open_output_stream`, and the pause/play commands
+the cpal audio callback in `RenderStep::pull` and `RenderRecorder::pull_output`, and the pause/play commands
 (`toggle_pause` and `onNativeControl` actions 0, 4 and 5, through
 `flip_paused`, `set_paused` and `record_pause_change`). The UI
 (`transportMode.ts`) and Android's `playbackAlive` read it.
@@ -51,11 +51,11 @@ references are scoped by function name, not line number.
 Sync commit: `62206afec62e2640fdaddc298e15acaee51fd23a`. To see what changed since:
 
 ```sh
-git diff 62206afec62e2640fdaddc298e15acaee51fd23a -- src-tauri/src/lib.rs
+git diff 62206afec62e2640fdaddc298e15acaee51fd23a -- src-tauri/src/lib.rs player-core/src/render_step.rs
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
-only after you confirm each model action and its `lib.rs:FN | FRAGMENT`
+only after you confirm each model action and its `FILE.rs:FN | FRAGMENT`
 comment in `verification/transport_phase/TransportPhase.tla` still describes
 the code at the new commit.
 
@@ -108,7 +108,7 @@ violation as its shortest path in plain words.
 
 ## Update for an intended change
 
-Change the code, then the matching action, its `lib.rs:FN | FRAGMENT` comment,
+Change the code, then the matching action, its `FILE.rs:FN | FRAGMENT` comment,
 `SOURCE_REFERENCE_COUNT` and `PHASE_WRITERS` in `verification/check_transport_phase.py`,
 in the same commit. An action is one atomic load, store, swap or fetch_xor, or
 one section under the render mutex; split a two-step read-then-write into two

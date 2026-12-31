@@ -1,7 +1,7 @@
 ----------------------------- MODULE StreamSleep -----------------------------
 (* When the output stream sleeps while paused, and when it wakes.
    Source with the #272 fix: lib.rs
-   flip_paused / record_pause_change, the callback in open_output_stream, the
+   flip_paused / record_pause_change, the callback in RenderStep::pull, the
    audio_thread loop; audio_power.rs. Left out: StreamInvalidated, which asks
    for a reopen while callbacks go on, so the next sleep reports a loss.
    One action = one atomic access or one section that no other thread can see

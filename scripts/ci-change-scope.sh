@@ -132,6 +132,24 @@ classify() {
 
             spec/*|tck/*|.ael/*)
                 tck=true ;;
+            player-core/src/transport_fade.rs)
+                native=true
+                tck=true
+                cycle_reference=true
+                proof_output_guard=true ;;
+            player-core/src/engine_observation.rs|player-core/src/render_step.rs)
+                native=true
+                tck=true
+                proof_output_guard=true
+                proof_loom=true
+                if [ "$path" = player-core/src/render_step.rs ]; then
+                    proof_tlc_manual_next=true
+                    proof_tlc_transport_phase=true
+                fi ;;
+            player-core/src/output_guard.rs)
+                native=true
+                tck=true
+                proof_output_guard=true ;;
             player-core/*)
                 native=true
                 tck=true ;;
@@ -181,7 +199,7 @@ classify() {
                 native=true ;;
             src-tauri/tauri.conf.json|src-tauri/capabilities/*|src-tauri/icons/*|src-tauri/resources/*|src-tauri/tests/*)
                 native=true ;;
-            src-tauri/examples/*|src-tauri/src/transport_fade.rs|src-tauri/build.rs)
+            src-tauri/examples/*|src-tauri/build.rs)
                 native=true
                 cycle_reference=true
                 case $path in
@@ -194,8 +212,6 @@ classify() {
                     src-tauri/src/playlist_progress.rs|src-tauri/src/queue_progress.rs|src-tauri/src/playback_recovery.rs|src-tauri/src/playback_state.rs)
                         proof_kani=true
                         proof_tlc_source_switch=true ;;
-                    src-tauri/src/engine_observation.rs)
-                        proof_loom=true ;;
                     src-tauri/src/playlist_service.rs)
                         proof_loom=true
                         proof_tlc_source_switch=true ;;

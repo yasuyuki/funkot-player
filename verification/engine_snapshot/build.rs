@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let production = manifest.join("../../src-tauri/src/engine_observation.rs");
+    let production = manifest.join("../../player-core/src/engine_observation.rs");
     let allow = std::env::var("ENGINE_OBSERVATION_ALLOW_SUBSTITUTE")
         .ok()
         .as_deref()

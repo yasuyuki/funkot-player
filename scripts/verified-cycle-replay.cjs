@@ -74,7 +74,7 @@ function prepareCycleReference({ build, inputManifest, workDirectory, header, ca
       metadata.outcome !== null || canonical(metadata.first_live) !== canonical(firstLive) ||
       metadata.runtime?.core_revision !== proof.coreRevision || metadata.executable_sha256 !== binary.sha256 ||
       metadata.driver_source_sha256 !== hash(driver) || metadata.core_source_sha256 !== hash(engine) ||
-      metadata.transport_source_sha256 !== hash(path.join(player, 'src-tauri/src/transport_fade.rs')) ||
+      metadata.transport_source_sha256 !== hash(path.join(player, 'player-core/src/transport_fade.rs')) ||
       canonical(metadata.input_hashes) !== canonical(inputFiles.map(item => item.sha256)) || canonical(metadata.occurrences) !== '[0,1,0]' ||
       canonical(metadata.cycle_origin) !== canonical(origins[0]) || metadata.output?.engine_frame_zero !== 0 || metadata.output.frames !== pcm.frames || metadata.output.sha256 !== hash(waveFile) || options(metadata.engine_options) !== options(header.options)) {
     throw new Error('cycle reference producer does not match the build or fixed inputs');

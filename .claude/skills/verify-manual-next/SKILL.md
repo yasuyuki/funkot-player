@@ -95,11 +95,11 @@ Sync commit: `609a27fd92b397f159d833dd98ede837b93765e4` (core pin
 `94e3c43e28d6e5980eab63f174a244465731e5f2`). To see what changed since:
 
 ```sh
-git diff 609a27fd92b397f159d833dd98ede837b93765e4 -- src-tauri/src/lib.rs src-tauri/src/playlist_service.rs funkot-core.commit
+git diff 609a27fd92b397f159d833dd98ede837b93765e4 -- src-tauri/src/lib.rs player-core/src/render_step.rs src-tauri/src/playlist_service.rs funkot-core.commit
 ```
 
 Read every hunk inside the functions named above. Move the sync commit forward
-only after you confirm each model action and its `lib.rs:FN | FRAGMENT`
+only after you confirm each model action and its `FILE.rs:FN | FRAGMENT`
 comment in `verification/manual_next/ManualNext.tla` still describes the code
 at the new commit.
 
@@ -159,7 +159,7 @@ shortest path in plain words, one region for each thread.
 
 ## Update for an intended change
 
-Change the code, then the matching action, its `lib.rs:FN | FRAGMENT` comment,
+Change the code, then the matching action, its `FILE.rs:FN | FRAGMENT` comment,
 `SOURCE_REFERENCE_COUNT` and `WRITERS` in `verification/check_manual_next.py`,
 in the same commit. An action is one atomic load, store, fetch_add or
 try_send, or one section under the render mutex; split a read-then-write into

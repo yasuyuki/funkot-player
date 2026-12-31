@@ -310,7 +310,7 @@ Success is `"status": "PASS"` in the printed summary. That status means the four
 
 ## Output sample bound
 
-Every sample the app hands to the output device is finite and within `[-1.0, 1.0]`. The check runs the production `src-tauri/src/output_guard.rs` on all 2^32 `f32` values and confirms that each device stream is wrapped in it. It needs host `cargo` (via `rust-toolchain.toml`) and no Docker.
+Every sample the app hands to the output device is finite and within `[-1.0, 1.0]`. The check runs the production `player-core/src/output_guard.rs` on all 2^32 `f32` values and confirms that each device stream is wrapped in it. It needs host `cargo` (via `rust-toolchain.toml`) and no Docker.
 
 ```sh
 ./scripts/check-output-guard.sh /tmp/output-guard-proof

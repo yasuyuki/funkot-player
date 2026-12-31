@@ -5,6 +5,8 @@ test_self_sensitivity.py runs it to prove that the TCK notices each broken rule.
 
 import json
 import os
+import math
+import struct
 import subprocess
 import sys
 import time
@@ -62,9 +64,60 @@ def handshake(request, fault):
         }
     reply = {
         "type": "res", "id": request["id"], "ok": True, "wire_version": 1,
-        "spec_edition": "1.0.0", "sut_name": "fake", "capabilities": ["handshake"],
+        "spec_edition": "1.0.0", "sut_name": "fake", "capabilities": ["handshake", "audio"],
     }
     return {**reply, **HANDSHAKE_FAULTS.get(fault, {})}
+
+
+def audio(request, fault):
+    def bits(value):
+        return struct.unpack(">I", struct.pack(">f", value))[0]
+
+    def sample(word):
+        return struct.unpack(">f", struct.pack(">I", word))[0]
+
+    inputs = request["samples"]
+    reply = {"type": "res", "id": request["id"], "ok": True}
+    if request["op"] == "seal":
+        values = [sample(word) for word in inputs]
+        sealed = [bits(0 if math.isnan(v) else max(-1, min(1, v))) for v in values]
+        return {**reply, "samples": inputs if fault == "no_seal" else sealed}
+
+    frames = request["frames"]
+    count = len(inputs) // 2
+    miss = request["lock_miss"]
+    reply.update(render_lock_misses=math.ceil(count / frames) if miss else 0,
+                 render_lock_missed_frames=count if miss else 0, events_dropped=0)
+    if miss or request["paused"]:
+        if fault == "lost_miss":
+            reply["render_lock_misses"] = 0
+        reply["samples"] = inputs if fault == "unsafe_return" else [0] * len(inputs)
+        return reply
+
+    rate = request["sample_rate"]
+    full = max(1, round(rate / 100) - 1)
+    level = 0
+    out = []
+    gain = 1
+    step = 0
+    for i in range(0, len(inputs), 2):
+        if fault == "reset_fade" and i % (frames * 2) == 0:
+            level = 0
+        left, right = map(sample, inputs[i:i+2])
+        if not math.isfinite(left) or not math.isfinite(right):
+            out.extend([0, 0])
+            continue
+        fade = level / full
+        if left or right:
+            level = min(level + 1, full)
+        peak = max(abs(left), abs(right)) * fade
+        gain = min(1, gain + step)
+        if peak * gain > 1:
+            gain = 1 / peak
+            step = (1 - gain) / rate
+        out.extend([bits(left * fade * gain), bits(right * fade * gain)])
+    reply["samples"] = out
+    return reply
 
 
 def main():
@@ -94,7 +147,10 @@ def main():
             print("starting", flush=True)
         if fault == "sends_event":
             send({"type": "event", "ev": "started", "data": {}})
-        send(handshake(request, fault))
+        if request["op"] in ("seal", "pull"):
+            send(audio(request, fault))
+        else:
+            send(handshake(request, fault))
     return 0
 
 

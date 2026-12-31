@@ -1,5 +1,12 @@
 //! Player logic shared by the application and the headless TCK.
 
+pub mod audio_power;
+pub mod engine_observation;
+pub mod output_guard;
+pub mod playback_diagnostics;
+pub mod render_step;
+pub mod transport_fade;
+
 pub mod ports {
     pub mod driving {
         pub mod transport {}
@@ -9,7 +16,7 @@ pub mod ports {
     }
 
     pub mod driven {
-        pub mod audio_out {}
+        pub mod audio_out;
         pub mod time {}
         pub mod media_files {}
         pub mod persistence {}
@@ -37,6 +44,8 @@ pub mod wire {
     #[serde(tag = "op", rename_all = "snake_case")]
     pub enum Operation {
         Handshake(HandshakeRequest),
+        Seal(SealRequest),
+        Pull(PullRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -45,6 +54,24 @@ pub mod wire {
     pub struct HandshakeRequest {
         pub id: String,
         pub wire_version: u64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SealRequest {
+        pub id: String,
+        pub samples: Vec<u32>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct PullRequest {
+        pub id: String,
+        pub sample_rate: std::num::NonZeroU32,
+        pub frames: std::num::NonZeroU32,
+        pub lock_miss: bool,
+        pub paused: bool,
+        pub samples: Vec<u32>,
     }
 
     #[derive(Debug, Deserialize)]

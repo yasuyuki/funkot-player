@@ -6,12 +6,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct EngineSnapshot {
+pub struct EngineSnapshot {
     pub current: Option<usize>,
     pub finished: bool,
 }
 
-pub(crate) struct EngineObservation {
+pub struct EngineObservation {
     sequence: AtomicU64,
     current_present: AtomicBool,
     current: AtomicUsize,
@@ -19,7 +19,7 @@ pub(crate) struct EngineObservation {
 }
 
 impl EngineObservation {
-    pub(crate) fn new(current: Option<usize>, finished: bool) -> Self {
+    pub fn new(current: Option<usize>, finished: bool) -> Self {
         Self {
             sequence: AtomicU64::new(0),
             current_present: AtomicBool::new(current.is_some()),
@@ -28,7 +28,7 @@ impl EngineObservation {
         }
     }
 
-    pub(crate) fn publish(&self, current: Option<usize>, finished: bool) {
+    pub fn publish(&self, current: Option<usize>, finished: bool) {
         self.sequence.fetch_add(1, Ordering::SeqCst);
         self.current_present
             .store(current.is_some(), Ordering::SeqCst);
@@ -39,7 +39,7 @@ impl EngineObservation {
         self.sequence.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub(crate) fn read(&self) -> Option<EngineSnapshot> {
+    pub fn read(&self) -> Option<EngineSnapshot> {
         self.read_after_before(|| {})
     }
 

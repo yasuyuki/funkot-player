@@ -104,13 +104,16 @@ classified src-tauri/tauri.conf.json src-tauri/capabilities/default.json src-tau
 classified src-tauri/src/mix_duration.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true)" 'general rust source'
 
-classified src-tauri/src/output_guard.rs \
+classified player-core/src/output_guard.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true)" 'output guard source'
 
 classified src-tauri/src/playback_recovery.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_kani=true proof_tlc_source_switch=true)" 'playback recovery source'
 
-classified src-tauri/src/engine_observation.rs \
+classified player-core/src/render_step.rs \
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_manual_next=true proof_tlc_transport_phase=true)" 'shared render callback'
+
+classified player-core/src/engine_observation.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true)" 'engine observation source'
 
 classified src-tauri/src/playlist_service.rs \
@@ -125,7 +128,7 @@ classified src-tauri/src/lib.rs \
 classified src/App.svelte src-tauri/src/mix_duration.rs \
     | expect "$(flags frontend=true native=true tck=true proof_output_guard=true)" 'frontend and general rust'
 
-classified src-tauri/src/transport_fade.rs \
+classified player-core/src/transport_fade.rs \
     | expect "$(flags native=true tck=true cycle_reference=true proof_output_guard=true)" 'transport fade'
 
 classified src-tauri/examples/diagnostic_cycle_reference.rs \

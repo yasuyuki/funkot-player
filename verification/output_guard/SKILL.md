@@ -3,7 +3,7 @@ name: verify-output-guard
 description: >-
   Proves that every sample funkot-player hands to the output device is finite
   and within [-1.0, 1.0]. Use when a change touches
-  src-tauri/src/output_guard.rs, any build_output_stream call, code that
+  player-core/src/output_guard.rs, any build_output_stream call, code that
   writes the device buffer after the engine renders, or
   verification/output_guard. A new audio output path requires this check even
   when the diff never names the guard.
@@ -19,7 +19,7 @@ The engine does not provide this bound. RMS normalization can raise a quiet trac
 
 | Code | What the check establishes |
 |---|---|
-| `seal` in `src-tauri/src/output_guard.rs` | For all 2^32 `f32` values: the result is within `[-1.0, 1.0]`, an in-range sample comes back bit for bit, an over becomes `1.0` or `-1.0`, and NaN becomes `0.0`. |
+| `seal` in `player-core/src/output_guard.rs` | For all 2^32 `f32` values: the result is within `[-1.0, 1.0]`, an in-range sample comes back bit for bit, an over becomes `1.0` or `-1.0`, and NaN becomes `0.0`. |
 | `guarded` and `Limiter::process` in the same file | For all 2^32 values in either channel, beside eight kinds of neighbour, with the limiter's gain carried between buffers: the callback leaves only samples within `[-1.0, 1.0]`. |
 | every `.build_output_stream(` under `src-tauri` | Its callback argument is `output_guard::guarded(`. The count of streams equals the count of wrapped streams, and at least one exists. |
 
@@ -52,7 +52,7 @@ A failure is a modeling error only when `check.py` or `src/lib.rs` no longer des
 1. Re-read `guarded`. Completion: `seal` is still applied to every element of `out` after every other write.
 2. If audio now reaches a device by another route (a second stream, another audio API, a sample format other than `f32`), route it through `guarded` first. A route the regular expression in `check.py` cannot see is outside this check until `streams()` is extended to count it.
 3. Run the script. Completion: `PASS`.
-4. If `output_guard.rs`, `src/lib.rs`, `build.rs` or `check.py` changed, show that the check can still fail. Copy `src-tauri/src/output_guard.rs` to a temporary file, delete the three-line `for sample in out.iter_mut()` loop from `guarded` in the copy, and run:
+4. If `output_guard.rs`, `src/lib.rs`, `build.rs` or `check.py` changed, show that the check can still fail. Copy `player-core/src/output_guard.rs` to a temporary file, delete the three-line `for sample in out.iter_mut()` loop from `guarded` in the copy, and run:
 
    ```sh
    OUTPUT_GUARD_RS="$copy" OUTPUT_GUARD_ALLOW_SUBSTITUTE=1 CARGO_TARGET_DIR="$(mktemp -d)" \

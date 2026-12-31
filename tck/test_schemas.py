@@ -108,6 +108,16 @@ class SchemasTest(unittest.TestCase):
             (["settings", "allow_non_funkot"], None),
         ])
 
+    def test_audio_wire_rejects_near_misses(self):
+        schema = Schema.load("tck-wire")
+        req = {"type": "req", "id": "1", "op": "pull", "frames": 17, "sample_rate": 48000,
+               "samples": [0, 4294967295], "lock_miss": False, "paused": False}
+        schema.validate(req)
+        self.assert_near_misses(schema, req, [
+            (["extra"], 0), (["frames"], 0), (["sample_rate"], -1), (["lock_miss"], 1),
+            (["samples", 1], 4294967296), (["samples", 0], -1), (["op"], "seal"),
+        ])
+
     def test_trace_envelope_schema_rejects_near_misses(self):
         schema = Schema.load("trace-envelope")
         schema.validate(TRACE)
