@@ -16,6 +16,8 @@ outputs:
     value: ${{ steps.scope.outputs.native }}
   tck:
     value: ${{ steps.scope.outputs.tck }}
+  android_apk:
+    value: ${{ steps.scope.outputs.android_apk }}
   cycle_reference:
     value: ${{ steps.scope.outputs.cycle_reference }}
   dev_attribution:

@@ -9,6 +9,10 @@
   },
   {
     "app": "github-actions",
+    "name": "TCK self-sensitivity and headless SUT"
+  },
+  {
+    "app": "github-actions",
     "name": "Release-only invariants"
   },
   {
@@ -66,5 +70,9 @@
   {
     "app": "github-actions",
     "name": "Playback models"
+  },
+  {
+    "app": "github-actions",
+    "name": "android"
   }
 ]
