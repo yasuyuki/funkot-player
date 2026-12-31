@@ -4,12 +4,12 @@ use funkot_core::engine::{
     FirstLiveReplayUpgradeAdoption,
 };
 use funkot_core::EngineOptions;
+use funkot_player_core::transport_fade;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use funkot_player_core::transport_fade;
 
 const CORE_MARKER: &str = concat!(
     "FUNKOT_CYCLE_CORE_REVISION:",
