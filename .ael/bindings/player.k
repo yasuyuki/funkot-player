@@ -8,5 +8,5 @@ impl.Bind(ref.requirement("FP-AUD-001")) {
 }
 
 impl.Bind(ref.requirement("FP-PLAT-002")) {
-    verified_by = [impl.file("scripts/check-release-invariants.sh", purpose = "Checks the JNI names, minimum SDK, page alignment, context setup and import guards.")]
+    verified_by = [impl.file("scripts/check-release-invariants.sh", purpose = "Checks the JNI names, distribution identity, minimum SDK, page alignment, context setup and import guards.")]
 }

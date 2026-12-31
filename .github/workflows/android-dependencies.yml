@@ -18,16 +18,23 @@ on:
       - 'rust-toolchain.toml'
       - 'toolchain.versions'
       - 'src-tauri/gen/android/**'
+      - 'src-tauri/src/**'
       - 'src-tauri/tauri*.json'
       - 'src-tauri/build.rs'
+      - 'player-core/**'
+      - 'shell/**'
       - 'Dockerfile'
       - 'dev.sh'
       - 'scripts/check-android-r8-jni.py'
+      - 'scripts/check-apk-elf-16k.py'
+      - 'scripts/check-distribution-identity.py'
+      - 'packaging/distribution-identity.json'
       - '.github/workflows/android-dependencies.yml'
   push:
     branches: ['**']
     paths:
       - 'scripts/check-android-r8-jni.py'
+      - 'scripts/check-apk-elf-16k.py'
       - '.github/workflows/android-dependencies.yml'
 
 permissions:
@@ -104,7 +111,7 @@ jobs:
           git diff --exit-code -- src-tauri/Cargo.lock package-lock.json src-tauri/gen/android
       # Only release runs R8, so the debug APK cannot show a JNI method that R8 removed or renamed.
       # There is no keystore here, so Gradle leaves the APK unsigned; it is not uploaded.
-      - name: Build the unsigned release APK and check its JNI methods after R8
+      - name: Build the unsigned release APK and check JNI methods and ELF 16 KB alignment
         if: inputs.target != 'x86_64'
         working-directory: funkot-player
         env:
@@ -113,7 +120,8 @@ jobs:
         run: |
           ./dev.sh sh -ec '
             npx tauri android build --ci --apk --target aarch64 -- --locked
-            python3 scripts/check-android-r8-jni.py src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk'
+            python3 scripts/check-android-r8-jni.py src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+            python3 scripts/check-apk-elf-16k.py src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk'
           git diff --exit-code -- src-tauri/Cargo.lock package-lock.json src-tauri/gen/android
       - name: Prepare Android caches from container root
         if: github.ref == 'refs/heads/main' && (steps.android-cargo.outputs.cache-hit != 'true' || steps.android-gradle.outputs.cache-hit != 'true')

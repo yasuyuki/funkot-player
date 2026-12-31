@@ -301,6 +301,11 @@ cmd_build() {
     package=$(verify_identity "$player" "$APK_REL")
     r_package=$package
 
+    stage="checking R8 JNI methods on the signed APK"
+    ./dev.sh python3 scripts/check-android-r8-jni.py "$APK_REL"
+    stage="checking ELF 16 KB alignment on the signed APK"
+    python3 scripts/check-apk-elf-16k.py "$APK_REL"
+
     stage="copying the APK"
     drop=$(drop_apk)
     mkdir -p "$(dirname "$drop")"

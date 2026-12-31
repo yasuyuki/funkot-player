@@ -79,6 +79,12 @@ jobs:
         shell: bash
         run: ./scripts/check-msix-languages.sh packaging/msix/out/*.msix
 
+      - name: Verify packed MSIX identity and static CRT
+        shell: bash
+        run: |
+          python scripts/check-msix-identity.py packaging/msix/out/*.msix
+          python scripts/check-pe-static-crt.py src-tauri/target/release/funkot-player.exe
+
       - name: Smoke test native current-track endpoint
         run: node --test scripts/current-track-process.test.mjs
 

@@ -195,6 +195,16 @@ check_import_has_in_flight_before_read_dir() {
     return 1
 }
 
+check_distribution_identity() {
+    python3 scripts/check-distribution-identity.py
+}
+
+check_release_script_unit_tests() {
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest \
+        scripts/test_check_apk_elf_16k.py \
+        scripts/test_check_pe_static_crt.py
+}
+
 check_jni_keep_rules                 || status=1
 check_load_class_literals            || status=1
 check_android_signed_release_build   || status=1
@@ -205,6 +215,8 @@ check_no_app_class_find_class        || status=1
 check_android_dev_profile_opt_level  || status=1
 check_main_activity_import_guard     || status=1
 check_import_has_in_flight_before_read_dir || status=1
+check_distribution_identity          || status=1
+check_release_script_unit_tests      || status=1
 
 if [ "$status" = 0 ]; then
     echo "release-only invariants: OK"
