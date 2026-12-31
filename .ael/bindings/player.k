@@ -107,3 +107,8 @@ impl.Bind(ref.requirement("FP-ORCH-009")) {
         impl.symbol("supply_pop_preserves_unstarted_occurrence_across_restart")
     ]
 }
+
+impl.Bind(ref.requirement("FP-ORCH-002")) {
+    verified_by = [impl.symbol("test_control_trace", file = "tck/conformance.py")]
+    unverified = [impl.Gap {reason = "The smoke test checks snapshots and trace order for one deterministic run. Concurrent interleavings and trace validation remain for W1-05."}]
+}

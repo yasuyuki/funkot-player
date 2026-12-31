@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import shutil
 import subprocess
 import sys
@@ -19,8 +18,9 @@ from check_transport_phase import function_bodies, layout_free
 SPEC = "verification/manual_next/ManualNext.tla"
 CONFIG = "verification/manual_next/ManualNext.cfg"
 SOURCE = "src-tauri/src/lib.rs"
+CORE = "player-core/src/control_core.rs"
 RENDER = "player-core/src/render_step.rs"
-PLAYER_SOURCES = (SOURCE, RENDER, SPEC, CONFIG, "verification/check_manual_next.py")
+PLAYER_SOURCES = (SOURCE, CORE, RENDER, SPEC, CONFIG, "verification/check_manual_next.py")
 
 RULES = (
     "SentNextNotStuck",
@@ -52,11 +52,12 @@ VARIANTS = (
 # Any atomic method other than load counts as a write.
 ATOMIC_WRITE = re.compile(
     r"\b(MANUAL_NEXT_PENDING|MANUAL_NEXT_IN_FLIGHT|MANUAL_NEXT_EXPECTED_INDEX|NEXT_PREPARED"
-    r"|LIBRARY_ANALYSIS_BUSY)\s*\.\s*(?!load\b)(\w+)\("
+    r"|LIBRARY_ANALYSIS_BUSY)\s*\.\s*(?!load\b)(\w+)\(", re.IGNORECASE
 )
 CALLS = (
     "claim_analysis()",
     "nav_tx.try_send(",
+    ".send_next(",
     "forget_discarded_manual_next()",
     "dispatch_manual_next(",
     "switch_while_paused(",
@@ -82,7 +83,7 @@ WRITERS = {
     "dispatch_manual_next": {
         "MANUAL_NEXT_PENDING.store(": 3,
         "MANUAL_NEXT_IN_FLIGHT.store(": 2,
-        "nav_tx.try_send(": 1,
+        ".send_next(": 1,
         "switch_while_paused(": 1,
     },
     "switch_while_paused": {
@@ -90,6 +91,7 @@ WRITERS = {
         "MANUAL_NEXT_PENDING.store(": 1,
         "publish_paused_engine(": 2,
     },
+    "send_next": {"nav_tx.try_send(": 1},
     "refresh_next_while_paused": {"publish_paused_engine(": 1},
     "claim_analysis": {"LIBRARY_ANALYSIS_BUSY.fetch_add(": 1},
     "drop": {"LIBRARY_ANALYSIS_BUSY.fetch_sub(": 1},
@@ -97,22 +99,23 @@ WRITERS = {
 }
 SOURCE_REFERENCE_COUNT = 59
 SOURCE_REFERENCE = re.compile(
-    r"\\\*\s+(?P<file>lib|render_step)\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
+    r"\\\*\s+(?P<file>lib|control_core|render_step)\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
 
 
 def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
-    sources = {"lib": function_bodies((tree / SOURCE).read_text())}
+    sources = {"lib": function_bodies((tree / SOURCE).read_text(encoding="utf-8"))}
     references = 0
-    for line_number, line in enumerate((tree / SPEC).read_text().splitlines(), start=1):
-        if "\\* lib.rs" not in line and "\\* render_step.rs" not in line:
+    for line_number, line in enumerate((tree / SPEC).read_text(encoding="utf-8").splitlines(), start=1):
+        if "\\* lib.rs" not in line and "\\* render_step.rs" not in line and "\\* control_core.rs" not in line:
             continue
         match = SOURCE_REFERENCE.search(line)
         location = f"ManualNext.tla:{line_number}"
         if match is None:
             raise RuntimeError(f"source reference {location} must read '<file>.rs:<fn> | <fragment>'")
         if match["file"] not in sources:
-            sources["render_step"] = function_bodies((tree / RENDER).read_text())
+            path = CORE if match["file"] == "control_core" else RENDER
+            sources[match["file"]] = function_bodies((tree / path).read_text(encoding="utf-8"))
         bodies = sources[match["file"]]
         function, fragment = match["function"], match["fragment"]
         if function not in bodies:
@@ -126,22 +129,22 @@ def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
 
 
 def validate_writers(tree, expected=WRITERS):
-    bodies = function_bodies((tree / SOURCE).read_text())
+    text = (tree / SOURCE).read_text(encoding="utf-8")
+    text += "\n" + (tree / CORE).read_text(encoding="utf-8")
+    bodies = function_bodies(text)
     found = {}
     for name, texts in bodies.items():
         counts = {}
         for body in texts:
             for atomic, method in ATOMIC_WRITE.findall(body):
-                write = f"{atomic}.{method}("
+                write = f"{atomic.upper()}.{method}("
                 counts[write] = counts.get(write, 0) + 1
         for write in CALLS:
             # A function's own name in its signature is not a call.
             count = sum(layout_free(body).count(write) for body in texts)
             if write.endswith("(") and write == f"{name}(":
-                count -= len(texts)
+                count -= sum(write in layout_free(body.split("{", 1)[0]) for body in texts)
             if write == "claim_analysis()" and name == "claim_analysis":
-                count -= len(texts)
-            if write == "forget_discarded_manual_next()" and name == "forget_discarded_manual_next":
                 count -= len(texts)
             if count:
                 counts[write] = count
@@ -232,7 +235,7 @@ def main():
             if re.search(r'version "25[."]', java_version) is None:
                 raise RuntimeError("Java 25 is required")
             summary["tools"] = {"tlc": "1.7.4", "jar_sha256": shared.TLC_SHA256, "java": java_version.splitlines()[0]}
-            cfg = (tree / CONFIG).read_text()
+            cfg = (tree / CONFIG).read_text(encoding="utf-8")
             summary["rules"] = check_rules(tree, out, args.java, jar, cfg, started)
             summary["variants"] = {}
             with concurrent.futures.ThreadPoolExecutor(
@@ -264,7 +267,7 @@ def main():
         summary["error"] = str(error)
     summary.update(
         wall_seconds=round(time.monotonic() - started, 3),
-        peak_child_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024,
+        peak_child_bytes=shared.peak_child_bytes(),
     )
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

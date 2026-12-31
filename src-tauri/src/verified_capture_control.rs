@@ -166,8 +166,13 @@ fn run(app: &tauri::AppHandle, control: &mut Control) -> Result<(), String> {
         }
         if next
             && !next_sent
-            && super::NEXT_PREPARED.load(std::sync::atomic::Ordering::Acquire)
-            && super::MAIN_FRAMES.load(std::sync::atomic::Ordering::Acquire) > 0
+            && super::control()
+                .next_prepared
+                .load(std::sync::atomic::Ordering::Acquire)
+            && super::control()
+                .main_frames
+                .load(std::sync::atomic::Ordering::Acquire)
+                > 0
         {
             super::request_skip_next()?;
             next_sent = true;

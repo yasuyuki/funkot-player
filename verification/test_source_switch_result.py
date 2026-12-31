@@ -25,6 +25,15 @@ class SourceSwitchResultTests(unittest.TestCase):
         self.out = self.tree / "evidence"
         self.out.mkdir()
         self.java = self.tree / "java-probe"
+        if sys.platform == "win32":
+            from unittest.mock import patch
+            # Windows does not execute a Python shebang. Start the same real probe.
+            popen = subprocess.Popen
+            def launch(args, **kwargs):
+                if args[0] == str(self.java):
+                    args = [sys.executable, *args]
+                return popen(args, **kwargs)
+            self.enterContext(patch.object(CHECK.subprocess, "Popen", launch))
         self.marker = self.tree / "executed"
 
     def run_result(self, output, status=0, violation=None, started=None):

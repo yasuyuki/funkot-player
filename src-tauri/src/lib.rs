@@ -21,7 +21,9 @@ mod verified_capture_control;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -37,6 +39,43 @@ use funkot_player_core::queue::{self, DrainPolicy, QueueItem, QueueOrigin, Share
 use funkot_player_core::{playback_state, playlist_progress, playlists, queue_progress};
 type HostSource = queue::NormalSupply<funkot_core::decode::AudioBuffer>;
 
+#[cfg(test)]
+use funkot_player_core::control_core::{
+    is_stale_audition_event, manual_next_completed, NowTracker,
+};
+use funkot_player_core::control_core::{
+    manual_next_owns_analysis, ControlCore, ManualNextPress, NextPlayback, PauseRequest, Phase,
+    PlaybackChange, ALREADY_STARTED,
+};
+use funkot_player_core::ports::driven::core_engine::CoreEngine;
+use funkot_player_core::ports::driven::{
+    core_media::CoreMedia,
+    media_files::{Listing, MediaFiles},
+};
+static RUNTIME: OnceLock<AppRuntime> = OnceLock::new();
+struct AppRuntime {
+    core: ControlCore,
+    media: NativeMedia,
+    playback: OnceLock<Playback>,
+    data_dir: OnceLock<PathBuf>,
+    app_handle: OnceLock<tauri::AppHandle>,
+    service_running: AtomicBool,
+    played_duration: Mutex<Option<(PathBuf, Option<f64>)>>,
+}
+fn runtime() -> &'static AppRuntime {
+    RUNTIME.get_or_init(|| AppRuntime {
+        core: ControlCore::new(),
+        media: NativeMedia,
+        playback: OnceLock::new(),
+        data_dir: OnceLock::new(),
+        app_handle: OnceLock::new(),
+        service_running: AtomicBool::new(false),
+        played_duration: Mutex::new(None),
+    })
+}
+fn control() -> &'static ControlCore {
+    &runtime().core
+}
 struct Playback {
     paused: Arc<AtomicBool>,
     nav_tx: SyncSender<NavAction>,
@@ -50,29 +89,13 @@ impl Playback {
     /// The user paused the mix. An audition also pauses it while it is built.
     fn paused_by_user(&self, render: &RenderState) -> bool {
         self.paused.load(Ordering::Acquire)
-            && !AUDITION_PREPARING.load(Ordering::Acquire)
-            && !AUDITIONING.load(Ordering::Acquire)
+            && !control().audition_preparing.load(Ordering::Acquire)
+            && !control().auditioning()
             && render.audition.is_none()
     }
 
-    /// Stands in for the callback, which does not render while paused.
-    fn publish_paused_engine(&self, render: &mut RenderState) {
-        for event in render.engine.poll_events() {
-            self.send_event(PlaybackEvent::Engine {
-                event,
-                audition: false,
-            });
-        }
-        publish_next_state(&render.engine);
-        FRAMES_UNTIL_TRANSITION.store(
-            render.engine.frames_until_transition().unwrap_or(u64::MAX),
-            Ordering::Relaxed,
-        );
-        self.publish_engine_observation(&render.engine);
-    }
-
     fn send_event(&self, event: PlaybackEvent) {
-        record_event(&self.event_tx, &EVENTS_DROPPED, event);
+        record_event(&self.event_tx, &control().events_dropped, event);
     }
     fn publish_engine_observation(&self, engine: &Engine) {
         self.observation
@@ -88,20 +111,12 @@ impl Playback {
     }
 }
 
-static PLAYBACK: OnceLock<Playback> = OnceLock::new();
-
-static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-static STREAM_WAKE: OnceLock<audio_power::StreamWake> = OnceLock::new();
-
 fn stream_wake() -> &'static audio_power::StreamWake {
-    STREAM_WAKE.get_or_init(audio_power::StreamWake::new)
+    &control().wake
 }
 
-static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
-
 fn emit_playback_changed() {
-    if let Some(app) = APP_HANDLE.get() {
+    if let Some(app) = runtime().app_handle.get() {
         use tauri::Emitter;
         let _ = app.emit("playback-changed", ());
     }
@@ -112,8 +127,6 @@ static ALLOW_NON_FUNKOT: AtomicBool = AtomicBool::new(true);
 /// Whether Android's foreground playback service has been started for this
 /// process. Settings-only actions must not call `syncFrom` before playback:
 /// `startForegroundService` would otherwise create a ghost notification.
-static SERVICE_RUNNING: AtomicBool = AtomicBool::new(false);
-
 static LOCALE_TAG: Mutex<String> = Mutex::new(String::new());
 
 static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
@@ -141,112 +154,10 @@ mod labeling_mode_tests {
     }
 }
 
-static FOLDER_POS: AtomicUsize = AtomicUsize::new(0);
-
-static FOLDER_LEN: AtomicUsize = AtomicUsize::new(0);
-
-static AUDITIONING: AtomicBool = AtomicBool::new(false);
-
-static AUDITION_PREPARING: AtomicBool = AtomicBool::new(false);
-
-static AUDITION_LOCK: Mutex<()> = Mutex::new(());
-
-fn try_audition_lock() -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    match AUDITION_LOCK.try_lock() {
-        Ok(guard) => Ok(guard),
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-        Err(std::sync::TryLockError::WouldBlock) => Err("audition in progress".into()),
-    }
-}
-
-struct AuditionSession {
-    pair: Option<(PathBuf, PathBuf)>,
-    parked_now: Option<PathBuf>,
-    parked_previous: Option<PathBuf>,
-    parked_in_progress: Option<(PathBuf, PathBuf, Origin, u64, u64)>,
-    parked_now_started_frames: Option<u64>,
-    parked_now_entry_frame_out: u64,
-}
-
-static AUDITION_SESSION: Mutex<AuditionSession> = Mutex::new(AuditionSession {
-    pair: None,
-    parked_now: None,
-    parked_previous: None,
-    parked_in_progress: None,
-    parked_now_started_frames: None,
-    parked_now_entry_frame_out: 0,
-});
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum Phase {
-    Idle = 0,
-    Starting = 1,
-    Playing = 2,
-    Paused = 3,
-    Stalled = 4,
-    Failed = 5,
-    Disconnected = 6,
-}
-
-impl Phase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Phase::Idle => "idle",
-            Phase::Starting => "starting",
-            Phase::Playing => "playing",
-            Phase::Paused => "paused",
-            Phase::Stalled => "stalled",
-            Phase::Failed => "failed",
-            Phase::Disconnected => "disconnected",
-        }
-    }
-
-    fn from_u8(v: u8) -> Phase {
-        match v {
-            1 => Phase::Starting,
-            2 => Phase::Playing,
-            3 => Phase::Paused,
-            4 => Phase::Stalled,
-            5 => Phase::Failed,
-            6 => Phase::Disconnected,
-            _ => Phase::Idle,
-        }
-    }
-}
-
-static PHASE: AtomicU8 = AtomicU8::new(Phase::Idle as u8);
-
-fn set_phase(p: Phase) {
-    PHASE.store(p as u8, Ordering::Relaxed);
-}
-
-fn get_phase() -> Phase {
-    Phase::from_u8(PHASE.load(Ordering::Relaxed))
-}
-
-fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
-    audio_power::STREAM_FADE_SILENT.invalidate();
-    if now_paused {
-        // One read-modify-write: the audio thread can store Disconnected or
-        // Failed between a separate load and store.
-        // Keep the operation named by the transport-phase proof source reference.
-        #[allow(deprecated)]
-        let _ = PHASE.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |p| match Phase::from_u8(p) {
-                Phase::Disconnected | Phase::Failed => None,
-                _ => Some(Phase::Paused as u8),
-            },
-        );
-    }
-    persist_pause_state(paused);
-}
-
 fn persist_pause_state(paused: &AtomicBool) {
     {
-        let mut session = SESSION
+        let mut session = control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         session.paused = paused.load(Ordering::Relaxed);
@@ -255,37 +166,23 @@ fn persist_pause_state(paused: &AtomicBool) {
 }
 
 fn resume_finished_engine_before_play() {
-    if let Some(playback) = PLAYBACK.get() {
+    if let Some(playback) = runtime().playback.get() {
         playback.resume_finished_engine();
     }
 }
 
-fn flip_paused(paused: &AtomicBool) -> bool {
-    if paused.load(Ordering::Relaxed) {
-        resume_finished_engine_before_play();
-    }
-    let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
-    record_pause_change(paused, now_paused);
+fn change_native_pause(paused: &AtomicBool, request: PauseRequest) -> Option<bool> {
+    let value = control().change_pause(paused, request, resume_finished_engine_before_play)?;
+    persist_pause_state(paused);
     stream_wake().notify();
-    now_paused
+    Some(value)
 }
-
+fn flip_paused(paused: &AtomicBool) -> bool {
+    change_native_pause(paused, PauseRequest::Toggle).expect("toggle always changes pause")
+}
 #[cfg(any(target_os = "android", test))]
 fn set_paused(paused: &AtomicBool, desired: bool) -> bool {
-    let prior = paused.load(Ordering::Relaxed);
-    if prior == desired {
-        return false;
-    }
-    if prior && !desired {
-        resume_finished_engine_before_play();
-    }
-    let previous = paused.swap(desired, Ordering::Relaxed);
-    if previous == desired {
-        return false;
-    }
-    record_pause_change(paused, desired);
-    stream_wake().notify();
-    true
+    change_native_pause(paused, PauseRequest::Set(desired)).is_some()
 }
 
 fn ensure_pause_allowed(auditioning: bool, preparing: bool) -> Result<(), String> {
@@ -800,14 +697,10 @@ struct SetMusicDirResult {
 /// Runs on a worker thread (`commands!`): `FileDialog::pick_folder` blocks,
 /// so it must never run on the main thread.
 #[tauri::command]
-fn set_music_dir(
-    app: tauri::AppHandle,
-    state: tauri::State<AppState>,
-    title: String,
-) -> Result<SetMusicDirResult, String> {
+fn set_music_dir(app: tauri::AppHandle, title: String) -> Result<SetMusicDirResult, String> {
     #[cfg(mobile)]
     {
-        let _ = (&app, &state, &title);
+        let _ = (&app, &title);
         Err("unsupported_platform".into())
     }
     #[cfg(desktop)]
@@ -835,7 +728,7 @@ fn set_music_dir(
         store_picked_music_dir(data, &path)?;
 
         let dirs = resolve_dirs(&app)?;
-        let restart_required = *state.started.lock().unwrap();
+        let restart_required = *control().started.lock().unwrap();
         Ok(SetMusicDirResult {
             changed: true,
             dirs,
@@ -991,17 +884,16 @@ struct FolderLabelUndo {
 
 static LAST_FOLDER_LABEL_UNDO: Mutex<Option<Vec<FolderLabelUndo>>> = Mutex::new(None);
 
-static SESSION: Mutex<store::Session> = Mutex::new(store::Session::new());
-
 fn persist_session() {
-    let Some(dir) = DATA_DIR.get() else {
-        log::warn!("persist_session: DATA_DIR not resolved yet");
+    let Some(dir) = runtime().data_dir.get() else {
+        log::warn!("persist_session: data directory not resolved yet");
         return;
     };
     let _saving = SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let session = SESSION
+    let session = control()
+        .session
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
@@ -1013,7 +905,7 @@ fn persist_session() {
 struct AppState {
     log_rx: Mutex<Option<Receiver<String>>>,
     lines: Mutex<Vec<String>>,
-    started: Mutex<bool>,
+
     queue: SharedQueue,
 }
 
@@ -1022,7 +914,7 @@ impl Default for AppState {
         Self {
             log_rx: Mutex::new(None),
             lines: Mutex::new(Vec::new()),
-            started: Mutex::new(false),
+
             queue: queue::new_shared_queue(),
         }
     }
@@ -1064,70 +956,6 @@ impl StallWatch {
 
     fn reset_silence(&mut self) {
         self.silent_frames = 0;
-    }
-}
-
-const STUCK_SECS_BEFORE_LOST: u32 = 3;
-
-/// Turns "is the cpal data callback still being invoked at all" into a UI
-/// phase decision.
-///
-/// This exists for exactly the failure `StallWatch` cannot see: when the
-/// output device disconnects (e.g. a Bluetooth speaker drops), cpal's AAudio
-/// host on Android stops calling the data callback — not "produces silence",
-/// *stops running*. `StallWatch` lives inside that same callback, so it cannot
-/// report anything once the callback itself is gone; only an outside observer
-/// comparing [`CALLBACK_TICKS`] against its own clock can notice. `audio_thread`
-/// then drops the stream and retries reopen.
-///
-/// Like `StallWatch`, this is a pure state machine with no channel, lock, or
-/// clock of its own, so it can be driven and tested without any of those —
-/// the caller (`audio_thread`'s idle loop) supplies both the current tick
-/// count and its own once-a-second cadence.
-struct CallbackWatch {
-    last_ticks: u64,
-    stuck_secs: u32,
-}
-
-impl CallbackWatch {
-    fn new(ticks: u64) -> Self {
-        Self {
-            last_ticks: ticks,
-            stuck_secs: 0,
-        }
-    }
-
-    /// Call once a second with the current value of [`CALLBACK_TICKS`] and
-    /// whether the stream's error callback has fired since the last stream
-    /// (re)start. Returns whether the callback should be reported lost.
-    ///
-    /// `error_seen` alone never reports a loss: if `ticks` is still moving the
-    /// stream is plainly still alive (cpal can call the error callback for
-    /// conditions it recovers from on its own), and a false "disconnected"
-    /// would be worse than staying silent about a hiccup that already passed.
-    /// It only shortens how long a genuine stall has to run before it is
-    /// reported, from `STUCK_SECS_BEFORE_LOST` seconds down to one.
-    fn observe(&mut self, ticks: u64, error_seen: bool) -> bool {
-        if ticks != self.last_ticks {
-            self.last_ticks = ticks;
-            self.stuck_secs = 0;
-            return false;
-        }
-        self.stuck_secs += 1;
-        error_seen || self.stuck_secs >= STUCK_SECS_BEFORE_LOST
-    }
-}
-
-/// A suspended stream runs no callback, so there only an error tells a loss.
-fn output_lost(
-    state: audio_power::OutputStreamState,
-    watch: &mut CallbackWatch,
-    ticks: u64,
-    error_seen: bool,
-) -> bool {
-    match state {
-        audio_power::OutputStreamState::SuspendedPaused => error_seen,
-        audio_power::OutputStreamState::Running => watch.observe(ticks, error_seen),
     }
 }
 
@@ -1323,29 +1151,29 @@ mod flip_paused_tests {
     #[test]
     fn pause_while_disconnected_keeps_phase() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Disconnected);
+        control().set_phase(Phase::Disconnected);
         let paused = AtomicBool::new(false);
         assert!(flip_paused(&paused));
         assert!(paused.load(Ordering::Relaxed));
-        assert!(get_phase() == Phase::Disconnected);
-        set_phase(Phase::Idle);
+        assert!(control().phase() == Phase::Disconnected);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn pause_while_playing_sets_paused_phase() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Playing);
+        control().set_phase(Phase::Playing);
         let paused = AtomicBool::new(false);
         assert!(flip_paused(&paused));
         assert!(paused.load(Ordering::Relaxed));
-        assert!(get_phase() == Phase::Paused);
-        set_phase(Phase::Idle);
+        assert!(control().phase() == Phase::Paused);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn set_pause_and_play_are_idempotent() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Playing);
+        control().set_phase(Phase::Playing);
         let paused = AtomicBool::new(false);
         assert!(set_paused(&paused, true));
         assert!(paused.load(Ordering::Relaxed));
@@ -1353,68 +1181,68 @@ mod flip_paused_tests {
         assert!(set_paused(&paused, false));
         assert!(!paused.load(Ordering::Relaxed));
         assert!(!set_paused(&paused, false));
-        set_phase(Phase::Idle);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn toggle_remains_compatible_with_set_pause() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Playing);
+        control().set_phase(Phase::Playing);
         let paused = AtomicBool::new(false);
         assert!(flip_paused(&paused));
         assert!(!set_paused(&paused, true));
         assert!(!flip_paused(&paused));
         assert!(!set_paused(&paused, false));
-        set_phase(Phase::Idle);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn pause_after_failure_keeps_failed() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Failed);
+        control().set_phase(Phase::Failed);
         let paused = AtomicBool::new(false);
         assert!(flip_paused(&paused));
-        assert!(get_phase() == Phase::Failed);
-        assert!(!playback_session_alive(true, get_phase()));
-        set_phase(Phase::Idle);
+        assert!(control().phase() == Phase::Failed);
+        assert!(!playback_session_alive(true, control().phase()));
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn set_pause_after_failure_keeps_failed() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Failed);
+        control().set_phase(Phase::Failed);
         let paused = AtomicBool::new(false);
         assert!(set_paused(&paused, true));
-        assert!(get_phase() == Phase::Failed);
-        assert!(!playback_session_alive(true, get_phase()));
-        set_phase(Phase::Idle);
+        assert!(control().phase() == Phase::Failed);
+        assert!(!playback_session_alive(true, control().phase()));
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn set_pause_while_disconnected_keeps_phase() {
         let _guard = PHASE_LOCK.lock().unwrap();
-        set_phase(Phase::Disconnected);
+        control().set_phase(Phase::Disconnected);
         let paused = AtomicBool::new(false);
         assert!(set_paused(&paused, true));
         assert!(paused.load(Ordering::Relaxed));
-        assert!(get_phase() == Phase::Disconnected);
-        set_phase(Phase::Idle);
+        assert!(control().phase() == Phase::Disconnected);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
     fn finished_pause_is_mirrored_to_session() {
         let _guard = PHASE_LOCK.lock().unwrap();
         let paused = AtomicBool::new(false);
-        set_phase(Phase::Playing);
+        control().set_phase(Phase::Playing);
         persist_pause_state(&paused);
-        assert!(!SESSION.lock().unwrap().paused);
+        assert!(!control().session.lock().unwrap().paused);
 
         paused.store(true, Ordering::Relaxed);
-        set_phase(Phase::Paused);
+        control().set_phase(Phase::Paused);
         persist_pause_state(&paused);
-        assert!(SESSION.lock().unwrap().paused);
-        assert!(get_phase() == Phase::Paused);
-        set_phase(Phase::Idle);
+        assert!(control().session.lock().unwrap().paused);
+        assert!(control().phase() == Phase::Paused);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
@@ -1422,21 +1250,21 @@ mod flip_paused_tests {
         let _guard = PHASE_LOCK.lock().unwrap();
         let paused = AtomicBool::new(true);
         persist_pause_state(&paused);
-        assert!(SESSION.lock().unwrap().paused);
+        assert!(control().session.lock().unwrap().paused);
 
         paused.store(false, Ordering::Relaxed);
-        set_phase(Phase::Playing);
+        control().set_phase(Phase::Playing);
         persist_pause_state(&paused);
-        assert!(!SESSION.lock().unwrap().paused);
+        assert!(!control().session.lock().unwrap().paused);
         assert!(!paused.load(Ordering::Relaxed));
-        assert!(get_phase() == Phase::Playing);
+        assert!(control().phase() == Phase::Playing);
 
         paused.store(true, Ordering::Relaxed);
-        set_phase(Phase::Disconnected);
+        control().set_phase(Phase::Disconnected);
         persist_pause_state(&paused);
-        assert!(SESSION.lock().unwrap().paused);
-        assert!(get_phase() == Phase::Disconnected);
-        set_phase(Phase::Idle);
+        assert!(control().session.lock().unwrap().paused);
+        assert!(control().phase() == Phase::Disconnected);
+        control().set_phase(Phase::Idle);
     }
 
     #[test]
@@ -1471,7 +1299,7 @@ mod flip_paused_tests {
     fn failed_audition_prepare_restores_the_listeners_pause() {
         for before in [true, false] {
             let paused = AtomicBool::new(before);
-            let built = prepare_audition(
+            let built = control().prepare_audition(
                 &paused,
                 || {
                     assert!(
@@ -1485,7 +1313,7 @@ mod flip_paused_tests {
             assert!(built.is_err());
             assert_eq!(paused.load(Ordering::Relaxed), before, "failed build");
             let installed =
-                prepare_audition(&paused, || Ok(()), |_| Err("not playing".to_string()));
+                control().prepare_audition(&paused, || Ok(()), |_| Err("not playing".to_string()));
             assert!(installed.is_err());
             assert_eq!(paused.load(Ordering::Relaxed), before, "failed install");
         }
@@ -1493,19 +1321,13 @@ mod flip_paused_tests {
 
     #[test]
     fn overlapping_audition_work_refuses_resume_and_pause() {
-        let _in_flight = AUDITION_LOCK
+        let _in_flight = control()
+            .audition_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(resume_autodj(), Err("audition in progress".to_string()));
         assert_eq!(toggle_pause(), Err("audition in progress".to_string()));
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Origin {
-    Automatic,
-    Manual,
-    Audition,
 }
 
 enum PlaybackEvent {
@@ -1522,77 +1344,6 @@ enum PlaybackEvent {
     TransitionEnded {
         audition: bool,
     },
-}
-
-struct CompletedTransition {
-    from: PathBuf,
-    to: PathBuf,
-    origin: Origin,
-    at: Instant,
-}
-
-struct NowTracker {
-    now: Option<PathBuf>,
-    previous: Option<PathBuf>,
-    in_progress: Option<(PathBuf, PathBuf, Origin, u64, u64)>,
-    last_transition: Option<CompletedTransition>,
-    now_started_frames: Option<u64>,
-    now_entry_frame_out: u64,
-}
-
-impl NowTracker {
-    const fn new() -> Self {
-        Self {
-            now: None,
-            previous: None,
-            in_progress: None,
-            last_transition: None,
-            now_started_frames: None,
-            now_entry_frame_out: 0,
-        }
-    }
-
-    fn on_transition_started(
-        &mut self,
-        from: PathBuf,
-        to: PathBuf,
-        origin: Origin,
-        at_frames: u64,
-        entry_frame_out: u64,
-    ) {
-        if let Some((old_from, old_to, _, stamp, entry)) = self.in_progress.take() {
-            self.previous = Some(old_from);
-            self.now = Some(old_to);
-            self.now_started_frames = Some(stamp);
-            self.now_entry_frame_out = entry;
-        }
-        self.in_progress = Some((from, to, origin, at_frames, entry_frame_out));
-    }
-
-    fn on_track_started(&mut self, path: PathBuf, at_frames: u64, entry_frame_out: u64) {
-        if self.in_progress.is_none() {
-            self.now = Some(path);
-            self.now_started_frames = Some(at_frames);
-            self.now_entry_frame_out = entry_frame_out;
-        }
-    }
-
-    fn on_transition_ended(&mut self) -> Option<(PathBuf, PathBuf, Origin)> {
-        let (from, to, origin, stamp, entry) = self.in_progress.take()?;
-        self.previous = Some(from.clone());
-        self.now = Some(to.clone());
-        self.now_started_frames = Some(stamp);
-        self.now_entry_frame_out = entry;
-        if origin == Origin::Automatic && from != to {
-            self.last_transition = Some(CompletedTransition {
-                from: from.clone(),
-                to: to.clone(),
-                origin,
-                at: Instant::now(),
-            });
-        }
-        Some((from, to, origin))
-    }
 }
 
 #[cfg(test)]
@@ -1807,25 +1558,7 @@ mod now_tracker_tests {
     }
 }
 
-static NOW: Mutex<NowTracker> = Mutex::new(NowTracker::new());
-
-static EVENTS_DROPPED: AtomicU64 = AtomicU64::new(0);
-
-static CALLBACK_TICKS: AtomicU64 = AtomicU64::new(0);
-
-static MAIN_FRAMES: AtomicU64 = AtomicU64::new(0);
-
-static NEXT_PREPARED: AtomicBool = AtomicBool::new(false);
-
-static FIRST_TRACK_PREPARING: AtomicBool = AtomicBool::new(false);
-
-static YIELD_FOR_LOADER: AtomicBool = AtomicBool::new(false);
-
-static FRAMES_UNTIL_TRANSITION: AtomicU64 = AtomicU64::new(u64::MAX);
-
-static STREAM_ERROR_SEEN: audio_power::StreamErrorMark = audio_power::StreamErrorMark::new();
-
-const REOPEN_COOLDOWN: Duration = Duration::from_secs(2);
+use funkot_player_core::control_core::{output_lost, CallbackWatch, Origin, REOPEN_COOLDOWN};
 
 struct RenderState {
     engine: Engine,
@@ -1864,44 +1597,56 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn publish_next_state(engine: &Engine) -> (bool, bool) {
+    control().publish_next_state(
+        engine.next_track_path().is_some(),
+        engine.is_finished(),
+        engine.current_index(),
+    )
+}
 fn request_skip_next() -> Result<(), String> {
     navigation_capture::request_next();
-    if AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed) {
-        return Err("skip is disabled while auditioning".into());
-    }
-    let playback = PLAYBACK.get().ok_or("not playing")?;
-    if press_manual_next(playback)? != ManualNextPress::Waiting {
+
+    let playback = runtime().playback.get().ok_or("not playing")?;
+    if control().request_skip_next(playback)? != ManualNextPress::Waiting {
         return Ok(());
     }
     std::thread::Builder::new()
         .name("funkot-next-wait".into())
         .spawn(|| {
-            while MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
+            while control().manual_next_pending.load(Ordering::Acquire) {
                 if matches!(
-                    get_phase(),
+                    control().phase(),
                     Phase::Idle | Phase::Failed | Phase::Disconnected
                 ) {
                     // A later press may own the flag by now. Its dispatch
                     // must not lose it between its check and its send.
-                    let _render = PLAYBACK
+                    let _render = runtime()
+                        .playback
                         .get()
                         .map(|p| p.render.lock().unwrap_or_else(|e| e.into_inner()));
-                    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                    control()
+                        .manual_next_pending
+                        .store(false, Ordering::Release);
                     break;
                 }
-                if next_dispatch_ready() || is_paused() {
-                    if let Some(playback) = PLAYBACK.get() {
-                        match dispatch_manual_next(playback) {
+                if control().next_dispatch_ready() || is_paused() {
+                    if let Some(playback) = runtime().playback.get() {
+                        match control().dispatch_manual_next(playback) {
                             Ok(true) => break,
                             Ok(false) => {}
                             Err(error) => {
                                 log::warn!("manual Next dispatch failed: {error}");
-                                MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                                control()
+                                    .manual_next_pending
+                                    .store(false, Ordering::Release);
                                 break;
                             }
                         }
                     } else {
-                        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+                        control()
+                            .manual_next_pending
+                            .store(false, Ordering::Release);
                         break;
                     }
                 }
@@ -1909,55 +1654,12 @@ fn request_skip_next() -> Result<(), String> {
             }
         })
         .map_err(|e| {
-            MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+            control()
+                .manual_next_pending
+                .store(false, Ordering::Release);
             e.to_string()
         })?;
     Ok(())
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ManualNextPress {
-    /// An earlier Next is still pending or in flight; this press adds nothing.
-    Ignored,
-    Sent,
-    /// Accepted, but the next track is not ready; a waiter must dispatch it.
-    Waiting,
-}
-
-fn press_manual_next(playback: &Playback) -> Result<ManualNextPress, String> {
-    let _request = MANUAL_NEXT_REQUEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if manual_next_owns_analysis(
-        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
-        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire),
-    ) {
-        return Ok(ManualNextPress::Ignored);
-    }
-    let current = playback
-        .observation
-        .read()
-        .or_else(|| playback.observation.read())
-        .and_then(|snapshot| snapshot.current)
-        .ok_or("current track not ready")?;
-    MANUAL_NEXT_EXPECTED_INDEX.store(current, Ordering::Release);
-    MANUAL_NEXT_PENDING.store(true, Ordering::Release);
-    drop(_request);
-    let try_now = next_dispatch_ready() || playback.paused.load(Ordering::Acquire);
-    if try_now && dispatch_manual_next(playback)? {
-        return Ok(ManualNextPress::Sent);
-    }
-    Ok(ManualNextPress::Waiting)
-}
-
-/// Called with the render lock held, right after the engine discarded every
-/// queued and accepted navigation (`commit_future_update`, `revoke_next`).
-/// A sent Next is gone, so it must no longer block the next press. The engine
-/// no longer has the next track it had, so a press must wait for the callback
-/// to publish one again; that callback drains the channel first.
-fn forget_discarded_manual_next() {
-    NEXT_PREPARED.store(false, Ordering::SeqCst);
-    MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
 }
 
 fn commit_future_update_on(
@@ -1966,116 +1668,26 @@ fn commit_future_update_on(
     prepared: funkot_core::engine::PreparedSourceReplacement,
 ) -> funkot_core::engine::RetiredFuture {
     let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-    let retired = render.engine.commit_future_update(token, prepared);
-    forget_discarded_manual_next();
+    let retired = funkot_player_core::ports::driven::core_engine::FutureUpdate::commit(
+        &mut *render,
+        token,
+        prepared,
+    );
+    control().forget_discarded_manual_next();
     playback.publish_engine_observation(&render.engine);
     retired
-}
-
-/// What one main-engine render leaves for the Next button: whether a next
-/// track is ready, and whether a sent Next has resolved.
-fn publish_next_state(engine: &Engine) -> (bool, bool) {
-    let next_ready = engine.next_track_path().is_some();
-    NEXT_PREPARED.store(next_ready, Ordering::Relaxed);
-    let finished = engine.is_finished();
-    let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
-    if manual_next_completed(expected, engine.current_index(), finished) {
-        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
-        MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
-    }
-    (next_ready, finished)
-}
-
-fn manual_next_owns_analysis(pending: bool, in_flight: bool) -> bool {
-    pending || in_flight
-}
-
-fn manual_next_completed(expected: usize, current: Option<usize>, finished: bool) -> bool {
-    finished || current != Some(expected)
-}
-
-fn next_dispatch_ready() -> bool {
-    NEXT_PREPARED.load(Ordering::Acquire) && LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) == 0
-}
-
-fn dispatch_manual_next(playback: &Playback) -> Result<bool, String> {
-    use std::sync::mpsc::TrySendError;
-    // The message names no track, so the track must not change between the
-    // check and the send (#166). Tracks change, the callback clears the
-    // flags and discards drain the channel only under the render lock.
-    let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-    if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
-        return Ok(false);
-    }
-    if playback.paused_by_user(&render) {
-        return Ok(switch_while_paused(playback, &mut render));
-    }
-    // The caller's readiness check may belong to an earlier press; the
-    // analysis may have started decoding since.
-    if LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) != 0 {
-        return Ok(false);
-    }
-    if render.engine.next_track_path().is_none() {
-        return Ok(false);
-    }
-    let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
-    if render.engine.current_index() != Some(expected) || render.engine.is_finished() {
-        MANUAL_NEXT_PENDING.store(false, Ordering::Release);
-        return Ok(false);
-    }
-    MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
-    match playback.nav_tx.try_send(NavAction::TransitionToNext) {
-        Ok(()) => {
-            MANUAL_NEXT_PENDING.store(false, Ordering::Release);
-            Ok(true)
-        }
-        Err(error) => {
-            MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
-            match error {
-                TrySendError::Full(_) => Ok(false),
-                TrySendError::Disconnected(_) => {
-                    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
-                    Err("navigation channel disconnected".into())
-                }
-            }
-        }
-    }
-}
-
-/// Next while paused: the next track becomes the current one at once, with no
-/// transition, and playback stays paused (#171). Called with the render lock
-/// held. Returns false while the switch has to wait.
-fn switch_while_paused(playback: &Playback, render: &mut RenderState) -> bool {
-    // The callback is still fading the old track out.
-    if !audio_power::is_fade_silent() {
-        return false;
-    }
-    playback.publish_paused_engine(render);
-    if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) || render.engine.next_track_path().is_none() {
-        return false;
-    }
-    if std::mem::take(&mut render.was_in_transition) {
-        playback.send_event(PlaybackEvent::TransitionEnded { audition: false });
-    }
-    MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
-    MANUAL_NEXT_PENDING.store(false, Ordering::Release);
-    render.engine.request_nav(NavAction::JumpToNextIntro);
-    // Two switches in one pause need two start stamps.
-    MAIN_FRAMES.fetch_add(1, Ordering::Relaxed);
-    playback.publish_paused_engine(render);
-    true
 }
 
 /// Takes in a next track that finished loading while paused, so the screen
 /// does not show it as still preparing until playback resumes.
 fn refresh_next_while_paused() {
-    let Some(playback) = PLAYBACK.get() else {
+    let Some(playback) = runtime().playback.get() else {
         return;
     };
     let Ok(mut render) = playback.render.try_lock() else {
         return;
     };
-    if playback.paused_by_user(&render) && audio_power::is_fade_silent() {
+    if playback.paused_by_user(&render) && control().fade.silent().is_some() {
         playback.publish_paused_engine(&mut render);
     }
 }
@@ -2188,10 +1800,13 @@ fn cached_tags_for(path: &Path) -> CachedTags {
 #[cfg(target_os = "windows")]
 fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     let (path, auditioning) = {
-        let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = control()
+            .now
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         (
             now.now.clone(),
-            AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed),
+            control().auditioning() || control().audition_preparing.load(Ordering::Relaxed),
         )
     };
     let Some(path) = path else {
@@ -2202,15 +1817,18 @@ fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
     }
     let tags = cached_tags_for(&path);
     let metadata = session_metadata_for(Some(path.as_path()), &tags);
-    let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = control()
+        .now
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if now.now.as_ref() != Some(&path) {
         return current_track_http::CurrentTrackSnapshot::empty();
     }
     current_track_http::CurrentTrackSnapshot::from_state(
         Some(metadata),
-        get_phase() == Phase::Playing,
+        control().phase() == Phase::Playing,
         is_paused(),
-        AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed),
+        control().auditioning() || control().audition_preparing.load(Ordering::Relaxed),
     )
 }
 
@@ -2225,16 +1843,22 @@ struct NotificationTrack {
 
 #[cfg(target_os = "android")]
 fn notification_track() -> NotificationTrack {
-    let path = NOW.lock().unwrap_or_else(|e| e.into_inner()).now.clone();
+    let path = control()
+        .now
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .now
+        .clone();
     let (title, artist) = match path.as_deref() {
         Some(path) => session_metadata_for(Some(path), &cached_tags_for(path)),
         None => session_metadata_for(None, &CachedTags::default()),
     };
     let target = path.and_then(|path| {
-        let hash = DATA_DIR
+        let hash = runtime()
+            .data_dir
             .get()
             .and_then(|dir| store_cache::content_hash(dir, &path).ok())
-            .or_else(|| funkot_core::cache::content_hash(&path).ok())?;
+            .or_else(|| runtime().media.content_hash(&path).ok())?;
         Some(playlist_service::TrackTarget {
             path: path.to_string_lossy().into_owned(),
             expected_hash: Some(hash),
@@ -2320,20 +1944,9 @@ mod session_metadata_tests {
     }
 }
 
-fn is_stale_audition_event(audition: bool, auditioning: bool) -> bool {
-    audition && !auditioning
-}
-
-fn lock_now_unless_stale(audition: bool) -> Option<std::sync::MutexGuard<'static, NowTracker>> {
-    let now = NOW.lock().unwrap();
-    if is_stale_audition_event(audition, AUDITIONING.load(Ordering::Relaxed)) {
-        return None;
-    }
-    Some(now)
-}
-
 pub(crate) fn retire_started_in_flight_in_memory(item: &QueueItem) {
-    let mut session = SESSION
+    let mut session = control()
+        .session
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     store::retire_revoked(&mut session.in_flight, item);
@@ -2345,8 +1958,8 @@ fn retire_started_in_flight(item: &QueueItem) {
 }
 
 fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
-    let Some(data_dir) = DATA_DIR.get() else {
-        log::warn!("record_heard: DATA_DIR not resolved yet");
+    let Some(data_dir) = runtime().data_dir.get() else {
+        log::warn!("record_heard: data directory not resolved yet");
         return;
     };
     let hash = match store_cache::content_hash(data_dir, path) {
@@ -2444,10 +2057,12 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
             audition: false,
         } = &ev
         {
-            if FIRST_TRACK_PREPARING.load(Ordering::Relaxed)
+            if control().first_track_preparing.load(Ordering::Relaxed)
                 && startup_fallback_ready(&mut failed_start, event)
             {
-                FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                control()
+                    .first_track_preparing
+                    .store(false, Ordering::Relaxed);
             }
         }
         match ev {
@@ -2462,29 +2077,28 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 audition,
             } => {
                 let origin = transition_origin(audition, navigation);
-                let at_frames = MAIN_FRAMES.load(Ordering::Relaxed);
                 if origin == Origin::Manual {
-                    if let Some(playback) = PLAYBACK.get() {
+                    if let Some(playback) = runtime().playback.get() {
                         log_manual_plan(&playback.render);
                     }
                 }
-                let (changed, now_path) = {
-                    let Some(mut tracker) = lock_now_unless_stale(audition) else {
-                        continue;
-                    };
-                    let before = tracker.now.clone();
-                    tracker.on_transition_started(from, to, origin, at_frames, entry_frame_out);
-                    (tracker.now != before, tracker.now.clone())
+                let Some(effect) = control().apply_event(
+                    audition,
+                    PlaybackChange::Transition {
+                        from,
+                        to,
+                        origin,
+                        entry: entry_frame_out,
+                    },
+                ) else {
+                    continue;
                 };
-                if changed {
+                if effect.changed {
                     service_sync_state();
                     emit_playback_changed();
                 }
-                if changed && !audition {
-                    let origin = playlist_service::current_queue_origin();
-                    if let Some(ref p) = now_path {
-                        record_heard(p, origin);
-                    }
+                if let Some(path) = effect.heard {
+                    record_heard(&path, playlist_service::current_queue_origin());
                 }
             }
             PlaybackEvent::Engine {
@@ -2501,24 +2115,21 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 } else {
                     playlist_service::started(index)
                 };
-                let at_frames = MAIN_FRAMES.load(Ordering::Relaxed);
-                let (changed, now_path) = {
-                    let Some(mut tracker) = lock_now_unless_stale(audition) else {
-                        continue;
-                    };
-                    let before = tracker.now.clone();
-                    tracker.on_track_started(path, at_frames, entry_frame_out);
-                    (tracker.now != before, tracker.now.clone())
+                let Some(effect) = control().apply_event(
+                    audition,
+                    PlaybackChange::Started {
+                        path,
+                        entry: entry_frame_out,
+                    },
+                ) else {
+                    continue;
                 };
-                if changed {
+                if effect.changed {
                     service_sync_state();
                     emit_playback_changed();
                 }
-                if changed && !audition {
-                    let origin = started_origin;
-                    if let Some(ref p) = now_path {
-                        record_heard(p, origin);
-                    }
+                if let Some(path) = effect.heard {
+                    record_heard(&path, started_origin);
                 }
             }
             PlaybackEvent::Engine {
@@ -2541,7 +2152,7 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
             } => {
                 if !audition {
                     playlist_service::finished();
-                    if let Some(playback) = PLAYBACK.get() {
+                    if let Some(playback) = runtime().playback.get() {
                         persist_pause_state(&playback.paused);
                     }
                     service_sync_state();
@@ -2561,17 +2172,11 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                 );
             }
             PlaybackEvent::TransitionEnded { audition } => {
-                let (completed, changed, now_path) = {
-                    let Some(mut tracker) = lock_now_unless_stale(audition) else {
-                        continue;
-                    };
-                    let before = tracker.now.clone();
-                    let completed = tracker.on_transition_ended();
-                    let changed = tracker.now != before;
-                    (completed, changed, tracker.now.clone())
+                let Some(effect) = control().apply_event(audition, PlaybackChange::TransitionEnded)
+                else {
+                    continue;
                 };
-                let heard = completed.is_some() && !audition;
-                if let Some((from, to, origin)) = completed {
+                if let Some((from, to, origin)) = effect.completed {
                     log::info!(
                         "transition: {} -> {} ({})",
                         from.display(),
@@ -2579,19 +2184,12 @@ fn events_thread(rx: Receiver<PlaybackEvent>) {
                         origin_label(origin)
                     );
                 }
-                if changed {
+                if effect.changed {
                     service_sync_state();
                     emit_playback_changed();
                 }
-                let origin = if heard {
-                    playlist_service::current_queue_origin()
-                } else {
-                    None
-                };
-                if heard {
-                    if let Some(ref p) = now_path {
-                        record_heard(p, origin);
-                    }
+                if let Some(path) = effect.heard {
+                    record_heard(&path, playlist_service::current_queue_origin());
                 }
             }
         }
@@ -2605,6 +2203,39 @@ mod stale_audition_event_tests {
     #[test]
     fn audition_events_while_auditioning_are_kept() {
         assert!(!is_stale_audition_event(true, true));
+    }
+
+    #[test]
+    // Temporary CT (W1-04): retire when W1-05 covers events_thread across resume.
+    fn events_thread_ignores_delayed_audition_end() {
+        let c = ControlCore::new();
+        c.apply_event(
+            false,
+            PlaybackChange::Started {
+                path: "main".into(),
+                entry: 0,
+            },
+        )
+        .unwrap();
+        c.park_audition();
+        let effect = c
+            .apply_event(
+                true,
+                PlaybackChange::Started {
+                    path: "preview".into(),
+                    entry: 0,
+                },
+            )
+            .unwrap();
+        assert!(effect.changed && effect.heard.is_none());
+        c.resume_autodj(&AtomicBool::new(false), || {}, || {});
+        assert!(c
+            .apply_event(true, PlaybackChange::TransitionEnded)
+            .is_none());
+        assert_eq!(
+            c.now.lock().unwrap().now.as_deref(),
+            Some(Path::new("main"))
+        );
     }
 
     #[test]
@@ -2664,6 +2295,96 @@ fn stream_error(kind: cpal::ErrorKind) -> StreamError {
     }
 }
 
+impl funkot_player_core::ports::driven::core_engine::FutureUpdate for RenderState {
+    type Token = funkot_core::engine::FutureUpdate;
+    type Replacement = funkot_core::engine::PreparedSourceReplacement;
+    type Retired = funkot_core::engine::RetiredFuture;
+    type Error = funkot_core::engine::FutureUpdateBusy;
+    fn begin(&mut self) -> Result<Self::Token, Self::Error> {
+        self.engine.begin_future_update()
+    }
+    fn commit(&mut self, token: Self::Token, prepared: Self::Replacement) -> Self::Retired {
+        self.engine.commit_future_update(token, prepared)
+    }
+    fn abort(&mut self, token: Self::Token) {
+        self.engine.abort_future_update(token);
+    }
+}
+impl CoreEngine for RenderState {
+    type Events = Vec<EngineEvent>;
+    fn current_index(&self) -> Option<usize> {
+        self.engine.current_index()
+    }
+    fn next_ready(&self) -> bool {
+        self.engine.next_track_path().is_some()
+    }
+    fn finished(&self) -> bool {
+        self.engine.is_finished()
+    }
+    fn jump_paused(&mut self) {
+        self.engine.request_nav(NavAction::JumpToNextIntro);
+    }
+    fn stop(&mut self) {
+        self.engine.stop();
+    }
+    fn render(&mut self, out: &mut [f32]) -> usize {
+        funkot_player_core::ports::driven::core_engine::active(&mut self.engine, &mut self.audition)
+            .render(out)
+    }
+    fn poll_events(&mut self) -> Self::Events {
+        funkot_player_core::ports::driven::core_engine::active(&mut self.engine, &mut self.audition)
+            .poll_events()
+    }
+}
+
+impl NextPlayback for Playback {
+    type Render = RenderState;
+    fn render(&self) -> &Mutex<RenderState> {
+        &self.render
+    }
+    fn current(&self) -> Option<usize> {
+        self.observation
+            .read()
+            .or_else(|| self.observation.read())
+            .and_then(|s| s.current)
+    }
+    fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+    fn paused_by_user(&self, r: &RenderState) -> bool {
+        self.paused_by_user(r)
+    }
+    /// Stands in for the callback, which does not render while paused.
+    fn publish_paused_engine(&self, render: &mut RenderState) {
+        for event in render.engine.poll_events() {
+            self.send_event(PlaybackEvent::Engine {
+                event,
+                audition: false,
+            });
+        }
+        publish_next_state(&render.engine);
+        control().frames_until_transition.store(
+            render.engine.frames_until_transition().unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+        self.publish_engine_observation(&render.engine);
+    }
+
+    fn end_transition(&self, r: &mut RenderState) {
+        if std::mem::take(&mut r.was_in_transition) {
+            self.send_event(PlaybackEvent::TransitionEnded { audition: false });
+        }
+    }
+    fn send_next(&self) -> Result<(), std::sync::mpsc::TrySendError<()>> {
+        use std::sync::mpsc::TrySendError;
+        self.nav_tx
+            .try_send(NavAction::TransitionToNext)
+            .map_err(|e| match e {
+                TrySendError::Full(_) => TrySendError::Full(()),
+                TrySendError::Disconnected(_) => TrySendError::Disconnected(()),
+            })
+    }
+}
 impl RenderSource for RenderState {
     type Events = Vec<EngineEvent>;
 
@@ -2671,15 +2392,19 @@ impl RenderSource for RenderState {
         let audition = self.audition.is_some();
         let engine = self.audition.as_mut().unwrap_or(&mut self.engine);
         if !audition {
-            MAIN_FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
+            control()
+                .main_frames
+                .fetch_add(frames as u64, Ordering::Relaxed);
             let (next_ready, finished) = publish_next_state(engine);
-            YIELD_FOR_LOADER.store(!next_ready && !finished, Ordering::Relaxed);
-            FRAMES_UNTIL_TRANSITION.store(
+            control()
+                .yield_for_loader
+                .store(!next_ready && !finished, Ordering::Relaxed);
+            control().frames_until_transition.store(
                 engine.frames_until_transition().unwrap_or(u64::MAX),
                 Ordering::Relaxed,
             );
         }
-        engine.poll_events()
+        CoreEngine::poll_events(self)
     }
 
     fn position(&self) -> u64 {
@@ -2687,10 +2412,7 @@ impl RenderSource for RenderState {
     }
 
     fn render(&mut self, out: &mut [f32]) -> usize {
-        self.audition
-            .as_mut()
-            .unwrap_or(&mut self.engine)
-            .render(out)
+        CoreEngine::render(self, out)
     }
 
     fn main_snapshot(&self) -> Option<engine_observation::EngineSnapshot> {
@@ -2791,7 +2513,7 @@ impl AudioOut for CpalOutput {
             let capture = capture.clone();
             let mut step = RenderStep::new(
                 sample_rate,
-                &audio_power::STREAM_FADE_SILENT,
+                &control().fade,
                 Arc::clone(&paused),
                 observation,
                 Arc::clone(&diagnostics),
@@ -2808,7 +2530,10 @@ impl AudioOut for CpalOutput {
                 output_guard::guarded(
                     sample_rate,
                     move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                        let tick = RenderStep::begin(&STREAM_ERROR_SEEN, &CALLBACK_TICKS);
+                        let tick = RenderStep::begin(
+                            &control().stream_error_seen,
+                            &control().callback_ticks,
+                        );
                         recorder.pull_output(&mut step, &render, &paused, out, info, tick.0);
                     },
                 ),
@@ -2816,7 +2541,7 @@ impl AudioOut for CpalOutput {
                     let m = format!("stream error: {e}");
                     log::error!("{m}");
                     let _ = err_log.send(m);
-                    STREAM_ERROR_SEEN.report(stream_error(e.kind()));
+                    control().stream_error_seen.report(stream_error(e.kind()));
                 },
                 None,
             ) {
@@ -2908,7 +2633,7 @@ impl RenderRecorder {
                     state.engine.navigation_trace_dropped() as u64,
                 );
                 state.stall.reset_silence();
-                set_phase(Phase::Paused);
+                control().set_phase(Phase::Paused);
                 return;
             }
             let audition = state.audition.is_some();
@@ -2942,7 +2667,7 @@ impl RenderRecorder {
             #[cfg(debug_assertions)]
             if !audition {
                 if let Some(event) = state.next_ready_event() {
-                    record_event(event_tx, &EVENTS_DROPPED, event);
+                    record_event(event_tx, &control().events_dropped, event);
                 }
             }
             if let Some(render_diagnostics) = render_diagnostics {
@@ -2958,7 +2683,7 @@ impl RenderRecorder {
                             }
                         }),
                     },
-                    || MAIN_FRAMES.load(Ordering::Relaxed),
+                    || control().main_frames.load(Ordering::Relaxed),
                     diagnostics,
                 ) {
                     if let (Some(capture), Some(adoption)) =
@@ -2975,7 +2700,9 @@ impl RenderRecorder {
                 && !*first_live_preparation_captured
                 && state.engine.is_first_live_full_ready()
             {
-                FIRST_TRACK_PREPARING.store(false, Ordering::Relaxed);
+                control()
+                    .first_track_preparing
+                    .store(false, Ordering::Relaxed);
                 if let Some(capture) = capture.as_ref() {
                     if let Some(observation) = state.engine.first_live_replay_observation() {
                         capture.first_live_preparation(observation, sequence);
@@ -2999,19 +2726,19 @@ impl RenderRecorder {
             } else {
                 state.stall.observe(output_frames, rendered_silence)
             };
-            set_phase(phase);
+            control().publish_phase(phase, result.finished);
 
             for event in events {
                 record_event(
                     event_tx,
-                    &EVENTS_DROPPED,
+                    &control().events_dropped,
                     PlaybackEvent::Engine { event, audition },
                 );
             }
             if state.was_in_transition && !in_transition {
                 record_event(
                     event_tx,
-                    &EVENTS_DROPPED,
+                    &control().events_dropped,
                     PlaybackEvent::TransitionEnded { audition },
                 );
             }
@@ -3045,7 +2772,7 @@ fn audio_thread(
         Some(d) => d,
         None => {
             say!("FAIL: no default output device");
-            set_phase(Phase::Failed);
+            control().set_phase(Phase::Failed);
             return;
         }
     };
@@ -3055,7 +2782,7 @@ fn audio_thread(
         Ok(c) => c,
         Err(e) => {
             say!("FAIL: default_output_config: {e}");
-            set_phase(Phase::Failed);
+            control().set_phase(Phase::Failed);
             return;
         }
     };
@@ -3071,7 +2798,7 @@ fn audio_thread(
             "FAIL: engine renders interleaved stereo; device wants {} ch",
             supported.channels()
         );
-        set_phase(Phase::Failed);
+        control().set_phase(Phase::Failed);
         return;
     }
 
@@ -3135,7 +2862,8 @@ fn audio_thread(
         let _saving = SAVE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut session = SESSION
+        let mut session = control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let pending: VecDeque<QueueItem> = queue::pending_snapshot(&queue_for_reserved)
@@ -3155,7 +2883,7 @@ fn audio_thread(
         }
     }))
     .on_folder_pos(Box::new(|pos| {
-        FOLDER_POS.store(pos, Ordering::Relaxed);
+        control().folder_pos.store(pos, Ordering::Relaxed);
     }));
     let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
     let source = playlist_service::configure(&source_owner, source).into_engine_source();
@@ -3172,7 +2900,7 @@ fn audio_thread(
         Ok(e) => e,
         Err(e) => {
             say!("FAIL: Engine::new_with_source: {e}");
-            set_phase(Phase::Failed);
+            control().set_phase(Phase::Failed);
             return;
         }
     };
@@ -3181,7 +2909,7 @@ fn audio_thread(
         Ok(capture) => capture,
         Err(error) => {
             say!("FAIL: navigation capture preflight: {error}");
-            set_phase(Phase::Failed);
+            control().set_phase(Phase::Failed);
             return;
         }
     };
@@ -3204,7 +2932,7 @@ fn audio_thread(
     // Bounded, and drained on its own thread rather than by the caller of
     // `player_state` — see `events_thread`. 64 is generous for a channel
     // that only ever carries a handful of events per transition; a full
-    // channel is reported via `EVENTS_DROPPED`, not blocked on, because this
+    // channel is reported via `control().events_dropped`, not blocked on, because this
     // sender lives in the cpal callback.
     //
     // `try_send` itself never blocks, but it is not lock-free either:
@@ -3218,7 +2946,7 @@ fn audio_thread(
     // rest of the callback holds to; it is a bet that this particular,
     // rare, uncontended lock is fine.
     let (event_tx, event_rx) = mpsc::sync_channel::<PlaybackEvent>(64);
-    let _ = PLAYBACK.set(Playback {
+    let _ = runtime().playback.set(Playback {
         paused: Arc::clone(&paused),
         nav_tx,
         render: Arc::clone(&render),
@@ -3256,7 +2984,7 @@ fn audio_thread(
         Ok(s) => Some(s),
         Err(e) => {
             say!("FAIL: {e}");
-            set_phase(Phase::Failed);
+            control().set_phase(Phase::Failed);
             return;
         }
     };
@@ -3264,7 +2992,7 @@ fn audio_thread(
 
     let mut stalled_since: Option<Instant> = None;
     let mut events_dropped_seen = 0u64;
-    let mut cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+    let mut cb_watch = CallbackWatch::new(control().callback_ticks.load(Ordering::Relaxed));
     let mut reported_lost = false;
     let mut retry_after: Option<Instant> = None;
     let mut wake_seq = stream_wake().current();
@@ -3280,7 +3008,7 @@ fn audio_thread(
         wake_seq = stream_wake().current();
 
         if let Some(service) = playlist_service::existing() {
-            playlist_service::retry_manual_priority(&service, PLAYBACK.get());
+            playlist_service::retry_manual_priority(&service, runtime().playback.get());
         }
 
         if let Some(snapshot) = diagnostics.read() {
@@ -3291,16 +3019,16 @@ fn audio_thread(
         }
 
         let Some(output) = stream.as_mut() else {
-            set_phase(Phase::Disconnected);
+            control().set_phase(Phase::Disconnected);
             let ready = retry_after.map(|t| Instant::now() >= t).unwrap_or(true);
             if ready {
                 if let Ok(mut state) = render.lock() {
                     state.stall.reset_silence();
                 }
-                audio_power::set_fade_silent(false);
-                match CpalOutput::open(output_config.clone()) {
+                match control().reopen(|| CpalOutput::open(output_config.clone())) {
                     Ok(s) => {
-                        cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+                        cb_watch =
+                            CallbackWatch::new(control().callback_ticks.load(Ordering::Relaxed));
                         stream = Some(s);
                         reported_lost = false;
                         retry_after = None;
@@ -3312,7 +3040,7 @@ fn audio_thread(
                     }
                 }
             }
-            let dropped = EVENTS_DROPPED.load(Ordering::Relaxed);
+            let dropped = control().events_dropped.load(Ordering::Relaxed);
             if dropped > events_dropped_seen {
                 log::warn!(
                     "dropped {} playback event(s): the events channel (capacity 64) is full",
@@ -3324,17 +3052,16 @@ fn audio_thread(
         };
 
         let is_paused = paused.load(Ordering::Relaxed);
-        let want_suspend = audio_power::should_suspend_stream(
+        let want_suspend = control().want_suspend(
             is_paused,
-            is_paused && audio_power::fade_finished(&audio_power::STREAM_FADE_SILENT, &render),
-            AUDITIONING.load(Ordering::Relaxed),
-            AUDITION_PREPARING.load(Ordering::Relaxed),
+            is_paused && audio_power::fade_finished(&control().fade, &render),
             capture.is_some(),
         );
         let mut resume_failed = false;
         if output.state() == audio_power::OutputStreamState::Running && want_suspend {
             match output.pause() {
                 Ok(()) => {
+                    control().output_state(output.state());
                     stalled_since = None;
                     log::info!("output stream paused while idle");
                 }
@@ -3344,7 +3071,8 @@ fn audio_thread(
         {
             match output.play() {
                 Ok(()) => {
-                    cb_watch = CallbackWatch::new(CALLBACK_TICKS.load(Ordering::Relaxed));
+                    cb_watch = CallbackWatch::new(control().callback_ticks.load(Ordering::Relaxed));
+                    control().output_state(output.state());
                     stalled_since = None;
                     log::info!("output stream resumed");
                 }
@@ -3359,11 +3087,11 @@ fn audio_thread(
             || output_lost(
                 output.state(),
                 &mut cb_watch,
-                CALLBACK_TICKS.load(Ordering::Relaxed),
-                STREAM_ERROR_SEEN.is_set(),
+                control().callback_ticks.load(Ordering::Relaxed),
+                control().stream_error_seen.is_set(),
             );
         if !lost {
-            match (get_phase() == Phase::Stalled, stalled_since) {
+            match (control().phase() == Phase::Stalled, stalled_since) {
                 (true, None) => {
                     log::warn!("output has gone silent: the engine has no prepared track ready");
                     stalled_since = Some(Instant::now());
@@ -3378,7 +3106,7 @@ fn audio_thread(
                 _ => {}
             }
         }
-        let dropped = EVENTS_DROPPED.load(Ordering::Relaxed);
+        let dropped = control().events_dropped.load(Ordering::Relaxed);
         if dropped > events_dropped_seen {
             log::warn!(
                 "dropped {} playback event(s): the events channel (capacity 64) is full",
@@ -3387,7 +3115,7 @@ fn audio_thread(
             events_dropped_seen = dropped;
         }
         if lost {
-            set_phase(Phase::Disconnected);
+            control().set_phase(Phase::Disconnected);
             if !reported_lost {
                 log::error!("output device disconnected: closing stream and retrying reopen");
                 reported_lost = true;
@@ -3397,8 +3125,8 @@ fn audio_thread(
             if let Some(output) = stream.take() {
                 output.close();
             }
-            audio_power::set_fade_silent(false);
-            STREAM_ERROR_SEEN.clear();
+            control().set_fade_silent(false);
+            control().stream_error_seen.clear();
             stalled_since = None;
             retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
         } else {
@@ -3646,14 +3374,67 @@ mod import_tests {
 
 /// Symlinks are never followed: `DirEntry::file_type()` reports the link
 /// itself rather than its target, so symlink cycles cannot occur.
+struct NativeMedia;
+impl CoreMedia for NativeMedia {
+    type Audio = funkot_core::decode::AudioBuffer;
+    type Analysis = funkot_core::TrackAnalysis;
+    type Error = funkot_core::Error;
+    fn content_hash(&self, path: &Path) -> funkot_core::Result<String> {
+        funkot_core::cache::content_hash(path)
+    }
+    fn decode_file(&self, path: &Path) -> funkot_core::Result<Self::Audio> {
+        funkot_core::decode::decode_file(path)
+    }
+    fn decode_file_unless(
+        &self,
+        path: &Path,
+        cancel: &dyn Fn() -> bool,
+    ) -> funkot_core::Result<Option<Self::Audio>> {
+        funkot_core::decode::decode_file_unless(path, cancel)
+    }
+    fn purge_auto(&self, cache: &Path) -> funkot_core::Result<()> {
+        funkot_core::cache::purge_auto(cache).map(|_| ())
+    }
+    fn fill_missing(
+        &self,
+        path: &Path,
+        cache: &Path,
+        audio: &Self::Audio,
+    ) -> funkot_core::Result<(Self::Analysis, bool)> {
+        funkot_core::cache::fill_missing(path, cache, audio)
+    }
+    fn edit_bars(
+        &self,
+        cache: &Path,
+        hash: &str,
+        intro: Option<u32>,
+        outro: Option<u32>,
+        manual: bool,
+    ) -> funkot_core::Result<Self::Analysis> {
+        funkot_core::cache::edit_bars(cache, hash, intro, outro, manual)
+    }
+}
+impl MediaFiles for NativeMedia {
+    fn list(&self, dir: &Path) -> std::io::Result<Listing> {
+        let mut files = Vec::new();
+        let mut complete = true;
+        scan_tracks_into(std::fs::read_dir(dir)?, &mut files, &mut complete);
+        files.sort();
+        Ok(Listing { files, complete })
+    }
+    fn is_file(&self, path: &Path) -> std::io::Result<bool> {
+        Ok(path.metadata()?.is_file())
+    }
+    fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+}
 fn scan_tracks(dir: &Path) -> Result<(Vec<PathBuf>, bool), String> {
-    let mut paths = Vec::new();
-    let mut complete = true;
-    let entries =
-        std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
-    scan_tracks_into(entries, &mut paths, &mut complete);
-    paths.sort();
-    Ok((paths, complete))
+    let listing = runtime()
+        .media
+        .list(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    Ok((listing.files, listing.complete))
 }
 
 fn scan_tracks_into(entries: std::fs::ReadDir, paths: &mut Vec<PathBuf>, complete: &mut bool) {
@@ -3698,8 +3479,6 @@ fn scan_tracks_into(entries: std::fs::ReadDir, paths: &mut Vec<PathBuf>, complet
     }
 }
 
-const ALREADY_STARTED: &str = "already started";
-
 fn ensure_tracks_available(paths: &[PathBuf], dir: &Path) -> Result<(), String> {
     if paths.is_empty() {
         return Err(format!("need >= 1 track in {}, found 0", dir.display()));
@@ -3714,10 +3493,7 @@ fn start_impl(
     state: &AppState,
     initial_paused: bool,
 ) -> Result<String, String> {
-    let mut started = state.started.lock().unwrap();
-    if *started {
-        return Err(ALREADY_STARTED.into());
-    }
+    let mut started = control().begin_start()?;
 
     if resolve_dirs(app)?.music_dir_needed {
         return Err("music_dir_needed".into());
@@ -3737,7 +3513,7 @@ fn start_impl(
     let found = format!("{} tracks", paths.len());
     let cache = PathBuf::from(cache_dir);
     let data = PathBuf::from(resolve_dirs(app)?.data_dir);
-    let _ = DATA_DIR.set(data.clone());
+    let _ = runtime().data_dir.set(data.clone());
     let _prestart = playlist_service::lock_prestart_queue();
     let source_owner = playlist_service::get(&data, &cache, &state.queue);
     let restored = source_owner
@@ -3762,12 +3538,14 @@ fn start_impl(
     });
     let queue = Arc::clone(&state.queue);
 
-    FIRST_TRACK_PREPARING.store(!labeling_mode, Ordering::Relaxed);
-    set_phase(Phase::Starting);
-    YIELD_FOR_LOADER.store(true, Ordering::Relaxed);
+    control()
+        .first_track_preparing
+        .store(!labeling_mode, Ordering::Relaxed);
+    control().set_phase(Phase::Starting);
+    control().yield_for_loader.store(true, Ordering::Relaxed);
 
-    FOLDER_LEN.store(paths.len(), Ordering::Relaxed);
-    FOLDER_POS.store(folder_pos, Ordering::Relaxed);
+    control().folder_len.store(paths.len(), Ordering::Relaxed);
+    control().folder_pos.store(folder_pos, Ordering::Relaxed);
     if let Err(e) = std::thread::Builder::new()
         .name("funkot-audio".into())
         .spawn(move || {
@@ -3783,8 +3561,8 @@ fn start_impl(
             )
         })
     {
-        set_phase(Phase::Idle);
-        YIELD_FOR_LOADER.store(false, Ordering::Relaxed);
+        control().set_phase(Phase::Idle);
+        control().yield_for_loader.store(false, Ordering::Relaxed);
         return Err(format!("spawn audio thread: {e}"));
     }
 
@@ -3811,7 +3589,7 @@ const PLAYBACK_READY_TIMEOUT: Duration = Duration::from_secs(30);
 fn wait_for_playback() -> Result<&'static Playback, String> {
     let deadline = Instant::now() + PLAYBACK_READY_TIMEOUT;
     loop {
-        if let Some(p) = PLAYBACK.get() {
+        if let Some(p) = runtime().playback.get() {
             return Ok(p);
         }
         if Instant::now() >= deadline {
@@ -3871,21 +3649,8 @@ fn build_audition_engine(
 }
 
 fn install_audition(engine: Engine) -> Result<(), String> {
-    let playback = PLAYBACK.get().ok_or("not playing")?;
-    let first_install = !AUDITIONING.load(Ordering::Relaxed);
-    if first_install {
-        let mut now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut session = AUDITION_SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.parked_now = now.now.clone();
-        session.parked_previous = now.previous.clone();
-        session.parked_in_progress = now.in_progress.clone();
-        session.parked_now_started_frames = now.now_started_frames;
-        session.parked_now_entry_frame_out = now.now_entry_frame_out;
-        now.in_progress = None;
-    }
-    AUDITIONING.store(true, Ordering::Release);
+    let playback = runtime().playback.get().ok_or("not playing")?;
+    control().park_audition();
     let in_transition = engine.transition_frames_into().is_some();
     let previous = {
         let mut state = playback
@@ -3914,96 +3679,86 @@ fn audition_transition(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
-    let from = PathBuf::from(&from_path);
-    let to = PathBuf::from(&to_path);
-    if !from.is_file() {
-        return Err(format!("from track not found: {from_path}"));
-    }
-    if !to.is_file() {
-        return Err(format!("to track not found: {to_path}"));
-    }
-    let _audition = try_audition_lock()?;
-
-    let cold_start = PLAYBACK.get().is_none();
-    if cold_start {
-        match start_impl(&music_dir, &cache_dir, &app, &state, true) {
-            Ok(_) => {}
-            Err(e) if e == ALREADY_STARTED => {}
-            Err(e) => return Err(e),
-        }
-        wait_for_playback()?;
-    }
-    let playback = PLAYBACK.get().ok_or("not playing")?;
-    {
-        let mut session = AUDITION_SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.pair = Some((from.clone(), to.clone()));
-    }
-    let sample_rate = playback.sample_rate;
-    prepare_audition(
-        &playback.paused,
-        || build_audition_engine(&from, &to, Path::new(&cache_dir), sample_rate),
-        install_audition,
-    )
+    runtime().audition_transition(from_path, to_path, music_dir, cache_dir, app, state)
 }
 
-fn prepare_audition<E>(
-    paused: &AtomicBool,
-    build: impl FnOnce() -> Result<E, String>,
-    install: impl FnOnce(E) -> Result<(), String>,
-) -> Result<(), String> {
-    AUDITION_PREPARING.store(true, Ordering::Relaxed);
-    let before = paused.swap(true, Ordering::AcqRel);
-    let result = build().and_then(install);
-    if result.is_err() {
-        paused.store(before, Ordering::Relaxed);
-        stream_wake().notify();
+impl AppRuntime {
+    fn audition_transition(
+        &self,
+        from_path: String,
+        to_path: String,
+        music_dir: String,
+        cache_dir: String,
+        app: tauri::AppHandle,
+        state: tauri::State<AppState>,
+    ) -> Result<(), String> {
+        let from = PathBuf::from(&from_path);
+        let to = PathBuf::from(&to_path);
+        if !self.media.is_file(&from).unwrap_or(false) {
+            return Err(format!("from track not found: {from_path}"));
+        }
+        if !self.media.is_file(&to).unwrap_or(false) {
+            return Err(format!("to track not found: {to_path}"));
+        }
+        let _audition = self.core.try_audition_lock()?;
+
+        let cold_start = self.playback.get().is_none();
+        if cold_start {
+            match start_impl(&music_dir, &cache_dir, &app, &state, true) {
+                Ok(_) => {}
+                Err(e) if e == ALREADY_STARTED => {}
+                Err(e) => return Err(e),
+            }
+            wait_for_playback()?;
+        }
+        let playback = self.playback.get().ok_or("not playing")?;
+        {
+            let mut session = self
+                .core
+                .audition_session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.pair = Some((from.clone(), to.clone()));
+        }
+        let sample_rate = playback.sample_rate;
+        self.core.prepare_audition(
+            &playback.paused,
+            || build_audition_engine(&from, &to, Path::new(&cache_dir), sample_rate),
+            install_audition,
+        )
     }
-    AUDITION_PREPARING.store(false, Ordering::Release);
-    result
 }
 
 #[tauri::command]
 fn resume_autodj() -> Result<(), String> {
-    let _audition = try_audition_lock()?;
-    let playback = PLAYBACK.get().ok_or("not playing")?;
-    playback.paused.store(true, Ordering::Relaxed);
-    {
-        let mut now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        AUDITIONING.store(false, Ordering::Relaxed);
-        let mut session = AUDITION_SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        now.now = session.parked_now.take();
-        now.previous = session.parked_previous.take();
-        now.in_progress = session.parked_in_progress.take();
-        now.now_started_frames = session.parked_now_started_frames.take();
-        now.now_entry_frame_out = session.parked_now_entry_frame_out;
+    runtime().resume_autodj()
+}
+
+impl AppRuntime {
+    fn resume_autodj(&self) -> Result<(), String> {
+        let _audition = self.core.try_audition_lock()?;
+        let playback = self.playback.get().ok_or("not playing")?;
+        self.core.resume_autodj(
+            &playback.paused,
+            || {
+                let previous = {
+                    let mut state = playback
+                        .render
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let previous = state.audition.take();
+                    state.was_in_transition = state.engine.transition_frames_into().is_some();
+                    state.stall.reset_silence();
+                    previous
+                };
+                drop(previous);
+                service_sync_state();
+            },
+            emit_playback_changed,
+        );
+        persist_session();
+        Ok(())
     }
-    let previous = {
-        let mut state = playback
-            .render
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = state.audition.take();
-        state.was_in_transition = state.engine.transition_frames_into().is_some();
-        state.stall.reset_silence();
-        previous
-    };
-    drop(previous);
-    service_sync_state();
-    playback.paused.store(false, Ordering::Relaxed);
-    stream_wake().notify();
-    emit_playback_changed();
-    {
-        let mut session = SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.paused = false;
-    }
-    persist_session();
-    Ok(())
 }
 
 #[tauri::command]
@@ -4013,23 +3768,37 @@ fn audition_again(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<(), String> {
-    let (from, to) = {
-        let session = AUDITION_SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session
-            .pair
-            .clone()
-            .ok_or_else(|| "no audition pair to replay".to_string())?
-    };
-    audition_transition(
-        from.to_string_lossy().into_owned(),
-        to.to_string_lossy().into_owned(),
-        music_dir,
-        cache_dir,
-        app,
-        state,
-    )
+    runtime().audition_again(music_dir, cache_dir, app, state)
+}
+
+impl AppRuntime {
+    fn audition_again(
+        &self,
+        music_dir: String,
+        cache_dir: String,
+        app: tauri::AppHandle,
+        state: tauri::State<AppState>,
+    ) -> Result<(), String> {
+        let (from, to) = {
+            let session = self
+                .core
+                .audition_session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session
+                .pair
+                .clone()
+                .ok_or_else(|| "no audition pair to replay".to_string())?
+        };
+        self.audition_transition(
+            from.to_string_lossy().into_owned(),
+            to.to_string_lossy().into_owned(),
+            music_dir,
+            cache_dir,
+            app,
+            state,
+        )
+    }
 }
 
 #[tauri::command]
@@ -4045,16 +3814,22 @@ fn poll_log(state: tauri::State<AppState>) -> Vec<String> {
 
 #[tauri::command]
 fn toggle_pause() -> Result<bool, String> {
-    let _audition = try_audition_lock()?;
-    ensure_pause_allowed(
-        AUDITIONING.load(Ordering::Relaxed),
-        AUDITION_PREPARING.load(Ordering::Relaxed),
-    )?;
-    let playback = PLAYBACK.get().ok_or("not playing")?;
-    let now_paused = flip_paused(&playback.paused);
-    service_listener_pressed();
-    emit_playback_changed();
-    Ok(now_paused)
+    runtime().toggle_pause()
+}
+
+impl AppRuntime {
+    fn toggle_pause(&self) -> Result<bool, String> {
+        let _audition = self.core.try_audition_lock()?;
+        ensure_pause_allowed(
+            self.core.auditioning(),
+            self.core.audition_preparing.load(Ordering::Relaxed),
+        )?;
+        let playback = self.playback.get().ok_or("not playing")?;
+        let now_paused = flip_paused(&playback.paused);
+        service_listener_pressed();
+        emit_playback_changed();
+        Ok(now_paused)
+    }
 }
 
 #[tauri::command]
@@ -4064,7 +3839,8 @@ fn skip_next() -> Result<(), String> {
 
 #[tauri::command]
 fn is_paused() -> bool {
-    PLAYBACK
+    runtime()
+        .playback
         .get()
         .map(|p| p.paused.load(Ordering::Relaxed))
         .unwrap_or(false)
@@ -4099,11 +3875,9 @@ fn audition_display_title(path: &Path) -> String {
     session_metadata_for(Some(path), &tags).0
 }
 
-static PLAYED_DURATION: Mutex<Option<(PathBuf, Option<f64>)>> = Mutex::new(None);
-
 fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
     {
-        let memo = PLAYED_DURATION.lock().unwrap();
+        let memo = runtime().played_duration.lock().unwrap();
         if let Some((path, secs)) = memo.as_ref() {
             if path == now {
                 return *secs;
@@ -4117,7 +3891,7 @@ fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
         .and_then(|h| analyzed_cache_entry(&cache_dir, &h))
         .and_then(|a| mix_duration::TrackTiming::from_analysis(&a, &EngineOptions::default()))
         .map(|timing| timing.full);
-    *PLAYED_DURATION.lock().unwrap() = Some((now.to_path_buf(), secs));
+    *runtime().played_duration.lock().unwrap() = Some((now.to_path_buf(), secs));
     secs
 }
 
@@ -4130,68 +3904,76 @@ fn track_position_secs(rendered: u64, started: u64, entry: u64, sample_rate: u32
 
 #[tauri::command]
 fn player_state(app: tauri::AppHandle) -> PlayerState {
-    let (now_playing, previous, last_transition, now_started_frames, now_entry_frame_out) = {
-        let now = NOW.lock().unwrap();
-        (
-            now.now.clone(),
-            now.previous.clone(),
-            now.last_transition.as_ref().map(|t| TransitionInfo {
-                from: path_str(&t.from),
-                to: path_str(&t.to),
-                automatic: t.origin == Origin::Automatic,
-                seconds_ago: t.at.elapsed().as_secs_f64(),
-            }),
-            now.now_started_frames,
-            now.now_entry_frame_out,
-        )
-    };
-    let pair = {
-        let session = AUDITION_SESSION
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.pair.clone()
-    };
-    let (audition_from, audition_to) = match pair.as_ref() {
-        Some((from, to)) => (
-            Some(audition_display_title(from)),
-            Some(audition_display_title(to)),
-        ),
-        None => (None, None),
-    };
-    let auditioning =
-        AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let (position_secs, duration_secs) = if auditioning {
-        (None, None)
-    } else {
-        match (now_playing.as_ref(), now_started_frames) {
-            (Some(path), Some(started)) => {
-                let position = PLAYBACK.get().and_then(|p| {
-                    track_position_secs(
-                        MAIN_FRAMES.load(Ordering::Relaxed),
-                        started,
-                        now_entry_frame_out,
-                        p.sample_rate,
-                    )
-                });
-                let duration = played_duration_for(&app, path);
-                (position, duration)
+    runtime().player_state(app)
+}
+
+impl AppRuntime {
+    fn player_state(&self, app: tauri::AppHandle) -> PlayerState {
+        let (now_playing, previous, last_transition, now_started_frames, now_entry_frame_out) = {
+            let now = self.core.now.lock().unwrap();
+            (
+                now.now.clone(),
+                now.previous.clone(),
+                now.last_transition.as_ref().map(|t| TransitionInfo {
+                    from: path_str(&t.from),
+                    to: path_str(&t.to),
+                    automatic: t.origin == Origin::Automatic,
+                    seconds_ago: t.at.elapsed().as_secs_f64(),
+                }),
+                now.now_started_frames,
+                now.now_entry_frame_out,
+            )
+        };
+        let pair = {
+            let session = self
+                .core
+                .audition_session
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            session.pair.clone()
+        };
+        let (audition_from, audition_to) = match pair.as_ref() {
+            Some((from, to)) => (
+                Some(audition_display_title(from)),
+                Some(audition_display_title(to)),
+            ),
+            None => (None, None),
+        };
+        let auditioning =
+            self.core.auditioning() || self.core.audition_preparing.load(Ordering::Relaxed);
+        let (position_secs, duration_secs) = if auditioning {
+            (None, None)
+        } else {
+            match (now_playing.as_ref(), now_started_frames) {
+                (Some(path), Some(started)) => {
+                    let position = self.playback.get().and_then(|p| {
+                        track_position_secs(
+                            self.core.main_frames.load(Ordering::Relaxed),
+                            started,
+                            now_entry_frame_out,
+                            p.sample_rate,
+                        )
+                    });
+                    let duration = played_duration_for(&app, path);
+                    (position, duration)
+                }
+                _ => (None, None),
             }
-            _ => (None, None),
+        };
+        PlayerState {
+            phase: self.core.phase().as_str(),
+            paused: is_paused(),
+            now_playing: now_playing.as_deref().map(path_str),
+            previous: previous.as_deref().map(path_str),
+            last_transition,
+            auditioning,
+            audition_from,
+            audition_to,
+            position_secs,
+            duration_secs,
+            history_revision: HISTORY_REVISION.load(Ordering::Relaxed),
+            playback_started_frames: now_started_frames,
         }
-    };
-    PlayerState {
-        phase: get_phase().as_str(),
-        paused: is_paused(),
-        now_playing: now_playing.as_deref().map(path_str),
-        previous: previous.as_deref().map(path_str),
-        last_transition,
-        auditioning,
-        audition_from,
-        audition_to,
-        position_secs,
-        duration_secs,
-        history_revision: HISTORY_REVISION.load(Ordering::Relaxed),
-        playback_started_frames: now_started_frames,
     }
 }
 
@@ -4209,7 +3991,7 @@ struct FlagResult {
 /// path passes false so a background ⚑ cannot steal the toast's undo target.
 fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagResult, String> {
     let (from, to) = {
-        let now = NOW.lock().unwrap();
+        let now = control().now.lock().unwrap();
         let t = now
             .last_transition
             .as_ref()
@@ -4541,26 +4323,34 @@ mod manual_next_discard_tests {
     }
 
     fn reset_flags() {
-        MANUAL_NEXT_PENDING.store(false, Ordering::SeqCst);
-        MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
-        NEXT_PREPARED.store(false, Ordering::SeqCst);
-        LIBRARY_ANALYSIS_BUSY.store(0, Ordering::SeqCst);
+        control().manual_next_pending.store(false, Ordering::SeqCst);
+        control()
+            .manual_next_in_flight
+            .store(false, Ordering::SeqCst);
+        control().next_prepared.store(false, Ordering::SeqCst);
+        control().library_analysis_busy.store(0, Ordering::SeqCst);
     }
 
     #[test]
     fn next_waits_for_every_analysis_claim() {
         let _serial = reset();
-        NEXT_PREPARED.store(true, Ordering::SeqCst);
+        control().next_prepared.store(true, Ordering::SeqCst);
         let first = claim_analysis().expect("no Next is waiting");
         let second = claim_analysis().expect("no Next is waiting");
         drop(first);
-        assert!(!next_dispatch_ready(), "one worker is still decoding");
+        assert!(
+            !control().next_dispatch_ready(),
+            "one worker is still decoding"
+        );
         drop(second);
-        assert!(next_dispatch_ready());
+        assert!(control().next_dispatch_ready());
 
-        MANUAL_NEXT_PENDING.store(true, Ordering::SeqCst);
+        control().manual_next_pending.store(true, Ordering::SeqCst);
         assert!(claim_analysis().is_none());
-        assert!(next_dispatch_ready(), "a refused claim is released");
+        assert!(
+            control().next_dispatch_ready(),
+            "a refused claim is released"
+        );
         reset_flags();
     }
 
@@ -4597,15 +4387,15 @@ mod manual_next_discard_tests {
                 std::thread::yield_now();
             }
         };
-        let busy = || LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst);
+        let busy = || control().library_analysis_busy.load(Ordering::SeqCst);
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| decode_for_analysis(&path));
             until("the decode starts", &|| busy() == 1);
-            MANUAL_NEXT_PENDING.store(true, Ordering::SeqCst);
+            control().manual_next_pending.store(true, Ordering::SeqCst);
             // A decode that ran to its end would keep its claim.
             until("the decode gives up", &|| busy() == 0);
             assert!(!worker.is_finished());
-            MANUAL_NEXT_PENDING.store(false, Ordering::SeqCst);
+            control().manual_next_pending.store(false, Ordering::SeqCst);
             let (_claim, decoded) = worker.join().unwrap();
             assert_eq!(decoded.unwrap().frames, u64::from(FRAMES));
         });
@@ -4626,7 +4416,7 @@ mod manual_next_discard_tests {
     fn next_works_again_after_a_saved_change_discards_the_sent_one() {
         let _serial = reset();
         let playback = playback(2);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
         let token = playback
             .render
             .lock()
@@ -4636,7 +4426,7 @@ mod manual_next_discard_tests {
             .unwrap();
 
         assert_eq!(
-            press_manual_next(&playback).unwrap(),
+            control().press_manual_next(&playback).unwrap(),
             ManualNextPress::Sent,
             "Next is still sent while the change is being saved"
         );
@@ -4651,11 +4441,11 @@ mod manual_next_discard_tests {
         );
 
         assert_eq!(
-            press_manual_next(&playback).unwrap(),
+            control().press_manual_next(&playback).unwrap(),
             ManualNextPress::Waiting,
             "the next press is accepted, not swallowed by the discarded one"
         );
-        assert!(!MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst));
+        assert!(!control().manual_next_in_flight.load(Ordering::SeqCst));
     }
 
     fn next_transition_origin(playback: &Playback) -> Origin {
@@ -4682,8 +4472,11 @@ mod manual_next_discard_tests {
     fn only_the_transition_a_next_started_is_manual() {
         let _serial = reset();
         let playback = playback(4);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
-        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
+        assert_eq!(
+            control().press_manual_next(&playback).unwrap(),
+            ManualNextPress::Sent
+        );
         assert_eq!(next_transition_origin(&playback), Origin::Manual);
         assert_eq!(next_transition_origin(&playback), Origin::Automatic);
         reset_flags();
@@ -4691,7 +4484,7 @@ mod manual_next_discard_tests {
 
     fn pause_at_rest(playback: &Playback) {
         playback.paused.store(true, Ordering::SeqCst);
-        audio_power::set_fade_silent(true);
+        control().set_fade_silent(true);
     }
 
     fn event_names(events: &Receiver<PlaybackEvent>) -> Vec<String> {
@@ -4712,40 +4505,64 @@ mod manual_next_discard_tests {
 
     /// Presses Next and lets the wait thread's loop send it once it can.
     fn press_until_sent(playback: &Playback) {
-        if press_manual_next(playback).unwrap() == ManualNextPress::Sent {
+        if control().press_manual_next(playback).unwrap() == ManualNextPress::Sent {
             return;
         }
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !dispatch_manual_next(playback).unwrap() {
+        while !control().dispatch_manual_next(playback).unwrap() {
             assert!(Instant::now() < deadline, "Next was never sent");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     #[test]
+    // Temporary CT (W1-04): retire when W1-05 drives request_skip_next through switch_while_paused.
+    fn repeated_next_while_fading_only_switches_once() {
+        let _serial = reset();
+        let (p, _events) = playback_with_events(4);
+        callbacks_until(&p, || control().next_prepared.load(Ordering::SeqCst));
+        p.paused.store(true, Ordering::Release);
+        control().set_fade_silent(false);
+        let before = p.render.lock().unwrap().engine.current_index();
+        assert_eq!(
+            control().request_skip_next(&p).unwrap(),
+            ManualNextPress::Waiting
+        );
+        assert_eq!(
+            control().request_skip_next(&p).unwrap(),
+            ManualNextPress::Ignored
+        );
+        control().set_fade_silent(true);
+        assert!(control().dispatch_manual_next(&p).unwrap());
+        assert_ne!(p.render.lock().unwrap().engine.current_index(), before);
+        assert!(p.paused.load(Ordering::Acquire));
+        assert!(!control().dispatch_manual_next(&p).unwrap());
+        control().set_fade_silent(false);
+    }
+    #[test]
     fn next_while_paused_switches_at_once_without_a_transition() {
         let _serial = reset();
         let (playback, events) = playback_with_events(4);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
         playback.render.lock().unwrap().engine.poll_events();
         pause_at_rest(&playback);
         let rendered = playback.render.lock().unwrap().engine.render_frame();
-        let stamp = MAIN_FRAMES.load(Ordering::SeqCst);
+        let stamp = control().main_frames.load(Ordering::SeqCst);
 
         press_until_sent(&playback);
         assert_eq!(current(&playback), Some(1));
         assert_eq!(event_names(&events), ["track 1"]);
         assert!(!manual_next_owns_analysis(
-            MANUAL_NEXT_PENDING.load(Ordering::SeqCst),
-            MANUAL_NEXT_IN_FLIGHT.load(Ordering::SeqCst)
+            control().manual_next_pending.load(Ordering::SeqCst),
+            control().manual_next_in_flight.load(Ordering::SeqCst)
         ));
-        let second_stamp = MAIN_FRAMES.load(Ordering::SeqCst);
+        let second_stamp = control().main_frames.load(Ordering::SeqCst);
         assert!(second_stamp > stamp);
 
         press_until_sent(&playback);
         assert_eq!(current(&playback), Some(2));
         assert_eq!(event_names(&events), ["track 2"]);
-        assert!(MAIN_FRAMES.load(Ordering::SeqCst) > second_stamp);
+        assert!(control().main_frames.load(Ordering::SeqCst) > second_stamp);
 
         assert!(playback.paused.load(Ordering::SeqCst), "still paused");
         assert_eq!(
@@ -4755,7 +4572,7 @@ mod manual_next_discard_tests {
         );
         playback.paused.store(false, Ordering::SeqCst);
         assert_eq!(next_transition_origin(&playback), Origin::Automatic);
-        audio_power::set_fade_silent(false);
+        control().set_fade_silent(false);
         reset_flags();
     }
 
@@ -4763,23 +4580,23 @@ mod manual_next_discard_tests {
     fn next_while_paused_waits_for_the_fade_and_leaves_an_audition_alone() {
         let _serial = reset();
         let playback = playback(3);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
         playback.paused.store(true, Ordering::SeqCst);
-        audio_power::set_fade_silent(false);
+        control().set_fade_silent(false);
         assert_eq!(
-            press_manual_next(&playback).unwrap(),
+            control().press_manual_next(&playback).unwrap(),
             ManualNextPress::Waiting
         );
         assert_eq!(current(&playback), Some(0));
 
-        audio_power::set_fade_silent(true);
-        AUDITION_PREPARING.store(true, Ordering::SeqCst);
+        control().set_fade_silent(true);
+        control().audition_preparing.store(true, Ordering::SeqCst);
         assert!(!playback.paused_by_user(&playback.render.lock().unwrap()));
-        AUDITION_PREPARING.store(false, Ordering::SeqCst);
+        control().audition_preparing.store(false, Ordering::SeqCst);
 
-        assert!(dispatch_manual_next(&playback).unwrap());
+        assert!(control().dispatch_manual_next(&playback).unwrap());
         assert_eq!(current(&playback), Some(1));
-        audio_power::set_fade_silent(false);
+        control().set_fade_silent(false);
         reset_flags();
     }
 
@@ -4787,8 +4604,11 @@ mod manual_next_discard_tests {
     fn next_while_paused_in_a_transition_ends_it_first() {
         let _serial = reset();
         let (playback, events) = playback_with_events(4);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
-        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
+        assert_eq!(
+            control().press_manual_next(&playback).unwrap(),
+            ManualNextPress::Sent
+        );
         assert_eq!(next_transition_origin(&playback), Origin::Manual);
         {
             let mut render = playback.render.lock().unwrap();
@@ -4804,7 +4624,7 @@ mod manual_next_discard_tests {
         assert!(render.engine.transition_frames_into().is_none());
         assert!(!render.was_in_transition);
         drop(render);
-        audio_power::set_fade_silent(false);
+        control().set_fade_silent(false);
         reset_flags();
     }
 
@@ -4812,8 +4632,11 @@ mod manual_next_discard_tests {
     fn a_discarded_next_leaves_the_following_transition_automatic() {
         let _serial = reset();
         let playback = playback(3);
-        callbacks_until(&playback, || NEXT_PREPARED.load(Ordering::SeqCst));
-        assert_eq!(press_manual_next(&playback).unwrap(), ManualNextPress::Sent);
+        callbacks_until(&playback, || control().next_prepared.load(Ordering::SeqCst));
+        assert_eq!(
+            control().press_manual_next(&playback).unwrap(),
+            ManualNextPress::Sent
+        );
         callback(&playback);
         assert_eq!(
             current(&playback),
@@ -4827,7 +4650,7 @@ mod manual_next_discard_tests {
             .engine
             .revoke_next()
             .is_some());
-        forget_discarded_manual_next();
+        control().forget_discarded_manual_next();
         assert_eq!(next_transition_origin(&playback), Origin::Automatic);
         reset_flags();
     }
@@ -4859,7 +4682,7 @@ struct QueueSnapshot {
     /// accepted right now", which also folds in the swap deadline. This one
     /// is only about preparation having completed.
     ///
-    /// Also distinct in how it behaves during an audition: `NEXT_PREPARED`
+    /// Also distinct in how it behaves during an audition: `control().next_prepared`
     /// (see its doc comment) freezes at whatever it last held, since the branch
     /// that updates it does not run then. Reporting that frozen value verbatim
     /// here would leave "準備中" stuck on screen for the whole audition, so this
@@ -4893,10 +4716,15 @@ fn set_allow_non_funkot(
     let data = Path::new(&dirs.data_dir);
     let service = playlist_service::existing()
         .unwrap_or_else(|| playlist_service::get(data, Path::new(&dirs.cache_dir), &state.queue));
-    playlist_service::reconfigure_admission(&service, allow, PLAYBACK.get(), |settings| {
-        settings.allow_non_funkot = allow;
-        Ok(())
-    })
+    playlist_service::reconfigure_admission(
+        &service,
+        allow,
+        runtime().playback.get(),
+        |settings| {
+            settings.allow_non_funkot = allow;
+            Ok(())
+        },
+    )
     .map_err(|error| error.message)?;
     Ok(allow)
 }
@@ -4997,12 +4825,12 @@ fn queue_state(
     let (reserved, pending, in_flight) = owner.queue_view();
     drop(owner);
     let auditioning =
-        AUDITIONING.load(Ordering::Relaxed) || AUDITION_PREPARING.load(Ordering::Relaxed);
-    let frames = FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
+        control().auditioning() || control().audition_preparing.load(Ordering::Relaxed);
+    let frames = control().frames_until_transition.load(Ordering::Relaxed);
     let transition_in_secs = if auditioning || frames == u64::MAX {
         None
     } else {
-        PLAYBACK.get().and_then(|p| {
+        runtime().playback.get().and_then(|p| {
             if p.sample_rate == 0 {
                 return None;
             }
@@ -5011,10 +4839,10 @@ fn queue_state(
     };
     let reserved_swappable = reserved.is_some()
         && !auditioning
-        && NEXT_PREPARED.load(Ordering::Relaxed)
+        && control().next_prepared.load(Ordering::Relaxed)
         && transition_in_secs.is_some_and(|s| s > SWAP_DEADLINE_SECS);
     let reserved_prepared =
-        reserved.is_some() && (auditioning || NEXT_PREPARED.load(Ordering::Relaxed));
+        reserved.is_some() && (auditioning || control().next_prepared.load(Ordering::Relaxed));
     Ok(QueueSnapshot {
         source,
         playlist,
@@ -5026,8 +4854,8 @@ fn queue_state(
         reserved_swappable,
         reserved_prepared,
         transition_in_secs,
-        folder_pos: FOLDER_POS.load(Ordering::Relaxed),
-        folder_len: FOLDER_LEN.load(Ordering::Relaxed),
+        folder_pos: control().folder_pos.load(Ordering::Relaxed),
+        folder_len: control().folder_len.load(Ordering::Relaxed),
     })
 }
 
@@ -5078,11 +4906,7 @@ fn reset_analysis(app: tauri::AppHandle) -> Result<(), String> {
 
 fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> {
     match FilePersistence.take_analysis_reset(data) {
-        Ok(true) => Some(
-            funkot_core::cache::purge_auto(cache)
-                .map(|_| ())
-                .map_err(|e| e.to_string()),
-        ),
+        Ok(true) => Some(runtime().media.purge_auto(cache).map_err(|e| e.to_string())),
         Ok(false) => None,
         Err(e) => Some(Err(e.to_string())),
     }
@@ -5090,12 +4914,6 @@ fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> 
 
 static ANALYSIS_QUEUE: Mutex<AnalysisQueue> = Mutex::new(AnalysisQueue::new());
 /// Files the analysis workers hold; see [`AnalysisClaim`].
-static LIBRARY_ANALYSIS_BUSY: AtomicUsize = AtomicUsize::new(0);
-static MANUAL_NEXT_PENDING: AtomicBool = AtomicBool::new(false);
-static MANUAL_NEXT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-static MANUAL_NEXT_EXPECTED_INDEX: AtomicUsize = AtomicUsize::new(0);
-static MANUAL_NEXT_REQUEST_LOCK: Mutex<()> = Mutex::new(());
-
 fn analyzed_cache_entry(
     cache_dir: &std::path::Path,
     hash: &str,
@@ -5124,10 +4942,14 @@ pub(crate) fn admit_playback_path(
         return PlaybackAdmission::Unavailable;
     };
     if analyzed_cache_entry(cache_dir, &hash).is_none() {
-        let Ok(buffer) = funkot_core::decode::decode_file(path) else {
+        let Ok(buffer) = runtime().media.decode_file(path) else {
             return PlaybackAdmission::Unavailable;
         };
-        if funkot_core::cache::fill_missing(path, cache_dir, &buffer).is_err() {
+        if runtime()
+            .media
+            .fill_missing(path, cache_dir, &buffer)
+            .is_err()
+        {
             return PlaybackAdmission::Unavailable;
         }
         reapply_overrides(path, cache_dir, data_dir);
@@ -5225,7 +5047,7 @@ fn preload_queue_tab(app: &tauri::AppHandle, data: PathBuf, cache_dir: &Path) {
     use tauri::Manager;
     *STARTUP_RESET.lock().unwrap_or_else(|e| e.into_inner()) =
         take_analysis_reset(&data, cache_dir);
-    let _ = DATA_DIR.set(data.clone());
+    let _ = runtime().data_dir.set(data.clone());
     let state = app.state::<AppState>();
     let _prestart = playlist_service::lock_prestart_queue();
     let service = playlist_service::get(&data, cache_dir, &state.queue);
@@ -6877,14 +6699,14 @@ mod cache_state_tests {
         store::save_hash_index(&data.0, &index).unwrap();
 
         {
-            let mut now = NOW.lock().unwrap();
+            let mut now = control().now.lock().unwrap();
             now.now = Some(PathBuf::from("/music/now.flac"));
         }
         let q = queue::new_shared_queue();
         let added = queue_new_arrivals_with(&data.0, &cache.0, &q, true, &[]).unwrap();
         assert_eq!(added, 1);
         assert_eq!(queue::snapshot(&q), vec![PathBuf::from("/music/new.flac")]);
-        NOW.lock().unwrap().now = None;
+        control().now.lock().unwrap().now = None;
     }
 
     #[test]
@@ -7770,7 +7592,7 @@ fn resolve_playback_recovery(
     app: tauri::AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<playback_state::PlaybackRecoveryStatus, playlist_service::CommandError> {
-    let started = state
+    let started = control()
         .started
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -7793,7 +7615,10 @@ fn resolve_playback_recovery(
     let mut owner = service.lock().unwrap_or_else(|error| error.into_inner());
     let _saving = SAVE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let restored = owner.resolve_legacy_normal_conflict(request.token, request.choice)?;
-    *SESSION.lock().unwrap_or_else(|error| error.into_inner()) = store::Session::new();
+    *control()
+        .session
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = store::Session::new();
     ALLOW_NON_FUNKOT.store(restored.settings.allow_non_funkot, Ordering::Relaxed);
     *LOCALE_TAG.lock().unwrap_or_else(|error| error.into_inner()) =
         restored.settings.locale.unwrap_or_default();
@@ -8038,7 +7863,9 @@ fn apply_override(
     o: &store::BarOverride,
 ) -> Result<(), String> {
     if o.intro_bars.is_some() || o.outro_structure_bars.is_some() {
-        funkot_core::cache::edit_bars(cache_dir, hash, o.intro_bars, o.outro_structure_bars, true)
+        runtime()
+            .media
+            .edit_bars(cache_dir, hash, o.intro_bars, o.outro_structure_bars, true)
             .map_err(|e| format!("cannot set manual bars: {e}"))?;
     }
     Ok(())
@@ -8084,14 +7911,16 @@ fn set_bars_impl(
         outro_structure_bars,
         funkot: None,
     };
-    funkot_core::cache::edit_bars(
-        cache_dir,
-        &hash,
-        edit.intro_bars,
-        edit.outro_structure_bars,
-        mark_manual,
-    )
-    .map_err(|e| format!("cannot edit cached bars: {e}"))?;
+    runtime()
+        .media
+        .edit_bars(
+            cache_dir,
+            &hash,
+            edit.intro_bars,
+            edit.outro_structure_bars,
+            mark_manual,
+        )
+        .map_err(|e| format!("cannot edit cached bars: {e}"))?;
 
     let mut overrides = store::load_overrides(data_dir);
     if mark_manual {
@@ -8596,7 +8425,10 @@ fn queue_new_arrivals_under_locks(
     };
 
     let now_playing = {
-        let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = control()
+            .now
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         now.now.clone()
     };
 
@@ -8663,7 +8495,10 @@ fn enqueue_many_under_locks(
     let rejected = requested - candidates.len();
 
     let now_playing = {
-        let now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = control()
+            .now
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         now.now.clone()
     };
 
@@ -8711,15 +8546,15 @@ const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The engine is getting a track ready, or the output has run dry.
 fn loader_needs_cpu() -> bool {
-    let phase = get_phase();
+    let phase = control().phase();
     matches!(phase, Phase::Starting | Phase::Stalled)
-        || (phase == Phase::Playing && YIELD_FOR_LOADER.load(Ordering::Relaxed))
+        || (phase == Phase::Playing && control().yield_for_loader.load(Ordering::Relaxed))
 }
 
 fn manual_next_waiting() -> bool {
     manual_next_owns_analysis(
-        MANUAL_NEXT_PENDING.load(Ordering::Acquire),
-        MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire),
+        control().manual_next_pending.load(Ordering::Acquire),
+        control().manual_next_in_flight.load(Ordering::Acquire),
     )
 }
 
@@ -8729,7 +8564,8 @@ fn wait_out_startup() -> bool {
     let until = std::time::Instant::now() + STARTUP_WAIT;
     while std::time::Instant::now() < until {
         let hold = loader_needs_cpu()
-            || (matches!(get_phase(), Phase::Playing | Phase::Paused) && manual_next_waiting());
+            || (matches!(control().phase(), Phase::Playing | Phase::Paused)
+                && manual_next_waiting());
         if !hold {
             return false;
         }
@@ -8780,14 +8616,18 @@ struct AnalysisClaim;
 
 impl Drop for AnalysisClaim {
     fn drop(&mut self) {
-        LIBRARY_ANALYSIS_BUSY.fetch_sub(1, Ordering::SeqCst);
+        control()
+            .library_analysis_busy
+            .fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 /// `None` while a manual Next owns the CPU.
 fn claim_analysis() -> Option<AnalysisClaim> {
     // Claim first, look second: a press looks in the opposite order.
-    LIBRARY_ANALYSIS_BUSY.fetch_add(1, Ordering::SeqCst);
+    control()
+        .library_analysis_busy
+        .fetch_add(1, Ordering::SeqCst);
     let claim = AnalysisClaim;
     (!manual_next_waiting()).then_some(claim)
 }
@@ -8808,7 +8648,7 @@ fn decode_for_analysis(
             continue;
         };
         let interrupted = || manual_next_waiting() || (!overdue && loader_needs_cpu());
-        match funkot_core::decode::decode_file_unless(path, &interrupted) {
+        match runtime().media.decode_file_unless(path, &interrupted) {
             Ok(None) => drop(claim),
             Ok(Some(buffer)) => return (claim, Ok(buffer)),
             Err(e) => return (claim, Err(e)),
@@ -8830,7 +8670,7 @@ fn analyze_library_file(path: &Path, cache_dir: &Path, data_dir: &Path) -> Optio
     let (claim, decoded) = decode_for_analysis(path);
     match decoded {
         Ok(buffer) => {
-            if let Err(e) = funkot_core::cache::fill_missing(path, cache_dir, &buffer) {
+            if let Err(e) = runtime().media.fill_missing(path, cache_dir, &buffer) {
                 log::warn!("analysis failed for {}: {e}", path.display());
             } else {
                 reapply_overrides(path, cache_dir, data_dir);
@@ -9116,19 +8956,19 @@ fn service_call(method: &str) {
 fn service_call(_method: &str) {}
 
 fn service_set_running(running: bool) {
-    SERVICE_RUNNING.store(running, Ordering::Relaxed);
+    runtime().service_running.store(running, Ordering::Relaxed);
     service_call(if running { "startFrom" } else { "stopFrom" });
 }
 
 /// Like `service_sync_state`, for the listener's own play or pause.
 fn service_listener_pressed() {
-    if SERVICE_RUNNING.load(Ordering::Relaxed) {
+    if runtime().service_running.load(Ordering::Relaxed) {
         service_call("listenerPressedFrom");
     }
 }
 
 fn service_sync_state() {
-    if SERVICE_RUNNING.load(Ordering::Relaxed) {
+    if runtime().service_running.load(Ordering::Relaxed) {
         service_call("syncFrom");
     }
 }
@@ -9260,23 +9100,24 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
             Err(_) => false,
         };
         LAST_FLAG_OK.store(ok, Ordering::Relaxed);
-        let paused = PLAYBACK
+        let paused = runtime()
+            .playback
             .get()
             .map(|p| p.paused.load(Ordering::Relaxed))
             .unwrap_or(false);
-        return pack_native_control_state(paused, get_phase());
+        return pack_native_control_state(paused, control().phase());
     }
 
-    let Some(playback) = PLAYBACK.get() else {
-        return pack_native_control_state(false, get_phase());
+    let Some(playback) = runtime().playback.get() else {
+        return pack_native_control_state(false, control().phase());
     };
     match action {
         0 | 4 | 5 => {
-            let audition = try_audition_lock();
+            let audition = control().try_audition_lock();
             if audition.is_ok()
                 && ensure_pause_allowed(
-                    AUDITIONING.load(Ordering::Relaxed),
-                    AUDITION_PREPARING.load(Ordering::Relaxed),
+                    control().auditioning(),
+                    control().audition_preparing.load(Ordering::Relaxed),
                 )
                 .is_ok()
             {
@@ -9299,7 +9140,7 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
         }
         _ => {}
     }
-    pack_native_control_state(playback.paused.load(Ordering::Relaxed), get_phase())
+    pack_native_control_state(playback.paused.load(Ordering::Relaxed), control().phase())
 }
 
 #[cfg(target_os = "android")]
@@ -9308,7 +9149,8 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_playbackAlive(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) -> jni::sys::jboolean {
-    playback_session_alive(PLAYBACK.get().is_some(), get_phase()) as jni::sys::jboolean
+    playback_session_alive(runtime().playback.get().is_some(), control().phase())
+        as jni::sys::jboolean
 }
 
 #[cfg(target_os = "android")]
@@ -9414,8 +9256,8 @@ fn persist_desktop_window(app: &tauri::AppHandle) {
     let Some(frame) = store::WindowFrame::new(logical.width, logical.height, maximized) else {
         return;
     };
-    let Some(dir) = DATA_DIR.get() else {
-        log::warn!("persist window: DATA_DIR not resolved yet");
+    let Some(dir) = runtime().data_dir.get() else {
+        log::warn!("persist window: data directory not resolved yet");
         return;
     };
     if let Err(e) = store::save_window_frame(dir, &frame) {
@@ -9523,7 +9365,7 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             use tauri::Manager;
             let handle = app.handle().clone();
-            let _ = APP_HANDLE.set(handle.clone());
+            let _ = runtime().app_handle.set(handle.clone());
             #[cfg(not(target_os = "android"))]
             match handle.path().app_data_dir() {
                 Ok(data) => {

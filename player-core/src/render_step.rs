@@ -32,6 +32,24 @@ pub fn record_event<E>(events: &SyncSender<E>, dropped: &AtomicU64, event: E) {
     }
 }
 
+/// The virtual device can process a logical pull in smaller blocks. Account
+/// for the entire pull on contention and silence the device's output buffer.
+pub fn try_render<'a, T>(
+    render: &'a Mutex<T>,
+    diagnostics: &PlaybackDiagnostics,
+    frames: u64,
+    output: &mut [f32],
+) -> Option<std::sync::MutexGuard<'a, T>> {
+    match render.try_lock() {
+        Ok(state) => Some(state),
+        Err(_) => {
+            diagnostics.record_render_lock_miss(frames);
+            output.fill(0.0);
+            None
+        }
+    }
+}
+
 pub struct RenderStep<'a> {
     fade: TransportFade,
     signal: &'a FadeSignal,
@@ -69,10 +87,8 @@ impl<'a> RenderStep<'a> {
         out: &mut [f32],
         record: impl FnOnce(&mut T, &mut [f32], Rendered<T::Events>),
     ) -> bool {
-        let Ok(mut state) = render.try_lock() else {
-            self.diagnostics
-                .record_render_lock_miss((out.len() / 2) as u64);
-            out.fill(0.0);
+        let Some(mut state) = try_render(render, &self.diagnostics, (out.len() / 2) as u64, out)
+        else {
             return false;
         };
         let generation = self.signal.generation();

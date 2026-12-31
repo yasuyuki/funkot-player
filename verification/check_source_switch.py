@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import signal
 import subprocess
 import sys
@@ -226,6 +225,13 @@ def run_tlc(tree, out, java, jar, label, cfg, started, violation=None,
     }
 
 
+def peak_child_bytes():
+    if sys.platform == "win32":
+        return None
+    import resource
+    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--setup", action="store_true", help="download the fixed TLC jar and check its hash")
@@ -346,7 +352,7 @@ def main():
         summary["error"] = str(error)
     summary.update(
         wall_seconds=round(time.monotonic() - started, 3),
-        peak_child_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024,
+        peak_child_bytes=peak_child_bytes(),
     )
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

@@ -155,7 +155,7 @@ def kotlin_control_codes(source: str) -> dict[str, int]:
 def rust_phases(source: str) -> dict[str, int]:
     block = re.search(r"enum Phase \{([^}]+)\}", source)
     if not block:
-        fail("src-tauri/src/lib.rs has no Phase enum")
+        fail("player-core/src/control_core.rs has no Phase enum")
     phases = {}
     for name, value in re.findall(r"([A-Za-z]+)\s*=\s*([0-9]+)", block.group(1)):
         phases[name] = int(value)
@@ -233,7 +233,7 @@ def check_jni(root: Path, spec: dict) -> None:
     if "(onNativeControl(CONTROL_QUERY) and 1)" not in kotlin and "and 1" not in kotlin:
         fail("PlaybackService.kt no longer reads the paused bit with and 1")
 
-    got_phases = rust_phases(lib)
+    got_phases = rust_phases((root / "player-core/src/control_core.rs").read_text(encoding="utf-8"))
     if got_phases != bits["phases"]:
         fail(f"Rust Phase discriminants are {got_phases}, expected {bits['phases']}")
     disconnected = re.search(r"PHASE_DISCONNECTED\s*=\s*([0-9]+)", kotlin)

@@ -54,23 +54,23 @@ Building == \E r \in Req : pc[r] = "building"
 
 Listen(r) ==
     /\ pc[r] \in {"idle", "done", "failed"}
-    /\ Serialize => ~LockHeld           \* lib.rs:audition_transition | let _audition = try_audition_lock()?;
-    /\ preparing' = TRUE                \* lib.rs:prepare_audition | AUDITION_PREPARING.store(true, Ordering::Relaxed);
-    /\ before' = [before EXCEPT ![r] = paused]  \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
-    /\ paused' = TRUE                   \* lib.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
+    /\ Serialize => ~LockHeld           \* lib.rs:audition_transition | let _audition = self.core.try_audition_lock()?;
+    /\ preparing' = TRUE                \* control_core.rs:prepare_audition | self.audition_preparing.store(true, Ordering::Relaxed);
+    /\ before' = [before EXCEPT ![r] = paused]  \* control_core.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
+    /\ paused' = TRUE                   \* control_core.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
     /\ pc' = [pc EXCEPT ![r] = "building"]
     /\ UNCHANGED <<auditioning, installed, wantMain, rpc, tpc>>
 
 PrepareFails(r) ==
     /\ pc[r] = "building"
-    /\ paused' = IF RestoreOnFailure THEN before[r] ELSE FALSE  \* lib.rs:prepare_audition | paused.store(before, Ordering::Relaxed);
-    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Release);
+    /\ paused' = IF RestoreOnFailure THEN before[r] ELSE FALSE  \* control_core.rs:prepare_audition | paused.store(before, Ordering::Relaxed);
+    /\ preparing' = FALSE               \* control_core.rs:prepare_audition | self.audition_preparing.store(false, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "failed"]
     /\ UNCHANGED <<auditioning, installed, wantMain, before, rpc, tpc>>
 
 RaiseAuditioning(r) ==
     /\ pc[r] = "building"
-    /\ auditioning' = TRUE              \* lib.rs:install_audition | AUDITIONING.store(true, Ordering::Release);
+    /\ auditioning' = TRUE              \* control_core.rs:park_audition | self.set_auditioning(true);
     /\ pc' = [pc EXCEPT ![r] = "flagged"]
     /\ UNCHANGED <<paused, preparing, installed, wantMain, before, rpc, tpc>>
 
@@ -88,27 +88,27 @@ UnmuteAudition(r) ==
 
 EndPreparing(r) ==
     /\ pc[r] = "unmuted"
-    /\ preparing' = FALSE               \* lib.rs:prepare_audition | AUDITION_PREPARING.store(false, Ordering::Release);
+    /\ preparing' = FALSE               \* control_core.rs:prepare_audition | self.audition_preparing.store(false, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "done"]
     /\ UNCHANGED <<paused, auditioning, installed, wantMain, before, rpc, tpc>>
 
 PressResume ==
     /\ rpc = "idle"
     /\ BannerShown                      \* PlaybackBar.svelte | {#if auditioning}
-    /\ IF Serialize THEN ~LockHeld      \* lib.rs:resume_autodj | let _audition = try_audition_lock()?;
+    /\ IF Serialize THEN ~LockHeld      \* lib.rs:resume_autodj | let _audition = self.core.try_audition_lock()?;
                     ELSE ~preparing     \* the pre-#115 AUDITION_PREPARING guard
     /\ rpc' = "checked"
     /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, pc, tpc>>
 
 ResumeMutes ==
     /\ rpc = "checked"
-    /\ paused' = TRUE                   \* lib.rs:resume_autodj | playback.paused.store(true, Ordering::Relaxed);
+    /\ paused' = TRUE                   \* control_core.rs:resume_autodj | paused.store(true, Ordering::Relaxed);
     /\ rpc' = "muted"
     /\ UNCHANGED <<auditioning, preparing, installed, wantMain, before, pc, tpc>>
 
 ResumeClearsAuditioning ==
     /\ rpc = "muted"
-    /\ auditioning' = FALSE             \* lib.rs:resume_autodj | AUDITIONING.store(false, Ordering::Relaxed);
+    /\ auditioning' = FALSE             \* control_core.rs:resume_autodj | self.set_auditioning(false);
     /\ rpc' = "restored"
     /\ UNCHANGED <<paused, preparing, installed, wantMain, before, pc, tpc>>
 
@@ -120,22 +120,22 @@ ResumeTakesAudition ==
 
 ResumeUnmutes ==
     /\ rpc = "taken"
-    /\ paused' = FALSE                  \* lib.rs:resume_autodj | playback.paused.store(false, Ordering::Relaxed);
-    /\ wantMain' = TRUE                 \* lib.rs:resume_autodj | session.paused = false;
+    /\ paused' = FALSE                  \* control_core.rs:resume_autodj | paused.store(false, Ordering::Relaxed);
+    /\ wantMain' = TRUE                 \* control_core.rs:resume_autodj | session.paused = false;
     /\ rpc' = "idle"
     /\ UNCHANGED <<auditioning, preparing, installed, before, pc, tpc>>
 
 PressPause ==
     /\ tpc = "idle"
     /\ ~BannerShown                     \* transportMode.ts | if (auditioning) return "off";
-    /\ Serialize => ~LockHeld           \* lib.rs:toggle_pause | let _audition = try_audition_lock()?;
+    /\ Serialize => ~LockHeld           \* lib.rs:toggle_pause | let _audition = self.core.try_audition_lock()?;
     /\ ~auditioning /\ ~preparing       \* lib.rs:toggle_pause | ensure_pause_allowed(
     /\ tpc' = "checked"
     /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, pc, rpc>>
 
 PauseFlips ==
     /\ tpc = "checked"
-    /\ paused' = ~paused                \* lib.rs:flip_paused | let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
+    /\ paused' = ~paused                \* control_core.rs:change_pause | !paused.fetch_xor(true, Ordering::Relaxed)
     /\ wantMain' = paused
     /\ tpc' = "idle"
     /\ UNCHANGED <<auditioning, preparing, installed, before, pc, rpc>>

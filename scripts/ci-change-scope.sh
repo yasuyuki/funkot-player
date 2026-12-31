@@ -149,6 +149,13 @@ classify() {
                 tck=true ;;
             spec/*|tck/*|.ael/*)
                 tck=true ;;
+            player-core/src/control_core.rs|player-core/src/ports/driven/core_engine.rs)
+                native=true
+                tck=true
+                proof_tlc_manual_next=true
+                proof_tlc_transport_phase=true
+                proof_tlc_audition=true
+                proof_tlc_audio_focus=true ;;
             player-core/src/transport_fade.rs)
                 native=true
                 tck=true

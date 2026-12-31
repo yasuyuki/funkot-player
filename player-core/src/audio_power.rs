@@ -49,8 +49,6 @@ impl FadeSignal {
     }
 }
 
-pub static STREAM_FADE_SILENT: FadeSignal = FadeSignal::new();
-
 #[derive(Default)]
 pub struct StreamWake {
     seq: Mutex<u64>,
@@ -91,18 +89,6 @@ pub fn should_suspend_stream(
     has_capture: bool,
 ) -> bool {
     paused && fade_silent && !auditioning && !audition_preparing && !has_capture
-}
-
-pub fn set_fade_silent(silent: bool) {
-    if silent {
-        STREAM_FADE_SILENT.publish(STREAM_FADE_SILENT.generation(), true);
-    } else {
-        STREAM_FADE_SILENT.invalidate();
-    }
-}
-
-pub fn is_fade_silent() -> bool {
-    STREAM_FADE_SILENT.silent().is_some()
 }
 
 /// `fade_silent`, read while no data callback is halfway through. The callback

@@ -151,6 +151,15 @@
         }
       }
     },
+    "requirement.FP-ORCH-002": {
+      "verifier_symbols": {
+        "tck::conformance::test_control_trace": {
+          "file": "tck/conformance.py",
+          "signature_hash": "b5adad654106adcd6d8d8b2c5d9ef436da68c5aa4ac70cc4a26ac621adc6b9b1",
+          "body_hash": "15c9b4afd0a72d1c34f3dc0857767b02d70ff3d013d60f1522ed99594fbe2020"
+        }
+      }
+    },
     "requirement.FP-ORCH-009": {
       "verifier_files": {
         "tck/persistence_progress.json": {

@@ -1,3 +1,5 @@
+#[path = "tck/control.rs"]
+mod control;
 #[path = "tck/persistence.rs"]
 mod persistence;
 #[path = "tck/progress.rs"]
@@ -86,6 +88,7 @@ fn pull(req: PullRequest) -> Value {
 }
 
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut control = control::Supervisor::default();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -109,7 +112,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         wire_version: WIRE_VERSION,
                         spec_edition: SPEC_EDITION,
                         sut_name: env!("CARGO_BIN_NAME"),
-                        capabilities: &["handshake", "audio", "persistence"],
+                        capabilities: &["handshake", "audio", "persistence", "control"],
                     },
                 )?;
             }
@@ -121,6 +124,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         "error": {"code": "unsupported_wire_version", "message": "supported wire_version is 1"}
                     }),
                 )?;
+            }
+            Some(Operation::Control(req)) if !req.run_id.is_empty() => {
+                control.request(req, &mut output)?;
             }
             Some(Operation::Progress(req)) => {
                 let results = req
@@ -168,7 +174,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     },
                 )?;
             }
-            None | Some(Operation::Pull(_)) => {
+            None | Some(Operation::Control(_)) | Some(Operation::Pull(_)) => {
                 serde_json::to_writer(
                     &mut output,
                     &json!({
@@ -187,6 +193,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--control-worker") {
+        return control::worker();
+    }
     if let Some(scenario) = std::env::args()
         .nth(1)
         .filter(|arg| arg == "--crash-at")
@@ -237,7 +246,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.0.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

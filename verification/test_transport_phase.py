@@ -10,11 +10,7 @@ SPEC = importlib.util.spec_from_file_location(
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
-SOURCE = """fn set_phase(p: Phase) {
-    PHASE.store(p as u8, Ordering::Relaxed);
-}
-
-fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
+SOURCE = """fn record_pause_change(paused: &AtomicBool, now_paused: bool) {
     if now_paused && get_phase() != Phase::Disconnected {
         set_phase(Phase::Paused);
     }
@@ -43,6 +39,9 @@ class TransportPhaseSourceTests(unittest.TestCase):
         self.source = self.tree / CHECK.SOURCE
         self.source.parent.mkdir(parents=True)
         self.source.write_text(SOURCE)
+        core = self.tree / CHECK.CORE
+        core.parent.mkdir(parents=True)
+        core.write_text("fn update(&self) {\n    self.axes.update(order, order, change);\n}\n")
         self.model.write_text(
             "Write ==\n"
             "    /\\ phase' = \"paused\"  \\* lib.rs:record_pause_change | set_phase(Phase::Paused);\n"
@@ -86,7 +85,7 @@ class TransportPhaseSourceTests(unittest.TestCase):
 
     def test_atomic_phase_write_counts_as_a_writer(self):
         self.source.write_text(SOURCE.replace(
-            "    let x = 1;\n", "    let _ = PHASE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |p| Some(p));\n"))
+            "    let x = 1;\n", "    let _ = self.axes.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |p| Some(p));\n"))
         with self.assertRaisesRegex(RuntimeError, r"set_phase writers changed"):
             CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
 
@@ -95,10 +94,10 @@ class TransportPhaseSourceTests(unittest.TestCase):
                      "update(Ordering::Relaxed, Ordering::Relaxed, |p| p)",
                      "swap(0, Ordering::Relaxed)"):
             with self.subTest(call=call):
-                self.source.write_text(SOURCE.replace("    let x = 1;\n", f"    let _ = PHASE.{call};\n"))
+                self.source.write_text(SOURCE.replace("    let x = 1;\n", f"    let _ = self.axes.{call};\n"))
                 with self.assertRaisesRegex(RuntimeError, r"set_phase writers changed"):
                     CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
-        self.source.write_text(SOURCE.replace("    let x = 1;\n", "    let x = PHASE.load(Ordering::Relaxed);\n"))
+        self.source.write_text(SOURCE.replace("    let x = 1;\n", "    let x = self.axes.load(Ordering::Relaxed);\n"))
         CHECK.validate_phase_writers(self.tree, expected={"record_pause_change": 1})
 
     def test_config_keeps_only_the_named_rules(self):

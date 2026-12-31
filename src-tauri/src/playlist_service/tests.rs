@@ -82,7 +82,8 @@ struct SessionRestore(store::Session);
 
 impl Drop for SessionRestore {
     fn drop(&mut self) {
-        *crate::SESSION
+        *crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = self.0.clone();
     }
@@ -1658,7 +1659,8 @@ fn removing_a_local_normal_claim_during_admission_returns_only_the_next_occurren
     let _globals = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -1755,7 +1757,8 @@ fn moving_a_local_normal_claim_during_admission_returns_the_new_head_in_durable_
     let _globals = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -1899,7 +1902,9 @@ fn moving_a_local_playlist_claim_during_admission_never_returns_the_old_entry() 
     claimed_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
-    let prepared_before = crate::NEXT_PREPARED.swap(true, std::sync::atomic::Ordering::Relaxed);
+    let prepared_before = crate::control()
+        .next_prepared
+        .swap(true, std::sync::atomic::Ordering::Relaxed);
     let status = fixture
         .service
         .lock()
@@ -1911,7 +1916,9 @@ fn moving_a_local_playlist_claim_during_admission_never_returns_the_old_entry() 
         .find(|row| row.entry_id == a_entry)
         .unwrap()
         .status;
-    crate::NEXT_PREPARED.store(prepared_before, std::sync::atomic::Ordering::Relaxed);
+    crate::control()
+        .next_prepared
+        .store(prepared_before, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(
         status, "preparing",
         "admission is pending even if an older next was prepared"
@@ -1961,13 +1968,15 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
     let _globals = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
     let _restore_session = SessionRestore(previous_session);
     {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         *session = store::Session::new();
@@ -1991,7 +2000,8 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
         let _saving = crate::SAVE_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if queue::reserved_item(&queue_for_reserved)
@@ -2035,7 +2045,8 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
     let snapshot_before = crate::playback_state::PlaybackStore::open(fixture.data.path())
         .snapshot()
         .unwrap();
-    let global_session_before = crate::SESSION
+    let global_session_before = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .in_flight
@@ -2077,7 +2088,8 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
         snapshot_before
     );
     assert_eq!(
-        crate::SESSION
+        crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .in_flight,
@@ -2131,7 +2143,8 @@ fn moving_a_registered_normal_future_retires_its_persisted_reservation() {
         store::restored_pending(&saved.session.in_flight, &saved.queue),
         expected
     );
-    let session = crate::SESSION
+    let session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -3659,7 +3672,8 @@ fn deleting_a_reserved_automatic_item_retires_its_restart_claim() {
     let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
@@ -3676,7 +3690,10 @@ fn deleting_a_reserved_automatic_item_retires_its_restart_claim() {
     assert_eq!(source.next().map(|(_, path)| path), Some(item.path.clone()));
     {
         let _saving = crate::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut session = crate::SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         session.in_flight.push(item.clone());
         store::save_session(fixture.data.path(), &session).unwrap();
     }
@@ -3706,7 +3723,10 @@ fn deleting_a_reserved_automatic_item_retires_its_restart_claim() {
     let reopened = Service::new(data.path(), cache.path(), queue);
     assert!(store::load_queue(data.path()).unwrap().is_empty());
     assert!(reopened.restore_normal().is_none());
-    *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = previous_session;
+    *crate::control()
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = previous_session;
 }
 
 #[test]
@@ -3939,8 +3959,12 @@ fn disabling_admission_replaces_ready_future_and_reuses_pending_occurrences() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let previous = crate::ALLOW_NON_FUNKOT.swap(true, std::sync::atomic::Ordering::Relaxed);
-    let previous_prepared = crate::NEXT_PREPARED.load(std::sync::atomic::Ordering::Relaxed);
-    let previous_yield = crate::YIELD_FOR_LOADER.load(std::sync::atomic::Ordering::Relaxed);
+    let previous_prepared = crate::control()
+        .next_prepared
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let previous_yield = crate::control()
+        .yield_for_loader
+        .load(std::sync::atomic::Ordering::Relaxed);
     let fixture = Fixture::new();
     let current = fixture.file("current.wav");
     let rejected = fixture.file("non-funkot.wav");
@@ -3975,7 +3999,8 @@ fn disabling_admission_replaces_ready_future_and_reuses_pending_occurrences() {
     };
     assert_eq!(reserved_in_flight.1, accepted);
     let previous_session = {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = session.clone();
@@ -3996,7 +4021,8 @@ fn disabling_admission_replaces_ready_future_and_reuses_pending_occurrences() {
 
     reconfigure_admission(&fixture.service, false, Some(&player), |_| Ok(())).unwrap();
     {
-        let session = crate::SESSION
+        let session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(session.in_flight.is_empty());
@@ -4020,8 +4046,12 @@ fn disabling_admission_replaces_ready_future_and_reuses_pending_occurrences() {
         source.next().is_none(),
         "the retired source cannot reserve another occurrence"
     );
-    assert!(!crate::NEXT_PREPARED.load(std::sync::atomic::Ordering::Relaxed));
-    assert!(crate::YIELD_FOR_LOADER.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!crate::control()
+        .next_prepared
+        .load(std::sync::atomic::Ordering::Relaxed));
+    assert!(crate::control()
+        .yield_for_loader
+        .load(std::sync::atomic::Ordering::Relaxed));
     {
         let owner = fixture.service.lock().unwrap();
         assert!(owner.claims[&rejected_future.0].cancelled);
@@ -4078,14 +4108,19 @@ fn disabling_admission_replaces_ready_future_and_reuses_pending_occurrences() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *session = previous_session;
     }
     crate::ALLOW_NON_FUNKOT.store(previous, std::sync::atomic::Ordering::Relaxed);
-    crate::NEXT_PREPARED.store(previous_prepared, std::sync::atomic::Ordering::Relaxed);
-    crate::YIELD_FOR_LOADER.store(previous_yield, std::sync::atomic::Ordering::Relaxed);
+    crate::control()
+        .next_prepared
+        .store(previous_prepared, std::sync::atomic::Ordering::Relaxed);
+    crate::control()
+        .yield_for_loader
+        .store(previous_yield, std::sync::atomic::Ordering::Relaxed);
     assert!(
         started_accepted,
         "the replacement source must start the retained Funkot occurrence"
@@ -4644,7 +4679,8 @@ fn admission_settings_save_failure_keeps_existing_future() {
         .reconcile_with(Some(&player));
     let persisted_session = store::load_session(fixture.data.path());
     let previous_session = {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = session.clone();
@@ -4666,7 +4702,8 @@ fn admission_settings_save_failure_keeps_existing_future() {
         assert_eq!(owner.normal_items(), items[1..].to_vec());
     }
     {
-        let session = crate::SESSION
+        let session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(session.in_flight, vec![items[1].clone()]);
@@ -4683,7 +4720,8 @@ fn admission_settings_save_failure_keeps_existing_future() {
         render.engine.abort_future_update(token);
     }
     {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *session = previous_session;
@@ -4727,7 +4765,8 @@ fn admission_session_save_failure_keeps_existing_future() {
         .unwrap()
         .reconcile_with(Some(&player));
     let previous_session = {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous = session.clone();
@@ -4756,7 +4795,8 @@ fn admission_session_save_failure_keeps_existing_future() {
         assert!(owner.normal_items().iter().any(|item| item == &items[1]));
     }
     {
-        let session = crate::SESSION
+        let session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(session.in_flight, vec![items[1].clone()]);
@@ -4772,7 +4812,8 @@ fn admission_session_save_failure_keeps_existing_future() {
         render.engine.abort_future_update(token);
     }
     {
-        let mut session = crate::SESSION
+        let mut session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *session = previous_session;
@@ -5174,7 +5215,8 @@ fn failed_startup_restore_then_idle_off_retires_session_reservation_before_rehyd
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let previous_allow = crate::ALLOW_NON_FUNKOT.swap(true, std::sync::atomic::Ordering::Relaxed);
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -5411,7 +5453,8 @@ fn online_idle_off_before_first_loader_next_retains_playlist_current() {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let previous_allow = crate::ALLOW_NON_FUNKOT.swap(true, std::sync::atomic::Ordering::Relaxed);
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -5512,7 +5555,8 @@ fn restored_normal_current_is_offered_once_before_any_start_observation() {
     let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
@@ -5580,7 +5624,10 @@ fn restored_normal_current_is_offered_once_before_any_start_observation() {
         1
     );
     drop(owner);
-    *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = previous_session;
+    *crate::control()
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = previous_session;
 }
 
 #[test]
@@ -5589,7 +5636,8 @@ fn restore_transfer_uses_latest_successful_edits_and_publishes_after_commit() {
     let _allow_lock = crate::arrivals_settings_rmw_tests::ALLOW_NON_FUNKOT_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let previous_session = crate::SESSION
+    let previous_session = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
@@ -5663,7 +5711,8 @@ fn restore_transfer_uses_latest_successful_edits_and_publishes_after_commit() {
     let before = crate::playback_state::PlaybackStore::open(fixture.data.path())
         .snapshot()
         .unwrap();
-    let live = crate::SESSION
+    let live = crate::control()
+        .session
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
@@ -5676,7 +5725,10 @@ fn restore_transfer_uses_latest_successful_edits_and_publishes_after_commit() {
         .is_err());
     assert_eq!(queue::pending_snapshot(&fixture.queue), accepted);
     assert_eq!(
-        *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()),
+        *crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
         live
     );
     assert_eq!(
@@ -5685,7 +5737,10 @@ fn restore_transfer_uses_latest_successful_edits_and_publishes_after_commit() {
             .unwrap(),
         before
     );
-    *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = previous_session;
+    *crate::control()
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = previous_session;
 }
 
 fn prepared_automatic_next(fixture: &Fixture) -> (ManagedSource, crate::Playback, PathBuf) {
@@ -5710,7 +5765,9 @@ fn prepared_automatic_next(fixture: &Fixture) -> (ManagedSource, crate::Playback
         .lock()
         .unwrap()
         .reconcile_with(Some(&player));
-    crate::NEXT_PREPARED.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::control()
+        .next_prepared
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     (source, player, automatic)
 }
 
@@ -5725,7 +5782,8 @@ fn a_manual_addition_replaces_a_prepared_automatic_next() {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let _restore_session = SessionRestore(
-        crate::SESSION
+        crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone(),
@@ -5744,7 +5802,8 @@ fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let _restore_session = SessionRestore(
-        crate::SESSION
+        crate::control()
+            .session
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone(),
@@ -5752,7 +5811,7 @@ fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards()
     let fixture = Fixture::new();
     let (_source, player, automatic) = prepared_automatic_next(&fixture);
     let manual = fixture.file("manual.wav");
-    crate::AUDITIONING.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::control().set_auditioning(true);
     append_to_playlist(&fixture, &player, "add-manual", &manual);
     retry_manual_priority(&fixture.service, Some(&player));
     assert_eq!(
@@ -5761,7 +5820,7 @@ fn a_manual_addition_during_an_audition_replaces_the_automatic_next_afterwards()
         "an audition keeps the prepared automatic next"
     );
 
-    crate::AUDITIONING.store(false, std::sync::atomic::Ordering::Relaxed);
+    crate::control().set_auditioning(false);
     retry_manual_priority(&fixture.service, Some(&player));
     assert_eq!(
         wait_for_live_future_claim(&fixture.service).2.path,
@@ -5871,17 +5930,25 @@ fn only_bulk_queue_additions_yield_to_first_track_preparation() {
             },
         )
     };
-    crate::FIRST_TRACK_PREPARING.store(true, Ordering::Relaxed);
-    crate::set_phase(crate::Phase::Playing);
+    crate::control()
+        .first_track_preparing
+        .store(true, Ordering::Relaxed);
+    crate::control().set_phase(crate::Phase::Playing);
     wait_for_first_track(&request("single"), || panic!("single add delayed"));
     let bulk = request("many");
     wait_for_first_track(&bulk, || {
-        assert!(crate::FIRST_TRACK_PREPARING.swap(false, Ordering::Relaxed));
+        assert!(crate::control()
+            .first_track_preparing
+            .swap(false, Ordering::Relaxed));
     });
-    assert!(!crate::FIRST_TRACK_PREPARING.load(Ordering::Relaxed));
+    assert!(!crate::control()
+        .first_track_preparing
+        .load(Ordering::Relaxed));
     wait_for_first_track(&bulk, || panic!("full audio already ready"));
-    crate::FIRST_TRACK_PREPARING.store(true, Ordering::Relaxed);
-    crate::set_phase(crate::Phase::Paused);
+    crate::control()
+        .first_track_preparing
+        .store(true, Ordering::Relaxed);
+    crate::control().set_phase(crate::Phase::Paused);
     wait_for_first_track(&bulk, || panic!("waiting for paused playback"));
 }
 

@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import subprocess
 import sys
 import tarfile
@@ -18,6 +17,7 @@ SPEC = "verification/audition/Audition.tla"
 CONFIG = "verification/audition/Audition.cfg"
 PLAYER_SOURCES = (
     "src-tauri/src/lib.rs",
+    "player-core/src/control_core.rs",
     "src/components/PlaybackBar.svelte",
     "src/lib/transportMode.ts",
     SPEC,
@@ -51,6 +51,7 @@ MUTATIONS = (
 )
 SOURCE_FILES = {
     "lib.rs": "src-tauri/src/lib.rs",
+    "control_core.rs": "player-core/src/control_core.rs",
     "PlaybackBar.svelte": "src/components/PlaybackBar.svelte",
     "transportMode.ts": "src/lib/transportMode.ts",
 }
@@ -61,11 +62,11 @@ SOURCE_REFERENCE = re.compile(
 
 
 def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
-    """Find every cited fragment in its lib.rs function, or anywhere in its UI source.
+    """Find every cited fragment in its Rust function, or anywhere in its UI source.
 
     A citation names no line, so code that only moves keeps it valid.
     """
-    bodies = function_bodies((tree / SOURCE_FILES["lib.rs"]).read_text(encoding="utf-8"))
+    rust = {}
     references = 0
     for line_number, line in enumerate((tree / SPEC).read_text(encoding="utf-8").splitlines(), start=1):
         match = SOURCE_REFERENCE.search(line)
@@ -77,9 +78,12 @@ def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
             raise RuntimeError(f"source reference {location} names an unsupported source")
         if fragment is None:
             raise RuntimeError(f"source reference {location} is missing expected fragment")
-        if source == "lib.rs":
+        if source.endswith(".rs"):
+            if source not in rust:
+                rust[source] = function_bodies((tree / SOURCE_FILES[source]).read_text(encoding="utf-8"))
+            bodies = rust[source]
             if scope[1:] not in bodies:
-                raise RuntimeError(f"source reference {location} must name a function lib.rs defines")
+                raise RuntimeError(f"source reference {location} must name a function {source} defines")
             texts = bodies[scope[1:]]
         elif scope:
             raise RuntimeError(f"source reference {location} must name the file alone")
@@ -165,7 +169,7 @@ def main():
         summary["error"] = str(error)
     summary.update(
         wall_seconds=round(time.monotonic() - started, 3),
-        peak_child_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024,
+        peak_child_bytes=shared.peak_child_bytes(),
     )
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

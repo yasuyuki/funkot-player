@@ -22,9 +22,28 @@
         { "$ref": "#/$defs/pull_req" },
         { "$ref": "#/$defs/progress_req" },
         { "$ref": "#/$defs/persistence_req" },
+        { "$ref": "#/$defs/control_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
     },
+    "control_req": {"type":"object","properties":{"type":{"const":"req"},"id":{"$ref":"#/$defs/id"},"op":{"const":"control"},"run_id":{"$ref":"#/$defs/id"},"command":{"$ref":"#/$defs/control_command"}},"required":["type","id","op","run_id","command"],"additionalProperties":false},
+    "control_command": {
+      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog. engine_event delivers a transition or completion on the active engine immediately. render_lock_miss silences a pull without advancing either engine. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"transport"},"action":{"enum":["start","stop","play","pause","resume","toggle","next","audition","audition_again","resume_autodj"]},"origin":{"enum":["app","session","notification"]}},"required":["kind","action","origin"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"switch_source"},"source":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","source"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"advance"},"ms":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","ms"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"engine_event"},"event":{"enum":["transition","transition_ended","ended"]}},"required":["kind","event"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"audio_pull"},"frames":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["kind","frames"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"audio_error"},"error":{"enum":["xrun","device_changed","realtime_denied","other","stream_invalidated"]}},"required":["kind","error"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"audio_sleep"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"media_session"},"event":{"enum":["interruption_began","interruption_ended","focus_lost_permanently","output_became_noisy","observation_started","observation_delayed","observation_failed","observation_lost"]}},"required":["kind","event"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"crash_restart"}},"required":["kind"],"additionalProperties":false}
+      ]
+    },
+    "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"type":"object"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
     "progress_input": {
       "description": "See tck/persistence_progress.json. Playlist identities are [playlist, run, entry], claims are [identity, index, live, cancelled], and progress is [consumed, failed]. Queue fill carries [entry, requested, usable, admitted].",
       "oneOf": [
@@ -248,6 +267,7 @@
         { "$ref": "#/$defs/handshake_ok" },
         { "$ref": "#/$defs/progress_ok" },
         { "$ref": "#/$defs/persistence_ok" },
+        { "$ref": "#/$defs/control_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },
         { "$ref": "#/$defs/pull_ok" },
@@ -334,7 +354,7 @@
       "additionalProperties": false
     },
     "event": {
-      "description": "Sent without a req. Edition 1.0.0 defines the frame and no event name.",
+      "description": "A trace event carries one trace-envelope.schema.json object in data, before the matching control response.",
       "type": "object",
       "properties": {
         "type": { "const": "event" },

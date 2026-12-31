@@ -43,6 +43,9 @@ class ManualNextSourceTests(unittest.TestCase):
         self.source = self.tree / CHECK.SOURCE
         self.source.parent.mkdir(parents=True)
         self.source.write_text(SOURCE)
+        core = self.tree / CHECK.CORE
+        core.parent.mkdir(parents=True)
+        core.write_text("")
         model.write_text(
             "Send ==\n"
             "    /\\ x' = 1  \\* lib.rs:dispatch_manual_next | match playback.nav_tx.try_send(NavAction::TransitionToNext) {\n"

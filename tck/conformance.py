@@ -9,7 +9,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Callable
 
-from json_schema import ValidationError
+from json_schema import Schema, ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
 
 
@@ -189,7 +189,57 @@ def test_unsaved_session(sut):
     _fixtures(sut, "session")
 
 
+def test_control_trace(sut):
+    if "control" not in _handshake(sut)["capabilities"]:
+        raise ConformanceFailure("missing control capability")
+    schema = Schema.load("trace-envelope")
+    seq = 0
+
+    def step(kind, expected, outcome="accepted", **fields):
+        nonlocal seq
+        command = {"kind": kind, **fields}
+        reply = sut.request("control", run_id="smoke", command=command)
+        _expect(reply, "control_ok")
+        events = [event["data"] for event in sut.events if event["ev"] == "trace"]
+        if not events or reply["dropped"]:
+            raise ConformanceFailure("missing or dropped trace")
+        for trace in events:
+            try:
+                schema.validate(trace)
+            except ValidationError as error:
+                raise ConformanceFailure(f"invalid trace: {error}") from error
+            if (trace["seq"] != seq + 1 or trace["run_id"] != "smoke"
+                    or trace["op"] != fields.get("action", kind)
+                    or trace["data"].get("dropped") != 0):
+                raise ConformanceFailure("trace order, identity or loss")
+            seq += 1
+        observed = reply["snapshot"]
+        if (reply["outcome"] != outcome or trace["ev"] != outcome
+                or trace["data"].get("command") != command
+                or trace["data"].get("snapshot") != observed
+                or any(observed.get(k) != v for k, v in expected.items())):
+            raise ConformanceFailure(f"unexpected control result for {command}: {reply}")
+
+    step("observe", {"phase": "idle"}, "snapshot")
+    step("transport", {"phase": "starting"}, action="start", origin="app")
+    step("audio_pull", {"phase": "playing", "main_frames": 64, "plays": 1}, frames=64)
+    step("transport", {"phase": "paused"}, action="pause", origin="session")
+    step("transport", {"phase": "paused"}, action="pause", origin="notification")
+    step("transport", {"audition": "auditioning"}, action="audition", origin="app")
+    step("audio_pull", {"main_frames": 64, "main_polls": 1, "plays": 1,
+                        "audition_frames": 32}, frames=32)
+    step("transport", {"phase": "playing", "audition": "idle"},
+         action="resume_autodj", origin="app")
+    step("media_session", {"resume_owed": True}, event="interruption_began")
+    step("media_session", {"phase": "playing", "resume_owed": False}, event="interruption_ended")
+    step("switch_source", {"source": 7}, source=7)
+    step("fault", {}, port="persistence", enabled=True)
+    step("switch_source", {"source": 7}, "rejected", source=8)
+    step("crash_restart", {"phase": "idle", "source": 7, "plays": 1}, "crashed")
+
+
 CASES = (
+    Case("control.trace", "FP-ORCH-002", test_control_trace),
     Case("wire.handshake", "FP-PLAT-003", test_handshake_declares_the_edition),
     Case("wire.unsupported_version", "FP-PLAT-003", test_unsupported_wire_version_is_refused),
     Case("wire.shutdown", "FP-PLAT-003", test_shutdown_ends_the_process),

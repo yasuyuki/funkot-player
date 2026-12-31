@@ -119,6 +119,9 @@ classified tck/persistence_progress.json \
 classified player-core/src/supply_queue.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_tlc_source_switch=true android_apk=true)" 'supply queue source'
 
+classified player-core/src/control_core.rs \
+    | expect "$(flags native=true tck=true proof_tlc_manual_next=true proof_tlc_transport_phase=true proof_tlc_audition=true proof_tlc_audio_focus=true android_apk=true)" 'playback orchestration'
+
 classified player-core/src/render_step.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_manual_next=true proof_tlc_transport_phase=true android_apk=true)" 'shared render callback'
 

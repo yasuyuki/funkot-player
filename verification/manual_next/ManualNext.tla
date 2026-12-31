@@ -124,7 +124,7 @@ Go(s, pc) == hpc' = [hpc EXCEPT ![s] = pc]
 
 PressLocks(s) ==
     /\ hpc[s] = "idle" /\ rlock = 0 /\ presses < MaxPresses
-    /\ rlock' = s /\ presses' = presses + 1 \* lib.rs:press_manual_next | let _request = MANUAL_NEXT_REQUEST_LOCK.lock()
+    /\ rlock' = s /\ presses' = presses + 1 \* control_core.rs:press_manual_next | let _request = self.manual_next_request_lock.lock()
     /\ Go(s, "lp")
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, apc, historyVars, pauseVars>>
@@ -132,15 +132,15 @@ PressLocks(s) ==
 \* An earlier Next still owns the button: Ignored.
 PressLoadsPending(s) ==
     /\ hpc[s] = "lp"
-    /\ IF pending                      \* lib.rs:press_manual_next | MANUAL_NEXT_PENDING.load(Ordering::Acquire),
-       THEN Go(s, "idle") /\ rlock' = 0 \* lib.rs:press_manual_next | return Ok(ManualNextPress::Ignored);
+    /\ IF pending                      \* control_core.rs:press_manual_next | self.manual_next_pending.load(Ordering::Acquire),
+       THEN Go(s, "idle") /\ rlock' = 0 \* control_core.rs:press_manual_next | return Ok(ManualNextPress::Ignored);
        ELSE Go(s, "li") /\ UNCHANGED rlock
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, presses, apc, historyVars, pauseVars>>
 
 PressLoadsInFlight(s) ==
     /\ hpc[s] = "li"
-    /\ IF inflight                     \* lib.rs:press_manual_next | MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire)) {
+    /\ IF inflight                     \* control_core.rs:press_manual_next | self.manual_next_in_flight.load(Ordering::Acquire)) {
        THEN Go(s, "idle") /\ rlock' = 0
        ELSE Go(s, "rd") /\ UNCHANGED rlock
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
@@ -148,14 +148,14 @@ PressLoadsInFlight(s) ==
 
 PressReadsCurrent(s) ==
     /\ hpc[s] = "rd"
-    /\ hexp' = [hexp EXCEPT ![s] = obsCur] \* lib.rs:press_manual_next | let current = playback.observation.read()
+    /\ hexp' = [hexp EXCEPT ![s] = obsCur] \* control_core.rs:press_manual_next | let current = playback.current()
     /\ Go(s, "se")
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    rlock, presses, apc, historyVars, pauseVars>>
 
 PressStoresExpected(s) ==
     /\ hpc[s] = "se"
-    /\ expected' = hexp[s]             \* lib.rs:press_manual_next | MANUAL_NEXT_EXPECTED_INDEX.store(current, Ordering::Release);
+    /\ expected' = hexp[s]             \* control_core.rs:press_manual_next | self.manual_next_expected_index.store(current, Ordering::Release);
     /\ Go(s, "sp")
     /\ UNCHANGED <<cur, fin, nxt, xfade, chan, req, fence, prepared, pending,
                    inflight, busy, obsCur, obsFin, lock, cb, cbDone,
@@ -163,8 +163,8 @@ PressStoresExpected(s) ==
 
 PressStoresPending(s) ==
     /\ hpc[s] = "sp"
-    /\ pending' = TRUE                 \* lib.rs:press_manual_next | MANUAL_NEXT_PENDING.store(true, Ordering::Release);
-    /\ rlock' = 0                      \* lib.rs:press_manual_next | drop(_request);
+    /\ pending' = TRUE                 \* control_core.rs:press_manual_next | self.manual_next_pending.store(true, Ordering::Release);
+    /\ rlock' = 0                      \* control_core.rs:press_manual_next | drop(_request);
     /\ Go(s, "rp")
     /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, hexp,
@@ -176,14 +176,14 @@ PressStoresPending(s) ==
 \* A press that returns Waiting, also after a dispatch that returned Ok(false),
 \* spawns the wait thread; Ignored and Sent spawn nothing.
 WaitOrEnd == IF Break = "no_waiter" THEN "idle" ELSE "w1"
-                                       \* lib.rs:request_skip_next | if press_manual_next(playback)? != ManualNextPress::Waiting {
-                                       \* lib.rs:press_manual_next | Ok(ManualNextPress::Waiting)
+                                       \* lib.rs:request_skip_next | if control().request_skip_next(playback)? != ManualNextPress::Waiting {
+                                       \* control_core.rs:press_manual_next | Ok(ManualNextPress::Waiting)
 
 ReadyLoadsPrepared(s) ==
     /\ hpc[s] \in {"rp", "wp"}
     /\ Go(s, IF prepared THEN (IF hpc[s] = "rp" THEN "rb" ELSE "wb")
              ELSE (IF hpc[s] = "rp" THEN "rs" ELSE "ws"))
-                                       \* lib.rs:next_dispatch_ready | NEXT_PREPARED.load(Ordering::Acquire)
+                                       \* control_core.rs:next_dispatch_ready | self.next_prepared.load(Ordering::Acquire)
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
@@ -191,16 +191,16 @@ ReadyLoadsBusy(s) ==
     /\ hpc[s] \in {"rb", "wb"}
     /\ Go(s, IF busy > 0
              THEN (IF hpc[s] = "rb" THEN "rs" ELSE "ws")
-             ELSE "d1")                \* lib.rs:next_dispatch_ready | && LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) == 0
+             ELSE "d1")                \* control_core.rs:next_dispatch_ready | && self.library_analysis_busy.load(Ordering::SeqCst) == 0
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
 \* A paused switch needs neither the callback's report nor a free CPU.
 ReadyLoadsPaused(s) ==
     /\ hpc[s] \in {"rs", "ws"}
-    /\ Go(s, IF paused THEN "d1"       \* lib.rs:press_manual_next | let try_now = next_dispatch_ready() || playback.paused.load(Ordering::Acquire);
+    /\ Go(s, IF paused THEN "d1"       \* control_core.rs:press_manual_next | let try_now = self.next_dispatch_ready() || playback.paused();
              ELSE IF hpc[s] = "rs" THEN WaitOrEnd ELSE "w1")
-                                       \* lib.rs:request_skip_next | if next_dispatch_ready() || is_paused() {
+                                       \* lib.rs:request_skip_next | if control().next_dispatch_ready() || is_paused() {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
@@ -209,7 +209,7 @@ ReadyLoadsPaused(s) ==
 
 WaitLoadsPending(s) ==
     /\ hpc[s] = "w1"
-    /\ \E pc \in IF pending THEN {"wp", "wx"} ELSE {"idle"} : Go(s, pc) \* lib.rs:request_skip_next | while MANUAL_NEXT_PENDING.load(Ordering::Acquire) {
+    /\ \E pc \in IF pending THEN {"wp", "wx"} ELSE {"idle"} : Go(s, pc) \* lib.rs:request_skip_next | while control().manual_next_pending.load(Ordering::Acquire) {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
@@ -236,14 +236,14 @@ Unlocks == IF Break = "unlocked" THEN UNCHANGED lock ELSE lock' = "none"
 
 DispatchLocks(s) ==
     /\ hpc[s] = "d1"
-    /\ Locks                           \* lib.rs:dispatch_manual_next | let mut render = playback.render.lock()
+    /\ Locks                           \* control_core.rs:dispatch_manual_next | let mut render = playback.render().lock()
     /\ Go(s, "d2")
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
 DispatchLoadsPending(s) ==
     /\ hpc[s] = "d2"
-    /\ IF pending                      \* lib.rs:dispatch_manual_next | if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) { return Ok(false); }
+    /\ IF pending                      \* control_core.rs:dispatch_manual_next | if !self.manual_next_pending.load(Ordering::Acquire) { return Ok(false); }
        THEN Go(s, "s0") /\ UNCHANGED lock
        ELSE Go(s, "w1") /\ Unlocks
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
@@ -251,14 +251,14 @@ DispatchLoadsPending(s) ==
 
 DispatchLoadsPaused(s) ==
     /\ hpc[s] = "s0"
-    /\ Go(s, IF paused THEN "s1" ELSE "db") \* lib.rs:dispatch_manual_next | if playback.paused_by_user(&render) {
+    /\ Go(s, IF paused THEN "s1" ELSE "db") \* control_core.rs:dispatch_manual_next | if playback.paused_by_user(&render) {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
 \* The readiness check before the call may have run for an earlier press.
 DispatchLoadsBusy(s) ==
     /\ hpc[s] = "db"
-    /\ IF busy > 0 /\ Break /= "no_busy_check" \* lib.rs:dispatch_manual_next | if LIBRARY_ANALYSIS_BUSY.load(Ordering::SeqCst) != 0 { return Ok(false); }
+    /\ IF busy > 0 /\ Break /= "no_busy_check" \* control_core.rs:dispatch_manual_next | if self.library_analysis_busy.load(Ordering::SeqCst) != 0 { return Ok(false); }
        THEN Go(s, "w1") /\ Unlocks
        ELSE Go(s, "d3") /\ UNCHANGED lock
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
@@ -266,7 +266,7 @@ DispatchLoadsBusy(s) ==
 
 DispatchReadsNext(s) ==
     /\ hpc[s] = "d3"
-    /\ IF nxt                          \* lib.rs:dispatch_manual_next | if render.engine.next_track_path().is_none() { return Ok(false); }
+    /\ IF nxt                          \* control_core.rs:dispatch_manual_next | if !render.next_ready() { return Ok(false); }
        THEN Go(s, "d4") /\ UNCHANGED lock
        ELSE Go(s, "w1") /\ Unlocks
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
@@ -274,7 +274,7 @@ DispatchReadsNext(s) ==
 
 DispatchLoadsExpected(s) ==
     /\ hpc[s] = "d4"
-    /\ hexp' = [hexp EXCEPT ![s] = expected] \* lib.rs:dispatch_manual_next | let expected = MANUAL_NEXT_EXPECTED_INDEX.load(Ordering::Acquire);
+    /\ hexp' = [hexp EXCEPT ![s] = expected] \* control_core.rs:dispatch_manual_next | let expected = self.manual_next_expected_index.load(Ordering::Acquire);
     /\ Go(s, "d5")
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    rlock, presses, apc, historyVars, pauseVars>>
@@ -283,13 +283,13 @@ DispatchLoadsExpected(s) ==
 DispatchChecksCurrent(s) ==
     /\ hpc[s] = "d5"
     /\ Go(s, IF (cur /= hexp[s] \/ fin) /\ Break /= "no_current_check"
-             THEN "d5c" ELSE "d6")     \* lib.rs:dispatch_manual_next | if render.engine.current_index() != Some(expected) || render.engine.is_finished() {
+             THEN "d5c" ELSE "d6")     \* control_core.rs:dispatch_manual_next | if render.current_index() != Some(expected) || render.finished() {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    hexp, rlock, presses, apc, historyVars, pauseVars>>
 
 DispatchDropsStale(s) ==
     /\ hpc[s] = "d5c"
-    /\ pending' = FALSE                \* lib.rs:dispatch_manual_next | MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+    /\ pending' = FALSE                \* control_core.rs:dispatch_manual_next | self.manual_next_pending.store(false, Ordering::Release);
     /\ Unlocks
     /\ Go(s, "w1")
     /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,
@@ -298,7 +298,7 @@ DispatchDropsStale(s) ==
 
 DispatchSetsInFlight(s) ==
     /\ hpc[s] = "d6"
-    /\ inflight' = TRUE                \* lib.rs:dispatch_manual_next | MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
+    /\ inflight' = TRUE                \* control_core.rs:dispatch_manual_next | self.manual_next_in_flight.store(true, Ordering::SeqCst);
     /\ Go(s, "d7")
     /\ UNCHANGED <<engineVars, prepared, pending, expected, busy, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, hexp,
@@ -307,7 +307,7 @@ DispatchSetsInFlight(s) ==
 \* The message carries no index; hexp remembers which track it was for.
 DispatchSends(s) ==
     /\ hpc[s] = "d7"
-    /\ chan' = Append(chan, hexp[s])   \* lib.rs:dispatch_manual_next | match playback.nav_tx.try_send(NavAction::TransitionToNext) {
+    /\ chan' = Append(chan, hexp[s])   \* control_core.rs:dispatch_manual_next | match playback.send_next() {
     /\ sentDuringDecode' = (sentDuringDecode \/ \E w \in W : apc[w] = "dec")
     /\ Go(s, "d8")
     /\ UNCHANGED <<cur, fin, nxt, xfade, req, fence, hostVars, lock, cb, cbDone,
@@ -316,7 +316,7 @@ DispatchSends(s) ==
 \* The guard drops when the function returns.
 DispatchClearsPending(s) ==
     /\ hpc[s] = "d8"
-    /\ pending' = FALSE                \* lib.rs:dispatch_manual_next | MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+    /\ pending' = FALSE                \* control_core.rs:dispatch_manual_next | self.manual_next_pending.store(false, Ordering::Release);
     /\ Unlocks
     /\ Go(s, "idle")
     /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,
@@ -335,7 +335,7 @@ Polls == nxt' \in (IF LoaderDelivers THEN {FALSE, TRUE} ELSE {nxt})
 \* The callback is still fading out: wait.
 SwitchLoadsSilent(s) ==
     /\ hpc[s] = "s1"
-    /\ IF silent                       \* lib.rs:switch_while_paused | if !audio_power::is_fade_silent() { return false; }
+    /\ IF silent                       \* control_core.rs:switch_while_paused | if self.fade.silent().is_none() { return false; }
        THEN Go(s, IF Break = "no_switch_refresh" THEN "s6" ELSE "s2") /\ UNCHANGED lock
        ELSE Go(s, "w1") /\ Unlocks
     /\ UNCHANGED <<engineVars, hostVars, cb, cbDone, fz, saves,
@@ -378,7 +378,7 @@ SwitchClearsInFlight(s) ==
 SwitchChecksPending(s) ==
     /\ hpc[s] = "s6"
     /\ obsCur' = cur /\ obsFin' = fin  \* lib.rs:publish_paused_engine | self.publish_engine_observation(&render.engine);
-    /\ IF pending /\ nxt               \* lib.rs:switch_while_paused | if !MANUAL_NEXT_PENDING.load(Ordering::Acquire) || render.engine.next_track_path().is_none() { return false; }
+    /\ IF pending /\ nxt               \* control_core.rs:switch_while_paused | if !self.manual_next_pending.load(Ordering::Acquire) || !render.next_ready() { return false; }
        THEN Go(s, "s7") /\ UNCHANGED lock
        ELSE Go(s, "w1") /\ Unlocks
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, busy,
@@ -387,7 +387,7 @@ SwitchChecksPending(s) ==
 
 SwitchSetsInFlight(s) ==
     /\ hpc[s] = "s7"
-    /\ inflight' = TRUE                \* lib.rs:switch_while_paused | MANUAL_NEXT_IN_FLIGHT.store(true, Ordering::SeqCst);
+    /\ inflight' = TRUE                \* control_core.rs:switch_while_paused | self.manual_next_in_flight.store(true, Ordering::SeqCst);
     /\ Go(s, "s8")
     /\ UNCHANGED <<engineVars, prepared, pending, expected, busy, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, hexp,
@@ -396,9 +396,9 @@ SwitchSetsInFlight(s) ==
 \* begin_nav runs a jump at once. While the future fence is held it queues it.
 SwitchJumps(s) ==
     /\ hpc[s] = "s8"
-    /\ pending' = FALSE                \* lib.rs:switch_while_paused | MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+    /\ pending' = FALSE                \* control_core.rs:switch_while_paused | self.manual_next_pending.store(false, Ordering::Release);
     /\ stale' = (stale \/ cur /= expected)
-    /\ IF fence                        \* lib.rs:switch_while_paused | render.engine.request_nav(NavAction::JumpToNextIntro);
+    /\ IF fence                        \* control_core.rs:switch_while_paused | render.jump_paused();
        THEN chan' = Append(chan, Tracks + cur) /\ UNCHANGED <<cur, nxt, req>>
        ELSE cur' = cur + 1 /\ nxt' = FALSE /\ req' = FALSE /\ UNCHANGED chan
     /\ IF Break = "no_switch_publish"
@@ -412,7 +412,7 @@ SwitchPublishes(s) ==
     /\ hpc[s] = "t5"
     /\ obsCur' = cur /\ obsFin' = fin
     /\ Unlocks
-    /\ Go(s, "idle")                   \* lib.rs:dispatch_manual_next | return Ok(switch_while_paused(playback, &mut render));
+    /\ Go(s, "idle")                   \* control_core.rs:dispatch_manual_next | return Ok(self.switch_while_paused(playback, &mut render));
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, busy,
                    cb, cbDone, fz, saves, hexp, rlock, presses, apc,
                    historyVars, pauseVars>>
@@ -428,7 +428,7 @@ UserTogglesPause ==
 \* The screen polls while paused. It publishes with the callback's steps.
 PollRefreshes ==
     /\ cb = "idle" /\ lock = "none"
-    /\ paused /\ silent                \* lib.rs:refresh_next_while_paused | if playback.paused_by_user(&render) && audio_power::is_fade_silent() {
+    /\ paused /\ silent                \* lib.rs:refresh_next_while_paused | if playback.paused_by_user(&render) && control().fade.silent().is_some() {
     /\ lock' = "poll" /\ cb' = "c1"
     /\ Polls                           \* lib.rs:refresh_next_while_paused | playback.publish_paused_engine(&mut render);
     /\ UNCHANGED <<cur, fin, xfade, chan, req, fence, hostVars, cbDone, fz,
@@ -477,28 +477,28 @@ CallbackRenders ==
 
 CallbackStoresPrepared ==
     /\ cb = "c1"
-    /\ prepared' = nxt                 \* lib.rs:publish_next_state | NEXT_PREPARED.store(next_ready, Ordering::Relaxed);
+    /\ prepared' = nxt                 \* control_core.rs:publish_next_state | self.next_prepared.store(next_ready, Ordering::Relaxed);
     /\ cb' = "c2"
     /\ UNCHANGED <<engineVars, pending, inflight, expected, busy, obsCur,
                    obsFin, lock, cbDone, fz, saves, slotVars, apc, historyVars, pauseVars>>
 
 CallbackChecksCompleted ==
     /\ cb = "c2"
-    /\ cbDone' = (fin \/ cur /= expected) \* lib.rs:manual_next_completed | finished || current != Some(expected)
+    /\ cbDone' = (fin \/ cur /= expected) \* control_core.rs:manual_next_completed | finished || current != Some(expected)
     /\ cb' = "c3"
     /\ UNCHANGED <<engineVars, hostVars, lock, fz, saves, slotVars, apc,
                    historyVars, pauseVars>>
 
 CallbackClearsPending ==
     /\ cb = "c3"
-    /\ pending' = IF cbDone THEN FALSE ELSE pending \* lib.rs:publish_next_state | MANUAL_NEXT_PENDING.store(false, Ordering::Release);
+    /\ pending' = IF cbDone THEN FALSE ELSE pending \* control_core.rs:publish_next_state | self.manual_next_pending.store(false, Ordering::Release);
     /\ cb' = "c4"
     /\ UNCHANGED <<engineVars, prepared, inflight, expected, busy, obsCur,
                    obsFin, lock, cbDone, fz, saves, slotVars, apc, historyVars, pauseVars>>
 
 CallbackClearsInFlight ==
     /\ cb = "c4"
-    /\ inflight' = IF cbDone THEN FALSE ELSE inflight \* lib.rs:publish_next_state | MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::Release);
+    /\ inflight' = IF cbDone THEN FALSE ELSE inflight \* control_core.rs:publish_next_state | self.manual_next_in_flight.store(false, Ordering::Release);
     /\ cb' = "c5"
     /\ UNCHANGED <<engineVars, prepared, pending, expected, busy, obsCur,
                    obsFin, lock, cbDone, fz, saves, slotVars, apc, historyVars, pauseVars>>
@@ -535,21 +535,21 @@ SaveAborts ==
 SaveCommits ==
     /\ fz = "held" /\ lock = "none"
     /\ chan' = <<>> /\ nxt' = FALSE /\ req' = FALSE /\ fence' = FALSE
-                                       \* lib.rs:commit_future_update_on | let retired = render.engine.commit_future_update(token, prepared);
+                                       \* lib.rs:commit_future_update_on | FutureUpdate::commit(&mut *render,token,prepared);
     /\ lock' = "fz" /\ fz' = IF Break = "no_forget" THEN "f3" ELSE "f1"
     /\ UNCHANGED <<cur, fin, xfade, hostVars, cb, cbDone, saves, slotVars,
                    apc, historyVars, pauseVars>>
 
 ForgetClearsPrepared ==
     /\ fz = "f1"
-    /\ prepared' = FALSE               \* lib.rs:forget_discarded_manual_next | NEXT_PREPARED.store(false, Ordering::SeqCst);
+    /\ prepared' = FALSE               \* control_core.rs:forget_discarded_manual_next | self.next_prepared.store(false, Ordering::SeqCst);
     /\ fz' = "f2"
     /\ UNCHANGED <<engineVars, pending, inflight, expected, busy, obsCur,
                    obsFin, lock, cb, cbDone, saves, slotVars, apc, historyVars, pauseVars>>
 
 ForgetClearsInFlight ==
     /\ fz = "f2"
-    /\ inflight' = FALSE               \* lib.rs:forget_discarded_manual_next | MANUAL_NEXT_IN_FLIGHT.store(false, Ordering::SeqCst);
+    /\ inflight' = FALSE               \* control_core.rs:forget_discarded_manual_next | self.manual_next_in_flight.store(false, Ordering::SeqCst);
     /\ fz' = "f3"
     /\ UNCHANGED <<engineVars, prepared, pending, expected, busy, obsCur,
                    obsFin, lock, cb, cbDone, saves, slotVars, apc, historyVars, pauseVars>>
@@ -575,34 +575,34 @@ Claimed == IF Break = "one_flag" THEN 1 ELSE busy + 1
 
 AnalysisClaims(w) ==
     /\ apc[w] = "set"
-    /\ busy' = Claimed                 \* lib.rs:claim_analysis | LIBRARY_ANALYSIS_BUSY.fetch_add(1, Ordering::SeqCst);
+    /\ busy' = Claimed                 \* lib.rs:claim_analysis | control().library_analysis_busy.fetch_add(1, Ordering::SeqCst);
     /\ SetsWorker(w, "lp")
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars, pauseVars>>
 
 AnalysisLoadsPending(w) ==
     /\ apc[w] = "lp"
-    /\ SetsWorker(w, IF pending THEN "back" ELSE "li") \* lib.rs:manual_next_waiting | MANUAL_NEXT_PENDING.load(Ordering::Acquire),
+    /\ SetsWorker(w, IF pending THEN "back" ELSE "li") \* lib.rs:manual_next_waiting | control().manual_next_pending.load(Ordering::Acquire),
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars, pauseVars>>
 
 AnalysisLoadsInFlight(w) ==
     /\ apc[w] = "li"
-    /\ SetsWorker(w, IF inflight THEN "back" ELSE "dec") \* lib.rs:manual_next_waiting | MANUAL_NEXT_IN_FLIGHT.load(Ordering::Acquire))
+    /\ SetsWorker(w, IF inflight THEN "back" ELSE "dec") \* lib.rs:manual_next_waiting | control().manual_next_in_flight.load(Ordering::Acquire))
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars, pauseVars>>
 
 \* Release, wait_out_startup, then try again.
 AnalysisYields(w) ==
     /\ apc[w] = "back"
-    /\ busy' = Released                \* lib.rs:drop | LIBRARY_ANALYSIS_BUSY.fetch_sub(1, Ordering::SeqCst);
+    /\ busy' = Released                \* lib.rs:drop | control().library_analysis_busy.fetch_sub(1, Ordering::SeqCst);
     /\ SetsWorker(w, "set")            \* lib.rs:decode_for_analysis | let Some(claim) = claim_analysis() else { continue; };
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars, pauseVars>>
 
 AnalysisDecodes(w) ==
     /\ apc[w] = "dec"
-    /\ SetsWorker(w, "rel")            \* lib.rs:decode_for_analysis | match funkot_core::decode::decode_file_unless(path, &interrupted) {
+    /\ SetsWorker(w, "rel")            \* lib.rs:decode_for_analysis | match runtime().media.decode_file_unless(path, &interrupted) {
     /\ UNCHANGED <<engineVars, hostVars, lock, cb, cbDone, fz, saves,
                    slotVars, historyVars, pauseVars>>
 

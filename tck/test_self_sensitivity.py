@@ -106,6 +106,10 @@ class SelfSensitivityTest(unittest.TestCase):
                     self.assertEqual(outcome, "FAIL", detail)
                     self.assertIn("yielded", detail)
 
+    def test_broken_control_trace_fails(self):
+        for fault in ("main_not_frozen", "repeat_seq", "missing_trace", "dropped_trace", "invalid_trace"):
+            self.assert_rejected(fault, "FAIL control.trace")
+
     def test_broken_audio_fails(self):
         self.assert_rejected("no_seal", "FAIL audio.seal")
         self.assert_rejected("reset_fade", "FAIL audio.render")

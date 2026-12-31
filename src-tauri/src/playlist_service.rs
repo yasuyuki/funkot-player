@@ -1,5 +1,5 @@
 //! One source owner for the queue, playlist IPC and loader. Lock order is
-//! service -> INDEX -> SAVE -> SESSION -> queue -> render. Persistence never
+//! service -> INDEX -> SAVE -> control().session -> queue -> render. Persistence never
 //! holds render; the core future fence makes its commit reversible until save.
 use crate::{
     playlists::*,
@@ -7,6 +7,7 @@ use crate::{
     store, HostSource,
 };
 use funkot_core::engine::{FutureUpdateBusy, PreparedSourceReplacement, TrackSource};
+use funkot_player_core::ports::driven::core_engine::FutureUpdate as _;
 #[cfg(test)]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -425,7 +426,7 @@ impl Service {
                             .future_claims()
                             .first()
                             .is_some_and(|(i, _)| *i == *index)
-                        && crate::NEXT_PREPARED.load(Ordering::Relaxed)
+                        && crate::control().next_prepared.load(Ordering::Relaxed)
                     {
                         "prepared"
                     } else {
@@ -559,7 +560,7 @@ impl Service {
         catalog.normal = Some(NormalResume {
             items: items.unwrap_or_else(|| self.normal_items()),
             folder_pos: if self.normal_source.is_some() {
-                Some(crate::FOLDER_POS.load(Ordering::Relaxed))
+                Some(crate::control().folder_pos.load(Ordering::Relaxed))
             } else {
                 self.catalog.normal.as_ref().and_then(|n| n.folder_pos)
             },
@@ -618,7 +619,8 @@ impl Service {
         let mut candidate = self.catalog.clone();
         self.capture_normal(&mut candidate, None);
         let queue = queue::pending_snapshot(&self.queue);
-        let session = crate::SESSION
+        let session = crate::control()
+            .session
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
@@ -758,7 +760,7 @@ impl Service {
         self.save_progress();
     }
     pub fn reconcile(&mut self) {
-        self.reconcile_with(crate::PLAYBACK.get());
+        self.reconcile_with(crate::runtime().playback.get());
     }
     fn reconcile_with(&mut self, playback: Option<&crate::Playback>) {
         let Some(snapshot) = playback.and_then(|playback| playback.observation.read()) else {
@@ -887,7 +889,10 @@ impl Service {
             self.restored = None;
         }
         queue::replace_pending(&self.queue, pending);
-        *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = store::Session::new();
+        *crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = store::Session::new();
         Ok(restored)
     }
     pub fn resolve_legacy_normal_conflict(
@@ -1309,7 +1314,8 @@ impl ManagedSource {
                 };
                 if rejected && blocked_normal {
                     let _saving = crate::SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut session = crate::SESSION
+                    let mut session = crate::control()
+                        .session
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     session
@@ -1434,7 +1440,10 @@ pub fn reconfigure_admission(
                 Ok(state.session.clone())
             })
             .map_err(CommandError::from)?;
-        *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
+        *crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = session;
         queue::restore_all(&owner.queue, normal);
         owner.catalog = next_catalog;
         owner.progress_error = false;
@@ -1457,13 +1466,13 @@ pub fn reconfigure_admission(
     ))
     .map_err(|_| error("busy"))?;
     let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-    let token = if crate::AUDITIONING.load(Ordering::Relaxed)
-        || crate::AUDITION_PREPARING.load(Ordering::Relaxed)
+    let token = if crate::control().auditioning()
+        || crate::control().audition_preparing.load(Ordering::Relaxed)
         || render.audition.is_some()
     {
         Err(error("auditioning"))
     } else {
-        render.engine.begin_future_update().map_err(|reason| {
+        render.begin().map_err(|reason| {
             if reason == FutureUpdateBusy::Transition && playback.paused.load(Ordering::Relaxed) {
                 error("transition_paused")
             } else {
@@ -1472,7 +1481,7 @@ pub fn reconfigure_admission(
         })
     }?;
     if token.current_index() != owner.current_index {
-        render.engine.abort_future_update(token);
+        render.abort(token);
         playback.publish_engine_observation(&render.engine);
         return Err(error("stale"));
     }
@@ -1505,7 +1514,10 @@ pub fn reconfigure_admission(
     let updated_session = if revoked_normal.is_empty() {
         None
     } else {
-        let session = crate::SESSION.lock().unwrap_or_else(|e| e.into_inner());
+        let session = crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut updated = session.clone();
         updated.in_flight.retain(|item| {
             !revoked_normal
@@ -1528,12 +1540,15 @@ pub fn reconfigure_admission(
     if let Err(error) = saved {
         drop(_saving);
         let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-        render.engine.abort_future_update(token);
+        render.abort(token);
         playback.publish_engine_observation(&render.engine);
         return Err(error.into());
     }
     if let Some(session) = updated_session {
-        *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
+        *crate::control()
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = session;
     }
     owner.catalog = next_catalog;
     owner.progress_error = false;
@@ -1561,7 +1576,9 @@ pub fn reconfigure_admission(
     drop(_saving);
 
     let retired = crate::commit_future_update_on(playback, token, prepared);
-    crate::YIELD_FOR_LOADER.store(true, Ordering::Relaxed);
+    crate::control()
+        .yield_for_loader
+        .store(true, Ordering::Relaxed);
     drop(owner);
     drop(retired);
     Ok(())
@@ -1574,7 +1591,7 @@ pub fn started(index: usize) -> Option<QueueOrigin> {
             .get(&index)
             .filter(|claim| !claim.cancelled && claim.source.is_none())
             .map(|claim| claim.item.origin);
-        owner.observe_started(index, crate::PLAYBACK.get());
+        owner.observe_started(index, crate::runtime().playback.get());
         return origin;
     }
     None
@@ -1630,13 +1647,14 @@ pub fn add_notification_favorite(
 /// (an audition, a pending navigation, fewer than [`crate::SWAP_DEADLINE_SECS`]
 /// to the transition). The playback loop calls this every tick to retry.
 pub fn retry_manual_priority(service: &Shared, playback: Option<&crate::Playback>) {
-    if crate::AUDITIONING.load(Ordering::Relaxed)
-        || crate::AUDITION_PREPARING.load(Ordering::Relaxed)
+    if crate::control().auditioning() || crate::control().audition_preparing.load(Ordering::Relaxed)
     {
         return;
     }
     if playback.is_some_and(|p| {
-        let frames = crate::FRAMES_UNTIL_TRANSITION.load(Ordering::Relaxed);
+        let frames = crate::control()
+            .frames_until_transition
+            .load(Ordering::Relaxed);
         p.sample_rate != 0
             && frames != u64::MAX
             && (frames as f64 / p.sample_rate as f64) <= crate::SWAP_DEADLINE_SECS
@@ -1665,20 +1683,31 @@ pub fn retry_manual_priority(service: &Shared, playback: Option<&crate::Playback
 }
 
 pub fn command(service: &Shared, request: Request) -> Result<CommandResult, CommandError> {
-    wait_for_first_track(&request, || {
-        std::thread::sleep(std::time::Duration::from_millis(250))
-    });
-    command_with(service, request, crate::PLAYBACK.get())
+    use funkot_player_core::ports::driving::source_order::PlaybackSource;
+    NativeOrder(service).switch_source(request)
 }
-
+struct NativeOrder<'a>(&'a Shared);
+impl funkot_player_core::ports::driving::source_order::PlaybackSource for NativeOrder<'_> {
+    type Order = Request;
+    type Receipt = CommandResult;
+    type Error = CommandError;
+    fn switch_source(&mut self, request: Request) -> Result<CommandResult, CommandError> {
+        wait_for_first_track(&request, || {
+            std::thread::sleep(std::time::Duration::from_millis(250))
+        });
+        command_with(self.0, request, crate::runtime().playback.get())
+    }
+}
 fn wait_for_first_track(request: &Request, mut wait: impl FnMut()) {
     if request.target.playlist_id.is_none()
         && matches!(&request.action, Action::Append { mode, .. } if matches!(mode.as_str(), "many" | "arrivals"))
     {
         let until = std::time::Instant::now() + crate::STARTUP_WAIT;
-        while crate::FIRST_TRACK_PREPARING.load(Ordering::Relaxed)
+        while crate::control()
+            .first_track_preparing
+            .load(Ordering::Relaxed)
             && matches!(
-                crate::get_phase(),
+                crate::control().phase(),
                 crate::Phase::Starting | crate::Phase::Playing | crate::Phase::Stalled
             )
             && std::time::Instant::now() < until
@@ -2042,8 +2071,8 @@ fn command_with(
         if let Some(playback) = playback {
             let render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
             let frames = render.engine.frames_until_transition().unwrap_or(u64::MAX);
-            let safe = !crate::AUDITIONING.load(Ordering::Relaxed)
-                && !crate::AUDITION_PREPARING.load(Ordering::Relaxed)
+            let safe = !crate::control().auditioning()
+                && !crate::control().audition_preparing.load(Ordering::Relaxed)
                 && render.audition.is_none()
                 && playback.sample_rate != 0
                 && frames as f64 / playback.sample_rate as f64 > crate::SWAP_DEADLINE_SECS;
@@ -2090,13 +2119,13 @@ fn command_with(
     let fence = if replace {
         let playback = playback.unwrap();
         let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-        let token = if crate::AUDITIONING.load(Ordering::Relaxed)
-            || crate::AUDITION_PREPARING.load(Ordering::Relaxed)
+        let token = if crate::control().auditioning()
+            || crate::control().audition_preparing.load(Ordering::Relaxed)
             || render.audition.is_some()
         {
             Err(error("auditioning"))
         } else {
-            render.engine.begin_future_update().map_err(|reason| {
+            render.begin().map_err(|reason| {
                 if reason == FutureUpdateBusy::Transition && playback.paused.load(Ordering::Relaxed)
                 {
                     error("transition_paused")
@@ -2108,7 +2137,7 @@ fn command_with(
         match token {
             Ok(token) => {
                 if token.current_index() != owner.current_index {
-                    render.engine.abort_future_update(token);
+                    render.abort(token);
                     playback.publish_engine_observation(&render.engine);
                     return Err(error("stale"));
                 }
@@ -2133,7 +2162,10 @@ fn command_with(
     let offline = owner.normal_source.is_none();
     let mut updated_session =
         if !offline && ((replace && !normal_claims.is_empty()) || removed_normal.is_some()) {
-            let session = crate::SESSION.lock().unwrap_or_else(|e| e.into_inner());
+            let session = crate::control()
+                .session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let mut updated = session.clone();
             updated.in_flight.retain(|item| {
                 !(replace
@@ -2163,7 +2195,10 @@ fn command_with(
     });
     if let Ok(()) = saved {
         if let Some(session) = updated_session {
-            *crate::SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
+            *crate::control()
+                .session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = session;
         }
     }
     if let Err(failure) = saved {
@@ -2171,7 +2206,7 @@ fn command_with(
         if let Some(token) = fence {
             let playback = playback.unwrap();
             let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
-            render.engine.abort_future_update(token);
+            render.abort(token);
             playback.publish_engine_observation(&render.engine);
         }
         return Err(failure.into());

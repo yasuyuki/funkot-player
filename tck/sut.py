@@ -136,6 +136,7 @@ class Sut:
         self.process = process
         self.stderr = stderr
         self.timeout = timeout
+        self.events = []
         self.next_id = 1
         self.lines = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
@@ -150,6 +151,7 @@ class Sut:
 
     def request(self, op, **members):
         """Send one req and return its res, after any events before it."""
+        self.events.clear()
         message = {"type": "req", "id": str(self.next_id), "op": op, **members}
         self.next_id += 1
         WIRE.validate(message, "req")
@@ -165,6 +167,7 @@ class Sut:
                 raise ConformanceFailure(f"the SUT closed stdout before the res to {op}")
             reply = self._decode(line)
             if reply["type"] == "event":
+                self.events.append(reply)
                 continue
             if reply["id"] != message["id"]:
                 raise ConformanceFailure(

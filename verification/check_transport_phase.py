@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import subprocess
 import sys
 import tarfile
@@ -16,8 +15,9 @@ import check_source_switch as shared
 SPEC = "verification/transport_phase/TransportPhase.tla"
 CONFIG = "verification/transport_phase/TransportPhase.cfg"
 SOURCE = "src-tauri/src/lib.rs"
+CORE = "player-core/src/control_core.rs"
 RENDER = "player-core/src/render_step.rs"
-PLAYER_SOURCES = (SOURCE, RENDER, SPEC, CONFIG, "verification/check_transport_phase.py")
+PLAYER_SOURCES = (SOURCE, CORE, RENDER, SPEC, CONFIG, "verification/check_transport_phase.py")
 
 # Rules the code at the sync commit breaks. Each must still break; every
 # other rule must hold.
@@ -36,17 +36,23 @@ VARIANTS = (
 # by enclosing function. A new, moved or removed writer fails the check until
 # the model accounts for it.
 PHASE_WRITERS = {
+    "set_phase": 1,
+    "publish_phase": 1,
     "record_pause_change": 1,
+    "output_state": 1,
+    "reopen": 2,
+    "focus": 1,
+    "set_auditioning": 1,
     "pull_output": 2,
     "audio_thread": 8,
     "start_impl": 2,
 }
 SOURCE_REFERENCE_COUNT = 37
 SOURCE_REFERENCE = re.compile(
-    r"\\\*\s+(?P<file>lib|render_step)\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
+    r"\\\*\s+(?P<file>lib|control_core|render_step)\.rs:(?P<function>[A-Za-z_][A-Za-z0-9_]*)\s+\|\s+(?P<fragment>.+?)\s*$"
 )
 # Any atomic method other than load counts as a write.
-PHASE_WRITE = re.compile(r"\bset_phase\(|\bPHASE\s*\.\s*(?!load\b)\w+\(")
+PHASE_WRITE = re.compile(r"\b(?:set_phase|publish_phase)\(|\bself\.update\(|\b(?:axes|PHASE)\s*\.\s*(?!load\b)\w+\(")
 FUNCTION = re.compile(r"^(?P<indent>\s*)(?:pub(?:\([^)]*\))?\s+)?(?:extern \"C\"\s+)?fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b")
 
 
@@ -93,17 +99,18 @@ def function_bodies(text):
 
 
 def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
-    sources = {"lib": function_bodies((tree / SOURCE).read_text())}
+    sources = {"lib": function_bodies((tree / SOURCE).read_text(encoding="utf-8"))}
     references = 0
-    for line_number, line in enumerate((tree / SPEC).read_text().splitlines(), start=1):
-        if "\\* lib.rs" not in line and "\\* render_step.rs" not in line:
+    for line_number, line in enumerate((tree / SPEC).read_text(encoding="utf-8").splitlines(), start=1):
+        if "\\* lib.rs" not in line and "\\* render_step.rs" not in line and "\\* control_core.rs" not in line:
             continue
         match = SOURCE_REFERENCE.search(line)
         location = f"TransportPhase.tla:{line_number}"
         if match is None:
             raise RuntimeError(f"source reference {location} must read '<file>.rs:<fn> | <fragment>'")
         if match["file"] not in sources:
-            sources["render_step"] = function_bodies((tree / RENDER).read_text())
+            path = CORE if match["file"] == "control_core" else RENDER
+            sources[match["file"]] = function_bodies((tree / path).read_text(encoding="utf-8"))
         bodies = sources[match["file"]]
         function, fragment = match["function"], match["fragment"]
         if function not in bodies:
@@ -121,18 +128,19 @@ def validate_source_references(tree, expected_count=SOURCE_REFERENCE_COUNT):
 
 
 def validate_phase_writers(tree, expected=PHASE_WRITERS):
-    text = (tree / SOURCE).read_text()
+    text = (tree / SOURCE).read_text(encoding="utf-8")
+    text += "\n" + (tree / CORE).read_text(encoding="utf-8")
     bodies = function_bodies(text)
     found = {}
     for name, texts in bodies.items():
-        if name == "set_phase":
+        if name == "update":
             continue
-        count = sum(len(PHASE_WRITE.findall(body)) for body in texts)
+        count = sum(len(PHASE_WRITE.findall(body.partition("{")[2])) for body in texts)
         if count:
             found[name] = count
-    stores = sum(body.count("PHASE.store(") for body in bodies.get("set_phase", []))
-    if text.count("PHASE.store(") != 1 or stores != 1:
-        raise RuntimeError("PHASE must be stored only inside set_phase")
+    writers = bodies.get("update", [])
+    if len(writers) != 1 or layout_free(writers[0]).count("self.axes.update(") != 1 or len(PHASE_WRITE.findall(writers[0])) != 1:
+        raise RuntimeError("axes must have one atomic update inside update")
     if found != expected:
         raise RuntimeError(
             f"set_phase writers changed: expected {expected}, found {found}; "
@@ -192,7 +200,7 @@ def main():
                 "jar_sha256": shared.TLC_SHA256,
                 "java": java_version.splitlines()[0],
             }
-            cfg = (tree / CONFIG).read_text()
+            cfg = (tree / CONFIG).read_text(encoding="utf-8")
             if cfg.count(CURRENT) != 1:
                 raise RuntimeError('TransportPhase.cfg must set PauseWrite = "atomic" once')
             summary["rules"] = {}
@@ -220,7 +228,7 @@ def main():
         summary["error"] = str(error)
     summary.update(
         wall_seconds=round(time.monotonic() - started, 3),
-        peak_child_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024,
+        peak_child_bytes=shared.peak_child_bytes(),
     )
     summary_path.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

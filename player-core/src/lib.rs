@@ -1,6 +1,7 @@
 //! Player logic shared by the application and the headless TCK.
 
 pub mod audio_power;
+pub mod control_core;
 pub mod engine_observation;
 pub mod output_guard;
 pub mod playback_diagnostics;
@@ -17,21 +18,21 @@ pub mod transport_fade;
 
 pub mod ports {
     pub mod driving {
-        pub mod transport {}
-        pub mod source_order {}
-        pub mod library {}
-        pub mod observation {}
+        pub mod library;
+        pub mod observation;
+        pub mod source_order;
+        pub mod transport;
     }
 
     pub mod driven {
         pub mod audio_out;
-        pub mod time {}
-        pub mod media_files {}
+        pub mod core_engine;
+        pub mod core_media;
+        pub mod execution;
+        pub mod media_files;
+        pub mod media_session;
         pub mod persistence;
-        pub mod core_engine {}
-        pub mod core_media {}
-        pub mod execution {}
-        pub mod media_session {}
+        pub mod time;
     }
 }
 
@@ -56,6 +57,7 @@ pub mod wire {
         Persistence(PersistenceRequest),
         Seal(SealRequest),
         Pull(PullRequest),
+        Control(ControlRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -99,6 +101,64 @@ pub mod wire {
         pub samples: Vec<u32>,
     }
 
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ControlRequest {
+        pub id: String,
+        pub run_id: String,
+        pub command: Command,
+    }
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum Command {
+        Transport {
+            action: crate::ports::driving::transport::Action,
+            origin: crate::ports::driving::transport::Origin,
+        },
+        SwitchSource {
+            source: u64,
+        },
+        Advance {
+            ms: u64,
+        },
+        AudioPull {
+            frames: std::num::NonZeroU32,
+        },
+        AudioError {
+            error: crate::ports::driven::audio_out::StreamError,
+        },
+        AudioSleep {},
+        EngineEvent {
+            event: EngineEvent,
+        },
+        MediaSession {
+            event: crate::ports::driven::media_session::FocusEvent,
+        },
+        Fault {
+            port: Fault,
+            enabled: bool,
+        },
+        Observe {},
+        CrashRestart {},
+    }
+    #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
+    #[serde(rename_all = "snake_case")]
+    pub enum EngineEvent {
+        Transition,
+        TransitionEnded,
+        Ended,
+    }
+    #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Fault {
+        RenderLockMiss,
+        Open,
+        Persistence,
+        MediaFiles,
+        Execution,
+        Overflow,
+        Stall,
+    }
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ShutdownRequest {

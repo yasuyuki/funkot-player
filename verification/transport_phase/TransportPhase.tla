@@ -114,7 +114,7 @@ SetupFails ==
 
 EnginePublished ==
     /\ tpc = "setup"
-    /\ playbackSet' = TRUE               \* lib.rs:audio_thread | let _ = PLAYBACK.set(Playback {
+    /\ playbackSet' = TRUE               \* lib.rs:audio_thread | let _ = runtime().playback.set(Playback {
     /\ tpc' = "opening"
     /\ UNCHANGED <<phase, paused, finished, stream, deviceUp, losses, heard,
                    spc, cpc, cbPhase, kpc, kDesired, presses>>
@@ -220,7 +220,7 @@ CallbackPausesFinished ==
 
 CallbackStoresPhase ==
     /\ cpc = "writing"
-    /\ phase' = cbPhase                  \* lib.rs:pull_output | set_phase(phase);
+    /\ phase' = cbPhase                  \* lib.rs:pull_output | publish_phase(phase, result.finished);
                                          \* lib.rs:pull_output | set_phase(Phase::Paused);
     /\ cpc' = "idle"
     /\ UNCHANGED <<paused, finished, playbackSet, stream, deviceUp, losses, heard,
@@ -235,7 +235,7 @@ CanPress == kpc = "idle" /\ playbackSet /\ presses < MaxPresses
 PressToggle ==
     /\ CanPress
     /\ presses' = presses + 1
-    /\ kpc' = IF paused THEN "t_resume" ELSE "t_xor"  \* lib.rs:flip_paused | if paused.load(Ordering::Relaxed) {
+    /\ kpc' = IF paused THEN "t_resume" ELSE "t_xor"  \* control_core.rs:change_pause | if paused.load(Ordering::Relaxed) {
     /\ UNCHANGED <<phase, paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cpc, cbPhase, kDesired>>
 
@@ -248,7 +248,7 @@ ToggleResumesEngine ==
 
 ToggleFlips ==
     /\ kpc = "t_xor"
-    /\ paused' = ~paused                 \* lib.rs:flip_paused | let now_paused = !paused.fetch_xor(true, Ordering::Relaxed);
+    /\ paused' = ~paused                 \* control_core.rs:change_pause | !paused.fetch_xor(true, Ordering::Relaxed)
     /\ kpc' = IF paused' THEN "check" ELSE "idle"
     /\ UNCHANGED <<phase, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cpc, cbPhase, kDesired, presses>>
@@ -256,21 +256,21 @@ ToggleFlips ==
 PressSet(d) ==
     /\ CanPress
     /\ presses' = presses + 1 /\ kDesired' = d
-    /\ kpc' = IF paused = d THEN "idle"  \* lib.rs:set_paused | if prior == desired {
+    /\ kpc' = IF paused = d THEN "idle"  \* control_core.rs:change_pause | if prior == desired {
               ELSE IF paused THEN "s_resume" ELSE "s_swap"
     /\ UNCHANGED <<phase, paused, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cpc, cbPhase>>
 
 SetResumesEngine ==
     /\ kpc = "s_resume" /\ cpc = "idle"
-    /\ finished' = FALSE                 \* lib.rs:set_paused | resume_finished_engine_before_play();
+    /\ finished' = FALSE                 \* control_core.rs:change_pause | resume_finished_engine_before_play();
     /\ kpc' = "s_swap"
     /\ UNCHANGED <<phase, paused, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cpc, cbPhase, kDesired, presses>>
 
 SetSwaps ==
     /\ kpc = "s_swap"
-    /\ paused' = kDesired                \* lib.rs:set_paused | let previous = paused.swap(desired, Ordering::Relaxed);
+    /\ paused' = kDesired                \* control_core.rs:change_pause | let previous = paused.swap(desired, Ordering::Relaxed);
     /\ kpc' = IF paused = kDesired \/ ~kDesired THEN "idle" ELSE "check"
     /\ UNCHANGED <<phase, finished, playbackSet, stream, deviceUp, losses, heard,
                    spc, tpc, cpc, cbPhase, kDesired, presses>>
@@ -282,9 +282,9 @@ Keep == IF PauseWrite = "current" THEN {"disconnected"} ELSE {"disconnected", "f
 PauseReadsPhase ==
     /\ kpc = "check"
     /\ IF PauseWrite = "atomic"
-       THEN /\ phase' = IF phase \in Keep THEN phase ELSE "paused"  \* lib.rs:record_pause_change | PHASE.fetch_update(
-                                                                    \* lib.rs:record_pause_change | Phase::Disconnected | Phase::Failed => None,
-                                                                    \* lib.rs:record_pause_change | _ => Some(Phase::Paused as u8),
+       THEN /\ phase' = IF phase \in Keep THEN phase ELSE "paused"  \* control_core.rs:record_pause_change | self.update(|s| {
+                                                                    \* control_core.rs:record_pause_change | if (now_paused || s.phase == Phase::Paused) && !matches!(s.phase, Phase::Disconnected | Phase::Failed) {
+                                                                    \* control_core.rs:record_pause_change | s.supply = Supply::Paused;
             /\ kpc' = "idle"
        ELSE /\ kpc' = IF phase \in Keep THEN "idle" ELSE "write"
             /\ UNCHANGED phase

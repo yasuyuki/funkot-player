@@ -74,6 +74,22 @@ class SchemasTest(unittest.TestCase):
         with self.assertRaises(SchemaError):
             Schema({"$schema": DRAFT, "properties": {"a": {"multipleOf": 2}}})
 
+    def test_control_steps(self):
+        wire = Schema.load("tck-wire")
+        frame = {"type": "req", "op": "control", "id": "1", "run_id": "r",
+                 "command": {"kind": "transport", "action": "next", "origin": "notification"}}
+        wire.validate(frame)
+        for event in ("transition", "transition_ended", "ended"):
+            wire.validate(dict(frame, command={"kind": "engine_event", "event": event}))
+        wire.validate(dict(frame, command={"kind": "fault", "port": "render_lock_miss", "enabled": True}))
+        self.assert_near_misses(wire, frame, [
+            (["command"], {"kind": "engine_event", "event": "unknown"}),
+            (["run_id"], ""), (["command", "origin"], "browser"),
+            (["command", "action"], "unknown"), (["command", "extra"], True),
+            (["command"], {"kind": "audio_pull", "frames": 0}),
+            (["command"], {"kind": "fault", "port": "open", "enabled": 1}),
+        ])
+
     def test_parser_refuses_ambiguous_json(self):
         for text in ('{"a": 1, "a": 2}', "NaN", "-Infinity", "{} {}", ""):
             with self.subTest(text=text), self.assertRaises(ValueError):
