@@ -324,7 +324,10 @@ APK, because the signed build happens locally and never passes through CI.
 When Android build inputs change, `.github/workflows/android-dependencies.yml`
 also builds an unsigned release APK. `scripts/check-android-r8-jni.py` then
 fails if a method that `src-tauri/src/lib.rs` calls by name is not in its DEX
-files after R8. It does not run the app.
+files after R8, and `scripts/check-apk-elf-16k.py` fails if a 64-bit `.so` in
+that APK is not 16 KB aligned. Source identity (package ID, MSIX Identity,
+JNI names) is checked against `packaging/distribution-identity.json`. These
+checks do not run the app.
 
 It exists for one shape of bug: **release-only, silent, and invisible to debug
 testing.** `isMinifyEnabled` is false for debug and true for release, so
@@ -508,14 +511,16 @@ it only when the identifier matters, because it does move the normal profile:
 .\scripts\win-profile-guard.ps1 -Run -ReplaceBackup
 ```
 
-`-Run` backs up settings JSON + `Music\` + `funkot-cache\` to
-`%APPDATA%\jp.hatsuboshi.funkotplayer.guard-bak`, **moves the live profile
-aside** to `.guard-stash` and creates an empty first-launch directory
-(`music_dir_needed`, pick a Music folder), launches the exe, and renames the
-stash back on exit. If the script is killed before restore, the next
-`-Backup` / `-Restore` / `-Run` puts the stash back first. Pass `-InPlace` to
-skip the empty-profile step. Manual `-Backup` / `-Restore` are available;
-`-SkipCache` omits the analysis cache from the round-trip.
+`-Run` backs up the whole `%APPDATA%\jp.hatsuboshi.funkotplayer` profile
+directory to `%APPDATA%\jp.hatsuboshi.funkotplayer.guard-bak`, **moves the
+live profile aside** to `.guard-stash` and creates an empty first-launch
+directory (`music_dir_needed`, pick a Music folder), launches the exe, and
+renames the stash back on exit. Regenerable WebView2 files (`EBWebView`) are
+left out of the backup copy. `funkot-cache` is kept because it can hold
+manual corrections; `-SkipCache` omits it. If the script is killed before
+restore, the next `-Backup` / `-Restore` / `-Run` puts the stash back first.
+Pass `-InPlace` to skip the empty-profile step. Manual `-Backup` /
+`-Restore` / `-Verify` are available.
 
 ### Working with a device
 

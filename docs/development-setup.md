@@ -434,6 +434,32 @@ failure injection and atomic replacement do not prove power-cut durability.
 An unavailable device, audio source or authorized signing environment remains
 an uncompleted acceptance item, not a pass.
 
+## U6 pre-release overwrite upgrade
+
+This is a release acceptance gate, not a pull-request CI check. Use a profile
+that already holds the current public version's representative user data
+(queue, playlists, track corrections, labels, tags, and resume state). A fresh
+profile alone does not establish upgrade acceptance. Keep the originals
+recoverable until the upgraded app has been confirmed.
+
+Android:
+
+1. Confirm the signed APK certificate, package `jp.hatsuboshi.funkotplayer`,
+   R8 JNI survival, and 16 KB ELF alignment.
+2. Install over the existing package with `adb install -r` (do not uninstall).
+3. Launch and confirm the queue, playlists, corrections, labels, tags, and
+   resume state are still present, then play, pause, skip, and cold-restart.
+
+Windows:
+
+1. Confirm the packed MSIX Identity, `runFullTrust`, and `funkot-player.exe`,
+   and that the release executable has no external `VCRUNTIME` dependency.
+2. Sideload the new MSIX over the installed package, or launch the new build
+   against the preserved `%APPDATA%\jp.hatsuboshi.funkotplayer` profile
+   (`.\scripts\win-profile-guard.ps1 -Backup` / `-Verify` / `-Restore`).
+3. Confirm the same user data and resume state survive, then play, pause,
+   skip, and restart.
+
 ## Android Recents exit acceptance
 
 For [issue #7](https://github.com/yasuyuki/funkot-player/issues/7), build the

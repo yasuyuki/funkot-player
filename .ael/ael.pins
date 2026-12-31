@@ -59,7 +59,7 @@
     "requirement.FP-PLAT-002": {
       "verifier_files": {
         "scripts/check-release-invariants.sh": {
-          "content_hash": "06bb5bb3933c2ee66a6f851b29dc5aefbc1c876d6278bf097efcdf0d833c4c23"
+          "content_hash": "76964800ed20b9dfcc2d0adda679bf7d6a6bc60bcdcfd134a601b63d1172ca29"
         }
       }
     },

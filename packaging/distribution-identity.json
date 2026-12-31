@@ -1,0 +1,64 @@
+{
+  "android": {
+    "applicationId": "jp.hatsuboshi.funkotplayer",
+    "tauriIdentifier": "jp.hatsuboshi.funkotplayer",
+    "namespace": "jp.hatsuboshi.funkotplayer",
+    "foregroundServiceType": "mediaPlayback",
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+      "android.permission.POST_NOTIFICATIONS"
+    ]
+  },
+  "windows": {
+    "msix": {
+      "name": "hatsuboshi.jp.Funkotplayer",
+      "publisher": "CN=FDFC3ACA-C9AA-47DF-9627-BB76E4AE4D64",
+      "publisherDisplayName": "hatsuboshi.jp",
+      "runFullTrust": true,
+      "minVersion": "10.0.17763.0",
+      "executable": "funkot-player.exe"
+    }
+  },
+  "jni": {
+    "class": "jp.hatsuboshi.funkotplayer.PlaybackService",
+    "exports": [
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeControl",
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_playbackAlive",
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_lastFlagOk",
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentTrack",
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_addFavorite",
+      "Java_jp_hatsuboshi_funkotplayer_PlaybackService_currentLocaleTag"
+    ],
+    "kotlinExternals": [
+      "onNativeControl",
+      "playbackAlive",
+      "lastFlagOk",
+      "currentTrack",
+      "addFavorite",
+      "currentLocaleTag"
+    ],
+    "controlCodes": {
+      "TOGGLE": 0,
+      "NEXT": 1,
+      "QUERY": 2,
+      "FLAG": 3,
+      "PLAY": 4,
+      "PAUSE": 5
+    },
+    "phaseBits": {
+      "pausedBit": 0,
+      "phaseShift": 1,
+      "phases": {
+        "Idle": 0,
+        "Starting": 1,
+        "Playing": 2,
+        "Paused": 3,
+        "Stalled": 4,
+        "Failed": 5,
+        "Disconnected": 6
+      }
+    }
+  }
+}

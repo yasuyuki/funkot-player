@@ -20,6 +20,8 @@
 #   proof_tlc_audio_focus    true when AudioFocus model inputs change.
 #   proof_tlc_cache_lifecycle true when CacheLifecycle model inputs change.
 #   proofs                   true when any proof_* flag is true.
+#   android_apk              true when the Android APK, R8 JNI, or ELF 16 KB check
+#                            inputs change.
 #
 # A range that cannot be determined, and any file not listed here, selects everything.
 set -eu
@@ -60,6 +62,7 @@ enable_everything() {
     tck=true
     cycle_reference=true
     dev_attribution=true
+    android_apk=true
     enable_all_proofs
 }
 
@@ -69,6 +72,7 @@ classify() {
     tck=false
     cycle_reference=false
     dev_attribution=false
+    android_apk=false
     proof_kani=false
     proof_loom=false
     proof_output_guard=false
@@ -82,6 +86,16 @@ classify() {
     while IFS= read -r path; do
         case $path in
             src-tauri/*|funkot-core.commit|rust-toolchain.toml) tck=true ;;
+        esac
+        # Same inputs as the former android-dependencies.yml pull_request paths.
+        case $path in
+            package*.json|.npmrc|src-tauri/Cargo.*|shell/Cargo.toml|funkot-core.commit|\
+            rust-toolchain.toml|toolchain.versions|src-tauri/gen/android/*|src-tauri/src/*|\
+            src-tauri/tauri*.json|src-tauri/build.rs|player-core/*|shell/*|Dockerfile|dev.sh|\
+            scripts/check-android-r8-jni.py|scripts/check-apk-elf-16k.py|\
+            scripts/check-distribution-identity.py|packaging/distribution-identity.json|\
+            .github/workflows/android-dependencies.yml)
+                android_apk=true ;;
         esac
         case $path in
             # Before *.md: verification skills and files belong to their proofs.
@@ -248,7 +262,7 @@ classify() {
         "$proof_kani" "$proof_loom" "$proof_output_guard"
     printf 'proof_tlc_source_switch=%s\nproof_tlc_manual_next=%s\nproof_tlc_audition=%s\nproof_tlc_transport_phase=%s\nproof_tlc_audio_focus=%s\nproof_tlc_cache_lifecycle=%s\n' \
         "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle"
-    printf 'proofs=%s\ntck=%s\n' "$proofs" "$tck"
+    printf 'proofs=%s\ntck=%s\nandroid_apk=%s\n' "$proofs" "$tck" "$android_apk"
 }
 
 base() {

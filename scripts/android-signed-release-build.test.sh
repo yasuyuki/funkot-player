@@ -42,6 +42,8 @@ printf 'fn main() {}\n' > "$seed/src/main.rs"
 printf '%s\n' '/.secrets/' '/src-tauri/gen/android/' > "$seed/.gitignore"
 cp "$script" "$seed/scripts/android-signed-release.sh"
 cp "$root/scripts/install-apk.sh" "$seed/scripts/install-apk.sh"
+cp "$root/scripts/check-android-r8-jni.py" "$seed/scripts/check-android-r8-jni.py"
+cp "$root/scripts/check-apk-elf-16k.py" "$seed/scripts/check-apk-elf-16k.py"
 
 cat > "$tmp/bin/id" << 'EOF'
 #!/bin/sh
@@ -167,7 +169,30 @@ case "${1:-}" in
     npx)
         [ "${FUNKOT_TEST_BUILD:-ok}" = ok ] || exit 7
         mkdir -p src-tauri/gen/android/app/build/outputs/apk/universal/release
-        : > src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+        python3 - "$PWD/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk" << 'PY'
+import struct, sys, zipfile
+apk = sys.argv[1]
+ehsize, phentsize = 64, 56
+data = bytearray(ehsize + phentsize)
+data[0:4] = b"\x7fELF"
+data[4] = 2
+data[5] = 1
+data[6] = 1
+struct.pack_into("<H", data, 16, 3)
+struct.pack_into("<H", data, 18, 183)
+struct.pack_into("<I", data, 20, 1)
+struct.pack_into("<Q", data, 32, ehsize)
+struct.pack_into("<H", data, 52, ehsize)
+struct.pack_into("<H", data, 54, phentsize)
+struct.pack_into("<H", data, 56, 1)
+struct.pack_into("<I", data, ehsize, 1)
+struct.pack_into("<Q", data, ehsize + 48, 16384)
+with zipfile.ZipFile(apk, "w") as archive:
+    archive.writestr("lib/arm64-v8a/libfunkot_player.so", bytes(data))
+PY
+        ;;
+    python3)
+        printf '%s\n' "$*" >> "$FUNKOT_TEST_CALLS"
         ;;
     sh)
         case "${3:-}" in
@@ -274,6 +299,7 @@ must_have "^PLAYER_SHA=$player_sha$" "$handoff/p.meta" 'prepare did not export t
 
 run_release build > "$case_dir/build.log"
 must_have '^npx tauri android build --apk --target aarch64$' "$calls" 'build did not run the signed build command'
+must_have 'check-android-r8-jni.py' "$calls" 'build did not check R8 JNI methods on the signed APK'
 must_not_have '^adb ' "$calls" 'build probed or installed a connected device'
 must_have "^PLAYER_SHA=$player_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve player identity'
 must_have "^ENGINE_SHA=$engine_sha$" "$case_dir/drop/app.apk.identity" 'build did not preserve engine identity'
