@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -436,24 +436,12 @@ pub fn flag_key(from_hash: &str, to_hash: &str) -> String {
     format!("{from_hash}\t{to_hash}")
 }
 
-pub fn load_flags(dir: &Path) -> Flags {
-    let bytes = match fs::read(dir.join(FLAGS_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Flags::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{FLAGS_FILE} is unreadable, starting empty: {e}");
-            Flags::new()
-        }
-    }
+pub fn try_load_flags(dir: &Path) -> io::Result<Flags> {
+    read_map(dir, FLAGS_FILE).map(|(map, _)| map)
 }
 
 pub fn save_flags(dir: &Path, flags: &Flags) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(flags)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(FLAGS_FILE), &json)
+    save_map_then(dir, FLAGS_FILE, flags, || Ok(()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -464,24 +452,16 @@ pub struct PlayRecord {
 
 pub type History = BTreeMap<String, PlayRecord>;
 
+pub fn try_load_history(dir: &Path) -> io::Result<History> {
+    read_map(dir, HISTORY_FILE).map(|(map, _)| map)
+}
+
 pub fn load_history(dir: &Path) -> History {
-    let bytes = match fs::read(dir.join(HISTORY_FILE)) {
-        Ok(b) => b,
-        Err(_) => return History::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{HISTORY_FILE} is unreadable, starting empty: {e}");
-            History::new()
-        }
-    }
+    browse(try_load_history(dir))
 }
 
 pub fn save_history(dir: &Path, history: &History) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(history)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(HISTORY_FILE), &json)
+    save_map_then(dir, HISTORY_FILE, history, || Ok(()))
 }
 
 pub fn record_play(history: &mut History, hash: &str, now_ms: u64) {
@@ -506,22 +486,37 @@ pub const PLAY_LOG_MAX_ENTRIES: usize = 5_000;
 pub const PLAY_LOG_COMPACT_BYTES: u64 = 1_000_000;
 
 pub fn append_play_log(dir: &Path, entry: &PlayLogEntry) -> io::Result<()> {
-    let mut line =
-        serde_json::to_vec(entry).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    line.push(b'\n');
     let mut file = fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(dir.join(PLAY_LOG_FILE))?;
+    let mut line = Vec::new();
+    // An interrupted append leaves a line without its newline. End it here, or
+    // this entry would become part of the broken line.
+    if file.seek(SeekFrom::End(0))? > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            line.push(b'\n');
+        }
+    }
+    serde_json::to_writer(&mut line, entry)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    line.push(b'\n');
     file.write_all(&line)
 }
 
-pub fn load_play_log(dir: &Path) -> Vec<PlayLogEntry> {
-    let bytes = match fs::read(dir.join(PLAY_LOG_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Vec::new(),
-    };
-    parse_play_log(&bytes)
+fn read_play_log(dir: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(dir.join(PLAY_LOG_FILE)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+pub fn try_load_play_log(dir: &Path) -> io::Result<Vec<PlayLogEntry>> {
+    read_play_log(dir).map(|bytes| parse_play_log(&bytes))
 }
 
 pub fn parse_play_log(bytes: &[u8]) -> Vec<PlayLogEntry> {
@@ -544,16 +539,25 @@ pub fn play_log_needs_compaction(dir: &Path, max_bytes: u64) -> bool {
         .unwrap_or(false)
 }
 
+/// Drops everything older than the newest `keep` entries. Lines are copied as
+/// they are, so unreadable lines among the kept entries survive.
 pub fn compact_play_log(dir: &Path, keep: usize) -> io::Result<()> {
-    let entries = load_play_log(dir);
-    let start = entries.len().saturating_sub(keep);
-    let mut bytes = Vec::new();
-    for entry in &entries[start..] {
-        serde_json::to_writer(&mut bytes, entry)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        bytes.push(b'\n');
+    let bytes = read_play_log(dir)?;
+    let mut start = bytes.len();
+    let mut kept = 0;
+    for line in bytes.split_inclusive(|b| *b == b'\n').rev() {
+        if kept == keep {
+            break;
+        }
+        start -= line.len();
+        if serde_json::from_slice::<PlayLogEntry>(line).is_ok() {
+            kept += 1;
+        }
     }
-    write_atomic(&dir.join(PLAY_LOG_FILE), &bytes)
+    if start == 0 {
+        return Ok(());
+    }
+    write_atomic(&dir.join(PLAY_LOG_FILE), &bytes[start..])
 }
 
 pub fn clear_play_log(dir: &Path) -> io::Result<()> {
@@ -565,28 +569,21 @@ pub fn clear_play_log(dir: &Path) -> io::Result<()> {
 }
 
 pub fn remove_play_log_entry(dir: &Path, at_ms: u64) -> io::Result<bool> {
-    let entries = load_play_log(dir);
-    let matches = entries.iter().filter(|entry| entry.at_ms == at_ms).count();
-    if matches == 0 {
+    let bytes = read_play_log(dir)?;
+    let (matching, remaining): (Vec<&[u8]>, Vec<&[u8]>) =
+        bytes.split_inclusive(|b| *b == b'\n').partition(|line| {
+            serde_json::from_slice::<PlayLogEntry>(line).is_ok_and(|entry| entry.at_ms == at_ms)
+        });
+    if matching.is_empty() {
         return Ok(false);
     }
-    if matches > 1 {
+    if matching.len() > 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("multiple {PLAY_LOG_FILE} entries have at_ms {at_ms}"),
         ));
     }
-    let remaining: Vec<PlayLogEntry> = entries
-        .into_iter()
-        .filter(|entry| entry.at_ms != at_ms)
-        .collect();
-    let mut bytes = Vec::new();
-    for entry in &remaining {
-        serde_json::to_writer(&mut bytes, entry)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        bytes.push(b'\n');
-    }
-    write_atomic(&dir.join(PLAY_LOG_FILE), &bytes)?;
+    write_atomic(&dir.join(PLAY_LOG_FILE), &remaining.concat())?;
     Ok(true)
 }
 
@@ -726,24 +723,12 @@ pub fn dismiss_key(track_hash: &str, role: &str) -> String {
     format!("{track_hash}\t{role}")
 }
 
-pub fn load_dismissed(dir: &Path) -> Dismissed {
-    let bytes = match fs::read(dir.join(DISMISSED_FILE)) {
-        Ok(b) => b,
-        Err(_) => return Dismissed::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(set) => set,
-        Err(e) => {
-            log::warn!("{DISMISSED_FILE} is unreadable, starting empty: {e}");
-            Dismissed::new()
-        }
-    }
+pub fn try_load_dismissed(dir: &Path) -> io::Result<Dismissed> {
+    read_map(dir, DISMISSED_FILE).map(|(map, _)| map)
 }
 
 pub fn save_dismissed(dir: &Path, dismissed: &Dismissed) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(dismissed)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(&dir.join(DISMISSED_FILE), &json)
+    save_map_then(dir, DISMISSED_FILE, dismissed, || Ok(()))
 }
 
 #[derive(Debug, Clone)]
@@ -1233,10 +1218,10 @@ mod tests {
             "files changed after a failed save: {changed:?}"
         );
         assert_eq!(load_overrides(&dir.0), original_overrides);
-        assert_eq!(load_flags(&dir.0), original_flags);
+        assert_eq!(try_load_flags(&dir.0).unwrap(), original_flags);
         assert_eq!(load_labels(&dir.0), original_labels);
         assert_eq!(load_history(&dir.0), original_history);
-        assert_eq!(load_dismissed(&dir.0), original_dismissed);
+        assert_eq!(try_load_dismissed(&dir.0).unwrap(), original_dismissed);
         let leftovers: Vec<_> = fs::read_dir(&dir.0)
             .unwrap()
             .map(|entry| entry.unwrap())
@@ -1648,7 +1633,7 @@ mod tests {
             vec![PathBuf::from("/music/a.flac")]
         );
         assert_eq!(load_overrides(&new.0), o);
-        assert_eq!(load_flags(&new.0), flags);
+        assert_eq!(try_load_flags(&new.0).unwrap(), flags);
         assert!(!old.0.join(QUEUE_FILE).exists());
         assert!(!old.0.join(LIBRARY_FILE).exists());
         assert!(!old.0.join(FLAGS_FILE).exists());
@@ -1661,7 +1646,7 @@ mod tests {
         migrate_from(&old.0, &new.0);
         assert!(load_queue(&new.0).unwrap().is_empty());
         assert!(load_overrides(&new.0).is_empty());
-        assert!(load_flags(&new.0).is_empty());
+        assert!(try_load_flags(&new.0).unwrap().is_empty());
     }
 
     #[test]
@@ -1720,20 +1705,41 @@ mod tests {
             },
         );
         save_flags(&dir.0, &flags).unwrap();
-        assert_eq!(load_flags(&dir.0), flags);
+        assert_eq!(try_load_flags(&dir.0).unwrap(), flags);
     }
 
     #[test]
     fn missing_flags_file_is_empty() {
         let dir = TempDir::new("flags-missing");
-        assert!(load_flags(&dir.0).is_empty());
+        assert!(try_load_flags(&dir.0).unwrap().is_empty());
     }
 
     #[test]
-    fn corrupt_flags_file_is_empty_not_a_panic() {
+    fn unreadable_flags_file_is_an_error_and_is_never_overwritten() {
         let dir = TempDir::new("flags-corrupt");
-        fs::write(dir.0.join(FLAGS_FILE), b"{not json").unwrap();
-        assert!(load_flags(&dir.0).is_empty());
+        let value = Flags::from([(
+            flag_key("a", "b"),
+            TransitionFlag {
+                count: 1,
+                last_flagged_ms: 1,
+            },
+        )]);
+        let path = dir.0.join(FLAGS_FILE);
+        fs::write(&path, b"{not json").unwrap();
+        assert!(try_load_flags(&dir.0).is_err());
+        assert!(save_flags(&dir.0, &value).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+
+        // A directory in the file's place is a read error other than NotFound.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(try_load_flags(&dir.0).is_err());
+        assert!(save_flags(&dir.0, &value).is_err());
+        assert!(path.is_dir());
+
+        fs::remove_dir(&path).unwrap();
+        save_flags(&dir.0, &value).unwrap();
+        assert_eq!(try_load_flags(&dir.0).unwrap(), value);
     }
 
     #[test]
@@ -1806,7 +1812,7 @@ mod tests {
         );
         save_flags(&dir.0, &flags).unwrap();
 
-        let mut flags = load_flags(&dir.0);
+        let mut flags = try_load_flags(&dir.0).unwrap();
         let entry = flags.entry(key.clone()).or_insert(TransitionFlag {
             count: 0,
             last_flagged_ms: 0,
@@ -1815,7 +1821,7 @@ mod tests {
         entry.last_flagged_ms = 200;
         save_flags(&dir.0, &flags).unwrap();
 
-        let loaded = load_flags(&dir.0);
+        let loaded = try_load_flags(&dir.0).unwrap();
         assert_eq!(loaded[&key].count, 2);
         assert_eq!(loaded[&key].last_flagged_ms, 200);
     }
@@ -1827,10 +1833,32 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_history_file_is_empty_not_a_panic() {
+    fn unreadable_history_file_is_an_error_and_is_never_overwritten() {
         let dir = TempDir::new("history-corrupt");
-        fs::write(dir.0.join(HISTORY_FILE), b"{not json").unwrap();
+        let value = History::from([(
+            "a".to_string(),
+            PlayRecord {
+                count: 1,
+                last_played_ms: 1,
+            },
+        )]);
+        let path = dir.0.join(HISTORY_FILE);
+        fs::write(&path, b"{not json").unwrap();
+        assert!(try_load_history(&dir.0).is_err());
         assert!(load_history(&dir.0).is_empty());
+        assert!(save_history(&dir.0, &value).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+
+        // A directory in the file's place is a read error other than NotFound.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(try_load_history(&dir.0).is_err());
+        assert!(save_history(&dir.0, &value).is_err());
+        assert!(path.is_dir());
+
+        fs::remove_dir(&path).unwrap();
+        save_history(&dir.0, &value).unwrap();
+        assert_eq!(try_load_history(&dir.0).unwrap(), value);
     }
 
     #[test]
@@ -1888,7 +1916,7 @@ mod tests {
     #[test]
     fn missing_play_log_is_empty() {
         let dir = TempDir::new("play-log-missing");
-        assert!(load_play_log(&dir.0).is_empty());
+        assert!(try_load_play_log(&dir.0).unwrap().is_empty());
     }
 
     #[test]
@@ -1898,7 +1926,7 @@ mod tests {
         append_play_log(&dir.0, &play(200, "b", None)).unwrap();
         append_play_log(&dir.0, &play(300, "a", Some(QueueOrigin::Automatic))).unwrap();
 
-        let log = load_play_log(&dir.0);
+        let log = try_load_play_log(&dir.0).unwrap();
         assert_eq!(
             log.iter().map(|e| e.at_ms).collect::<Vec<_>>(),
             vec![100, 200, 300],
@@ -1932,11 +1960,80 @@ mod tests {
         }
         compact_play_log(&dir.0, 3).unwrap();
         assert_eq!(
-            load_play_log(&dir.0)
+            try_load_play_log(&dir.0)
+                .unwrap()
                 .iter()
                 .map(|e| e.at_ms)
                 .collect::<Vec<_>>(),
             vec![8, 9, 10],
+        );
+    }
+
+    #[test]
+    fn append_play_log_after_a_truncated_line_keeps_the_new_entry() {
+        let dir = TempDir::new("play-log-append-truncated");
+        let path = dir.0.join(PLAY_LOG_FILE);
+        let torn = b"{\"at_ms\":1,\"hash\":\"a\"}\n{\"at_ms\":2,\"ha";
+        fs::write(&path, torn).unwrap();
+        append_play_log(&dir.0, &play(3, "c", None)).unwrap();
+        append_play_log(&dir.0, &play(4, "d", None)).unwrap();
+        let log = try_load_play_log(&dir.0).unwrap();
+        assert_eq!(log.iter().map(|e| e.at_ms).collect::<Vec<_>>(), [1, 3, 4]);
+        let bytes = fs::read(&path).unwrap();
+        assert!(bytes.starts_with(torn));
+        assert!(!bytes.windows(2).any(|pair| pair == b"\n\n"));
+    }
+
+    #[test]
+    fn append_play_log_completes_a_whole_entry_that_lacks_its_newline() {
+        let dir = TempDir::new("play-log-append-unterminated");
+        fs::write(dir.0.join(PLAY_LOG_FILE), b"{\"at_ms\":1,\"hash\":\"a\"}").unwrap();
+        append_play_log(&dir.0, &play(2, "b", None)).unwrap();
+        let log = try_load_play_log(&dir.0).unwrap();
+        assert_eq!(log.iter().map(|e| e.at_ms).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn play_log_read_failure_stops_every_rewrite() {
+        let dir = TempDir::new("play-log-read-failure");
+        let path = dir.0.join(PLAY_LOG_FILE);
+        fs::create_dir(&path).unwrap();
+        assert!(try_load_play_log(&dir.0).is_err());
+        assert!(compact_play_log(&dir.0, 1).is_err());
+        assert!(remove_play_log_entry(&dir.0, 1).is_err());
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn play_log_rewrites_keep_unreadable_lines() {
+        let dir = TempDir::new("play-log-unreadable-lines");
+        let path = dir.0.join(PLAY_LOG_FILE);
+        fs::write(&path, b"broken 1\nbroken 2\n").unwrap();
+        compact_play_log(&dir.0, 1).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"broken 1\nbroken 2\n");
+
+        for at_ms in 1..=3 {
+            append_play_log(&dir.0, &play(at_ms, "a", None)).unwrap();
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b"broken\n")
+                .unwrap();
+        }
+        compact_play_log(&dir.0, 2).unwrap();
+        let (two, three) = (
+            "{\"at_ms\":2,\"hash\":\"a\"}\n",
+            "{\"at_ms\":3,\"hash\":\"a\"}\n",
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{two}broken\n{three}broken\n")
+        );
+        assert!(remove_play_log_entry(&dir.0, 2).unwrap());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("broken\n{three}broken\n")
         );
     }
 
@@ -1955,7 +2052,7 @@ mod tests {
         clear_play_log(&dir.0).unwrap();
         append_play_log(&dir.0, &play(1, "a", None)).unwrap();
         clear_play_log(&dir.0).unwrap();
-        assert!(load_play_log(&dir.0).is_empty());
+        assert!(try_load_play_log(&dir.0).unwrap().is_empty());
     }
 
     #[test]
@@ -2276,20 +2373,35 @@ mod tests {
         dismissed.insert(dismiss_key("aaa", ROLE_OUTGOING));
         dismissed.insert(dismiss_key("bbb", ROLE_INCOMING));
         save_dismissed(&dir.0, &dismissed).unwrap();
-        assert_eq!(load_dismissed(&dir.0), dismissed);
+        assert_eq!(try_load_dismissed(&dir.0).unwrap(), dismissed);
     }
 
     #[test]
     fn missing_dismissed_file_is_empty() {
         let dir = TempDir::new("dismissed-missing");
-        assert!(load_dismissed(&dir.0).is_empty());
+        assert!(try_load_dismissed(&dir.0).unwrap().is_empty());
     }
 
     #[test]
-    fn corrupt_dismissed_file_is_empty_not_a_panic() {
+    fn unreadable_dismissed_file_is_an_error_and_is_never_overwritten() {
         let dir = TempDir::new("dismissed-corrupt");
-        fs::write(dir.0.join(DISMISSED_FILE), b"{not json").unwrap();
-        assert!(load_dismissed(&dir.0).is_empty());
+        let value = Dismissed::from([dismiss_key("a", ROLE_OUTGOING)]);
+        let path = dir.0.join(DISMISSED_FILE);
+        fs::write(&path, b"{not json").unwrap();
+        assert!(try_load_dismissed(&dir.0).is_err());
+        assert!(save_dismissed(&dir.0, &value).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"{not json");
+
+        // A directory in the file's place is a read error other than NotFound.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(try_load_dismissed(&dir.0).is_err());
+        assert!(save_dismissed(&dir.0, &value).is_err());
+        assert!(path.is_dir());
+
+        fs::remove_dir(&path).unwrap();
+        save_dismissed(&dir.0, &value).unwrap();
+        assert_eq!(try_load_dismissed(&dir.0).unwrap(), value);
     }
 
     #[test]
@@ -3508,7 +3620,7 @@ mod tests {
         append_play_log(&dir.0, &play(300, "a", None)).unwrap();
 
         assert!(remove_play_log_entry(&dir.0, 200).unwrap());
-        let entries = load_play_log(&dir.0);
+        let entries = try_load_play_log(&dir.0).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].at_ms, 100);
         assert_eq!(entries[1].at_ms, 300);

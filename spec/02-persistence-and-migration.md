@@ -43,4 +43,4 @@
 ## 参考
 
 - `library.json` と `labels.json` は版の key を持たない。最初の非互換な変更で `schema_version` を付ける。
-- 現行実装は、壊れた `library.json` と `labels.json` を空として読み、意見の送信では空のデータを出力する。規範に反する欠陥である。
+- 現行実装は、`library.json`、`labels.json`、`flags.json` のどれかが壊れているか読めないと、意見の送信をエラーで止め、ZIP を作らない。空として扱うのは、ファイルが無い場合だけである。

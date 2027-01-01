@@ -883,32 +883,12 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
         };
 
         for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("part") {
-                if !in_flight {
-                    let _ = std::fs::remove_file(&path);
-                }
-                continue;
-            }
-            match classify_import(&path, music_dir, |p| p.exists()) {
-                ImportDecision::Skip => result.skipped += 1,
-                ImportDecision::CopyTo(dest) => match copy_atomic(&path, &dest) {
-                    Ok(()) => result.tracks += 1,
-                    Err(e) => {
-                        result.failed += 1;
-                        log::warn!(
-                            "cannot import {} to {}: {e}",
-                            path.display(),
-                            dest.display()
-                        );
-                    }
-                },
-            }
-            if let Err(e) = std::fs::remove_file(&path) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("cannot remove staged import {}: {e}", path.display());
-                }
-            }
+            take_staged_import(
+                &entry.path(),
+                music_dir,
+                android_import_has_in_flight,
+                &mut result,
+            );
         }
         Ok(result)
     }
@@ -2119,9 +2099,11 @@ fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
             log::warn!("cannot compact play log: {e}");
         }
     }
-    let mut history = store::load_history(data_dir);
-    store::record_play(&mut history, &hash, at_ms);
-    match store::save_history(data_dir, &history) {
+    let saved = store::try_load_history(data_dir).and_then(|mut history| {
+        store::record_play(&mut history, &hash, at_ms);
+        store::save_history(data_dir, &history)
+    });
+    match saved {
         Ok(()) => {
             HISTORY_REVISION.fetch_add(1, Ordering::Relaxed);
         }
@@ -3384,7 +3366,7 @@ fn copy_atomic_with(
     result
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(test, target_os = "android"))]
 fn copy_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
     // Wrapped in closures rather than passed as `std::fs::copy` /
     // `std::fs::rename` directly: a bare generic fn item only monomorphizes
@@ -3403,9 +3385,143 @@ fn copy_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
     )
 }
 
+/// Imports and removes one entry of the staging directory.
+///
+/// `Import.kt` stages each file as `<id>/<display name>`, so the ID keeps equal
+/// display names apart. A plain file is one that an app version before those
+/// directories left behind, and its own name is the display name.
+#[cfg(any(test, target_os = "android"))]
+fn take_staged_import(
+    staged: &Path,
+    music_dir: &Path,
+    has_in_flight: impl FnOnce() -> Result<bool, String>,
+    result: &mut ImportResult,
+) {
+    if staged.extension().and_then(|e| e.to_str()) == Some("part") {
+        // A share may have started after the caller's own check. Its copy is
+        // counted before its `.part` exists and IDs are never reused, so a
+        // zero count read here, after the `.part` was listed, means that
+        // nothing will write to it again.
+        if result.in_flight {
+            return;
+        }
+        match has_in_flight() {
+            Ok(true) => result.in_flight = true,
+            Ok(false) => remove_staged_import(staged),
+            Err(e) => log::warn!("keeping {}: {e}", staged.display()),
+        }
+        return;
+    }
+    let files = if staged.is_dir() {
+        match std::fs::read_dir(staged)
+            .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
+        {
+            Ok(files) => files,
+            Err(e) => {
+                result.failed += 1;
+                log::warn!("cannot read staged import {}: {e}", staged.display());
+                return;
+            }
+        }
+    } else {
+        vec![staged.to_path_buf()]
+    };
+    for file in files {
+        match classify_import(&file, music_dir, |p| p.exists()) {
+            ImportDecision::Skip => result.skipped += 1,
+            ImportDecision::CopyTo(dest) => match copy_atomic(&file, &dest) {
+                Ok(()) => result.tracks += 1,
+                Err(e) => {
+                    result.failed += 1;
+                    log::warn!(
+                        "cannot import {} to {}: {e}",
+                        file.display(),
+                        dest.display()
+                    );
+                }
+            },
+        }
+    }
+    remove_staged_import(staged);
+}
+
+#[cfg(any(test, target_os = "android"))]
+fn remove_staged_import(staged: &Path) {
+    let removed = if staged.is_dir() {
+        std::fs::remove_dir_all(staged)
+    } else {
+        std::fs::remove_file(staged)
+    };
+    if let Err(e) = removed {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("cannot remove staged import {}: {e}", staged.display());
+        }
+    }
+}
+
 #[cfg(test)]
 mod import_tests {
     use super::*;
+
+    fn stage(staging: &Path, id: &str, name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = staging.join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(name), bytes).unwrap();
+        dir
+    }
+
+    #[test]
+    fn staged_files_with_the_same_display_name_are_all_imported() {
+        let staging = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let first = stage(staging.path(), "id-1", "01.mp3", b"first");
+        let second = stage(staging.path(), "id-2", "01.mp3", b"second");
+        // Staged by an app version before per-file directories.
+        let legacy = staging.path().join("01.mp3");
+        std::fs::write(&legacy, b"legacy").unwrap();
+        let photo = stage(staging.path(), "id-3", "photo.jpg", b"photo");
+
+        let mut result = ImportResult::default();
+        for staged in [&first, &second, &legacy, &photo] {
+            take_staged_import(staged, music.path(), || Ok(false), &mut result);
+        }
+
+        assert_eq!((result.tracks, result.skipped, result.failed), (3, 1, 0));
+        let read = |name: &str| std::fs::read(music.path().join(name)).unwrap();
+        assert_eq!(read("01.mp3"), b"first");
+        assert_eq!(read("01 (2).mp3"), b"second");
+        assert_eq!(read("01 (3).mp3"), b"legacy");
+        assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_part_is_removed_only_when_no_copy_runs_after_it_was_listed() {
+        let staging = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let part = stage(staging.path(), "id.part", "01.mp3", b"half");
+
+        // The share started after the scan's own check said nothing runs.
+        let mut result = ImportResult::default();
+        take_staged_import(&part, music.path(), || Ok(true), &mut result);
+        assert!(part.join("01.mp3").exists());
+        assert!(result.in_flight, "the frontend must look again");
+
+        take_staged_import(&part, music.path(), || Ok(false), &mut result);
+        assert!(part.exists(), "a copy was running during this scan");
+
+        let mut result = ImportResult::default();
+        take_staged_import(&part, music.path(), || Err("jni".into()), &mut result);
+        assert!(part.exists());
+
+        let legacy = staging.path().join("02.mp3.part");
+        std::fs::write(&legacy, b"half").unwrap();
+        for abandoned in [&part, &legacy] {
+            take_staged_import(abandoned, music.path(), || Ok(false), &mut result);
+            assert!(!abandoned.exists());
+        }
+        assert_eq!((result.tracks, result.skipped, result.failed), (0, 0, 0));
+        assert!(!result.in_flight);
+    }
 
     #[test]
     fn classify_import_skips_an_unsupported_extension() {
@@ -4189,7 +4305,12 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
         let _saving = SAVE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut flags = store::load_flags(data_dir);
+        // Read both stores before changing either, so an unreadable one
+        // leaves the other as it was.
+        let mut flags =
+            store::try_load_flags(data_dir).map_err(|e| format!("cannot read flags: {e}"))?;
+        let mut dismissed = store::try_load_dismissed(data_dir)
+            .map_err(|e| format!("cannot read dismissed: {e}"))?;
         let entry = flags.entry(key.clone()).or_insert(store::TransitionFlag {
             count: 0,
             last_flagged_ms: 0,
@@ -4198,7 +4319,6 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
         entry.last_flagged_ms = now_ms();
         let count = entry.count;
         store::save_flags(data_dir, &flags).map_err(|e| format!("cannot persist flags: {e}"))?;
-        let mut dismissed = store::load_dismissed(data_dir);
         dismissed.remove(&store::dismiss_key(&from_hash, "outgoing"));
         dismissed.remove(&store::dismiss_key(&to_hash, "incoming"));
         store::save_dismissed(data_dir, &dismissed)
@@ -4236,8 +4356,9 @@ fn list_flagged_tracks(app: tauri::AppHandle) -> Result<Vec<store::FlaggedTrackR
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         (
-            store::load_flags(&data_dir),
-            store::load_dismissed(&data_dir),
+            store::try_load_flags(&data_dir).map_err(|e| format!("cannot read flags: {e}"))?,
+            store::try_load_dismissed(&data_dir)
+                .map_err(|e| format!("cannot read dismissed: {e}"))?,
         )
     };
 
@@ -4297,7 +4418,8 @@ fn dismiss_flags(app: tauri::AppHandle, track_hash: String, role: String) -> Res
     let _saving = SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut dismissed = store::load_dismissed(&data_dir);
+    let mut dismissed =
+        store::try_load_dismissed(&data_dir).map_err(|e| format!("cannot read dismissed: {e}"))?;
     let key = store::dismiss_key(&track_hash, &role);
     if !dismissed.insert(key.clone()) {
         return Ok(0);
@@ -4325,7 +4447,8 @@ fn undo_last_dismiss(app: tauri::AppHandle) -> Result<(), String> {
         slot.clone().ok_or_else(|| "nothing to undo".to_string())?
     };
 
-    let mut dismissed = store::load_dismissed(&data_dir);
+    let mut dismissed =
+        store::try_load_dismissed(&data_dir).map_err(|e| format!("cannot read dismissed: {e}"))?;
     dismissed.remove(&key);
     store::save_dismissed(&data_dir, &dismissed)
         .map_err(|e| format!("cannot persist dismissed: {e}"))?;
@@ -4350,7 +4473,8 @@ fn undo_last_flag(app: tauri::AppHandle) -> Result<(), String> {
         slot.clone().ok_or_else(|| "nothing to undo".to_string())?
     };
 
-    let mut flags = store::load_flags(&data_dir);
+    let mut flags =
+        store::try_load_flags(&data_dir).map_err(|e| format!("cannot read flags: {e}"))?;
     match flags.get(&key).map(|e| e.count) {
         Some(0 | 1) => {
             flags.remove(&key);
@@ -6258,7 +6382,7 @@ mod cache_state_tests {
 
         assert!(store::load_labels(&data.0).is_empty());
         assert!(!store::load_history(&data.0).is_empty());
-        assert_eq!(store::load_play_log(&data.0).len(), 1);
+        assert_eq!(store::try_load_play_log(&data.0).unwrap().len(), 1);
     }
 
     #[test]
@@ -6336,7 +6460,7 @@ mod cache_state_tests {
 
         clear_play_log_impl(&data.0).unwrap();
 
-        assert!(store::load_play_log(&data.0).is_empty());
+        assert!(store::try_load_play_log(&data.0).unwrap().is_empty());
         assert!(!store::load_labels(&data.0).is_empty());
         assert!(!store::load_history(&data.0).is_empty());
     }
@@ -6398,7 +6522,7 @@ mod cache_state_tests {
             Some("2026-01-02T00:00:00Z")
         );
         assert!(store::load_history(&data.0).is_empty());
-        assert_eq!(store::load_play_log(&data.0).len(), 1);
+        assert_eq!(store::try_load_play_log(&data.0).unwrap().len(), 1);
 
         let settings = store::Settings {
             arrivals_baseline_done: true,
@@ -6507,7 +6631,18 @@ mod cache_state_tests {
             Some("2026-01-02T00:00:00Z")
         );
 
-        assert_eq!(store::load_play_log(&data.0).len(), 1);
+        assert_eq!(store::try_load_play_log(&data.0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clearing_play_counts_refuses_an_unreadable_history() {
+        let data = TempDir::new("play-counts-unreadable-history");
+        let path = data.0.join("history.json");
+        std::fs::write(&path, b"{broken").unwrap();
+        assert!(clear_play_counts_impl(&data.0).is_err());
+        assert!(clear_track_play_count_impl(&data.0, "hash-a").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
+        assert_eq!(std::fs::read_dir(&data.0).unwrap().count(), 1);
     }
 
     #[test]
@@ -6544,7 +6679,7 @@ mod cache_state_tests {
 
         remove_play_log_entry_impl(&data.0, 100).unwrap();
 
-        let log = store::load_play_log(&data.0);
+        let log = store::try_load_play_log(&data.0).unwrap();
         assert_eq!(log.len(), 1);
         assert_eq!(log[0].at_ms, 200);
 
@@ -8381,7 +8516,8 @@ fn clear_play_counts_with_index_save(
     save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
     revision: &AtomicU64,
 ) -> Result<(), String> {
-    let history = store::load_history(data_dir);
+    let history =
+        store::try_load_history(data_dir).map_err(|e| format!("cannot read history: {e}"))?;
     let mut index = store::load_hash_index(data_dir).index;
     if store::fold_played_arrivals(&mut index, &history) {
         save_index(data_dir, &index).map_err(|e| format!("cannot save hash-index: {e}"))?;
@@ -8439,7 +8575,8 @@ fn clear_track_play_count_with_index_save(
     save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
     revision: &AtomicU64,
 ) -> Result<(), String> {
-    let mut history = store::load_history(data_dir);
+    let mut history =
+        store::try_load_history(data_dir).map_err(|e| format!("cannot read history: {e}"))?;
     if history.remove(hash).is_some() {
         let mut index = store::load_hash_index(data_dir).index;
         if store::fold_played_arrival_for_hash(&mut index, hash) {
@@ -8461,8 +8598,8 @@ fn list_play_history(app: tauri::AppHandle, limit: usize) -> Result<store::PlayH
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         (
-            store::load_play_log(data_dir),
-            store::load_history(data_dir),
+            store::try_load_play_log(data_dir).map_err(|e| format!("cannot read play log: {e}"))?,
+            store::try_load_history(data_dir).map_err(|e| format!("cannot read history: {e}"))?,
             store::load_hash_index(data_dir).index,
         )
     };

@@ -9,6 +9,7 @@ import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -24,9 +25,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * destination outside the cache.
  *
  * The staging directory's contents are the only state this object keeps —
- * there is deliberately no separate in-process queue of what was staged. A
- * file only ever exists there as `<name>.part` while a copy thread is still
- * writing it, or as `<name>` once that copy finished (see [onIntent]); Rust
+ * there is deliberately no separate in-process queue of what was staged. Each
+ * shared file gets a directory of its own, named by a random ID and holding
+ * that one file under its display name: `<id>.part/<name>` while a copy thread
+ * is still writing it, `<id>/<name>` once that copy finished (see [onIntent]).
+ * The ID keeps two files with the same display name apart, and is never reused,
+ * which is what lets Rust tell an abandoned `.part` from a live one. Rust
  * reads the directory itself rather than trusting a queue that would not
  * survive the process dying between the copy finishing and Rust's next call.
  */
@@ -109,26 +113,26 @@ object Import {
                 val importDir = File(appContext.cacheDir, "funkot-import").apply { mkdirs() }
                 uris.forEachIndexed { index, uri ->
                     val name = displayNameFor(appContext, uri, index + 1)
-                    var partFile: File? = null
+                    val id = UUID.randomUUID().toString()
+                    val partDir = File(importDir, "$id.part")
                     try {
-                        partFile = reservePartFile(importDir, name)
+                        if (!partDir.mkdir()) {
+                            throw IOException("mkdir failed for ${partDir.absolutePath}")
+                        }
                         val input = appContext.contentResolver.openInputStream(uri)
                             ?: throw IOException("openInputStream returned null for $uri")
                         input.use { source ->
                             // ponytail: cacheDir 経由の二重コピー。大量投入で遅ければ Kotlin 側で直接 music_dir へ
-                            FileOutputStream(partFile).use { out -> source.copyTo(out) }
+                            FileOutputStream(File(partDir, name)).use { out -> source.copyTo(out) }
                         }
-                        val finalFile = File(importDir, partFile.name.removeSuffix(".part"))
-                        if (!partFile.renameTo(finalFile)) {
-                            throw IOException("renameTo failed for ${partFile.absolutePath}")
+                        if (!partDir.renameTo(File(importDir, id))) {
+                            throw IOException("renameTo failed for ${partDir.absolutePath}")
                         }
                     } catch (e: Exception) {
                         // Copy (or the final rename) failed partway through:
                         // drop the partial file and move on to the next uri
-                        // rather than losing the whole share. partFile can
-                        // still be null here if reservePartFile itself threw
-                        // (e.g. storage exhaustion) before creating anything.
-                        partFile?.delete()
+                        // rather than losing the whole share.
+                        partDir.deleteRecursively()
                         failed.incrementAndGet()
                         Log.w("funkot", "import failed for $uri: ${e.message}")
                     }
@@ -150,10 +154,11 @@ object Import {
 
     /**
      * Whether an [onIntent] copy is still running. Rust reads this *before*
-     * walking the staging directory (never after — see `take_pending_import`
-     * in `lib.rs` for why that order matters), so it can tell the frontend
-     * to look again shortly instead of treating "nothing finished yet" as
-     * "nothing was ever shared".
+     * walking the staging directory (never only after — see
+     * `take_pending_import` in `lib.rs` for why that order matters), so it can
+     * tell the frontend to look again shortly instead of treating "nothing
+     * finished yet" as "nothing was ever shared". Rust asks again before it
+     * deletes a `.part`, because a share can start during that walk.
      */
     @JvmStatic
     fun hasInFlight(): Boolean = inFlight.get() > 0
@@ -172,7 +177,7 @@ object Import {
      * `OpenableColumns.DISPLAY_NAME`, falling back to the basename of
      * [Uri.getLastPathSegment], then `import-<fallbackIndex>` — always run
      * through [sanitizeFileName] so a hostile display name (`/`, `..`) can
-     * never place the staged file outside `importDir`.
+     * never place the staged file outside its own directory.
      */
     private fun displayNameFor(context: Context, uri: Uri, fallbackIndex: Int): String {
         val queried = try {
@@ -202,32 +207,5 @@ object Import {
     private fun sanitizeFileName(raw: String): String {
         val name = File(raw.replace('\\', '/')).name.trim()
         return if (name.isEmpty() || name == "." || name == "..") "" else name
-    }
-
-    /**
-     * Atomically reserves `<name>.part` (or `<name> (2).part`,
-     * `<name> (3).part`, … the first free one) under `dir` and returns it
-     * already created, empty, ready to write into.
-     *
-     * Uses [File.createNewFile] (`O_EXCL` under the hood) in a loop rather
-     * than picking a free name with [File.exists] and then opening it:
-     * [displayNameFor] and the eventual `openInputStream` (which can block
-     * for seconds against a slow content provider, e.g. a cloud backend) are
-     * far enough apart in time that two closely-timed shares with the same
-     * display name could otherwise both pick the same "free" name and
-     * interleave writes into one file.
-     */
-    private fun reservePartFile(dir: File, name: String): File {
-        val dot = name.lastIndexOf('.')
-        val stem = if (dot > 0) name.substring(0, dot) else name
-        val ext = if (dot > 0) name.substring(dot) else ""
-        var candidateName = name
-        var n = 2
-        while (true) {
-            val part = File(dir, "$candidateName.part")
-            if (part.createNewFile()) return part
-            candidateName = "$stem ($n)$ext"
-            n++
-        }
     }
 }

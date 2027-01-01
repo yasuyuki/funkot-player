@@ -315,9 +315,9 @@ pub fn effective_is_funkot(analysis_is_funkot: bool, override_funkot: Option<boo
 
 pub type Overrides = BTreeMap<String, BarOverride>;
 
-// Only an absent file means a new map. Retain the exact input for export
-// and for restoring a user edit if its second write fails.
-fn read_map<T: serde::de::DeserializeOwned + Default>(
+/// Only an absent file means a new map. Retain the exact input for export
+/// and for restoring a user edit if its second write fails.
+pub fn read_map<T: serde::de::DeserializeOwned + Default>(
     dir: &Path,
     name: &str,
 ) -> io::Result<(T, Option<Vec<u8>>)> {
@@ -331,7 +331,8 @@ fn read_map<T: serde::de::DeserializeOwned + Default>(
     Ok((map, Some(bytes)))
 }
 
-fn browse<T: Default>(result: io::Result<T>) -> T {
+/// For views that stay usable without the store. Never save what this returns.
+pub fn browse<T: Default>(result: io::Result<T>) -> T {
     result.unwrap_or_else(|error| {
         log::warn!("read-only store: {error}");
         T::default()
@@ -346,9 +347,9 @@ pub fn load_overrides(dir: &Path) -> Overrides {
     browse(try_load_overrides(dir))
 }
 
-// The host serializes edits under SAVE_LOCK. Validate even direct saves
-// (including clears), independently of any degraded browsing snapshot.
-fn save_map_then<T: serde::Serialize + serde::de::DeserializeOwned + Default>(
+/// The host serializes edits under SAVE_LOCK. Validate even direct saves
+/// (including clears), independently of any degraded browsing snapshot.
+pub fn save_map_then<T: serde::Serialize + serde::de::DeserializeOwned + Default>(
     dir: &Path,
     name: &str,
     map: &T,

@@ -626,9 +626,10 @@ cannot be checked mechanically:
   screen. Both use framework APIs, so neither costs a dependency.
 - The Tauri CLI must be a **project-local** npm install. A global one makes the
   generated Gradle task run `node tauri` and fail to resolve it.
-- **Share-sheet import keeps no in-process queue.** `Import.kt` stages a file
-  as `<name>.part` and renames it once the copy finishes; the staging
-  directory's own contents are what `take_pending_import` walks. An in-memory
+- **Share-sheet import keeps no in-process queue.** `Import.kt` stages each
+  file as `<id>.part/<name>` and renames the directory to `<id>` once the copy
+  finishes; the staging directory's own contents are what `take_pending_import`
+  walks. The random ID keeps files with the same display name apart. An in-memory
   list of "what was staged" looks simpler and is wrong twice over: it drops a
   file that finishes copying between a status check and the read, and it
   strands one permanently if the process dies before the read — the list does
