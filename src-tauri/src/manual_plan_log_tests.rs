@@ -64,6 +64,7 @@ fn callback_keeps_rendering_while_manual_plan_log_is_written() {
         audition: None,
         stall: StallWatch::new(44_100),
         was_in_transition: false,
+        overflow: Default::default(),
         #[cfg(debug_assertions)]
         ready_after: None,
     }));

@@ -1528,6 +1528,7 @@ fn playback(tracks: &[(usize, PathBuf)], frames: usize) -> crate::Playback {
             audition: None,
             stall: crate::StallWatch::new(48_000),
             was_in_transition: false,
+            overflow: Default::default(),
             #[cfg(debug_assertions)]
             ready_after: None,
         })),
@@ -1586,6 +1587,7 @@ fn geometry_playback(tracks: &[(usize, PathBuf)]) -> crate::Playback {
             audition: None,
             stall: crate::StallWatch::new(SAMPLE_RATE),
             was_in_transition: false,
+            overflow: Default::default(),
             #[cfg(debug_assertions)]
             ready_after: None,
         })),
@@ -3518,6 +3520,7 @@ fn waking_finite_tail_keeps_a_current_restore_that_has_not_started_yet() {
             audition: None,
             stall: crate::StallWatch::new(48_000),
             was_in_transition: false,
+            overflow: Default::default(),
             #[cfg(debug_assertions)]
             ready_after: None,
         })),

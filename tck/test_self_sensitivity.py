@@ -44,13 +44,10 @@ CONTROL_FAULTS = {
     "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
     "control.lock_miss": ("miss_not_counted", "miss_audible"),
     "control.overflow": ("drop_not_counted",),
-}
-# The tests of known defects must fail in the way that the ledger allows.
-DEFECT_FAULTS = {
-    "control.audition_interruption": "audition_ignores_call",
-    "control.noisy_interruption": "noisy_keeps_owed",
-    "control.dormant_error": "dormant_error_waits",
-    "control.overflow_state": "overflow_stale",
+    "control.audition_interruption": ("audition_ignores_call",),
+    "control.noisy_interruption": ("noisy_keeps_owed",),
+    "control.dormant_error": ("dormant_error_waits",),
+    "control.overflow_state": ("overflow_stale",),
 }
 
 
@@ -63,7 +60,7 @@ class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
         # The control tests have their own checks below, so the other checks need not repeat them.
         others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys() | DEFECT_FAULTS.keys()]
+                  if case.test_id not in CONTROL_FAULTS.keys()]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -157,17 +154,11 @@ class SelfSensitivityTest(unittest.TestCase):
                     accepted, outcome, detail = self.run_case(test_id, fault)
                     self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
 
-    def test_known_control_defects_match_the_ledger(self):
-        for test_id, fault in DEFECT_FAULTS.items():
-            with self.subTest(test_id=test_id):
-                self.assertEqual(self.run_case(test_id, fault, ENTRY)[:2], (True, "XFAIL"))
-                self.assertEqual(self.run_case(test_id, "none", ENTRY)[:2], (False, "XPASS"))
-
     def test_every_control_test_and_fault_is_covered(self):
         tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("control.")}
-        self.assertEqual(tests - {"control.trace"}, CONTROL_FAULTS.keys() | DEFECT_FAULTS.keys())
+        self.assertEqual(tests - {"control.trace"}, CONTROL_FAULTS.keys())
         used = {fault for faults in CONTROL_FAULTS.values() for fault in faults}
-        self.assertEqual(FAULTS.keys(), used | set(DEFECT_FAULTS.values()))
+        self.assertEqual(FAULTS.keys(), used)
 
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
@@ -191,12 +182,12 @@ class SelfSensitivityTest(unittest.TestCase):
     def test_simulation_rejects_broken_players(self):
         found = {
             ("playback", 1): ("next_twice", "stale_prepared"),
-            ("playback", 8): ("main_not_frozen", "next_resumes", "switch_on_failure",
-                              "switch_unsaved", "sleep_shown"),
+            ("playback", 8): ("next_resumes", "switch_on_failure", "switch_unsaved"),
             ("playback", 11): ("miss_not_counted", "miss_audible"),
             ("playback", 26): ("sleep_before_fade",),
             ("playback", 37): ("open_failure_hidden",),
-            ("audition", 4): ("resume_keeps_pause",),
+            ("audition", 4): ("resume_keeps_pause", "main_not_frozen"),
+            ("stream_sleep", 113): ("sleep_shown",),
         }
         self.assertLessEqual(found.keys(), set(dst.fixed_seeds()))
         for (profile, seed), faults in found.items():

@@ -2,8 +2,7 @@
 //! reports a crash, after killing and reaping the owner of the state.
 use funkot_player_core::{
     control_core::{
-        ControlCore, Intent, ManualNextPress, NextPlayback, PauseRequest, Phase, PlaybackChange,
-        Snapshot,
+        ControlCore, ManualNextPress, NextPlayback, PauseRequest, Phase, PlaybackChange, Snapshot,
     },
     playback_diagnostics::PlaybackDiagnostics,
     ports::{
@@ -22,7 +21,7 @@ use funkot_player_core::{
             transport::{Action, Origin, Outcome, Transport},
         },
     },
-    render_step::{record_event, try_render, RenderStep},
+    render_step::{try_render, Overflow, RenderStep},
     wire::{Command, ControlRequest, EngineEvent, Fault},
 };
 use serde_json::{json, Value};
@@ -235,7 +234,7 @@ impl Transport for Player<'_> {
                 });
             }
             Audition | AuditionAgain => {
-                let _lock = self.core.try_audition_lock()?;
+                let transport = self.core.try_audition_lock()?;
                 if matches!(action, AuditionAgain) && !self.has_pair {
                     return Err("no audition pair".into());
                 }
@@ -246,6 +245,7 @@ impl Transport for Player<'_> {
                     return Err("not playing".into());
                 }
                 self.core.prepare_audition(
+                    transport,
                     &self.paused,
                     || {
                         self.device
@@ -373,8 +373,9 @@ impl Player<'_> {
         // Drain between steps. Capacity zero forces the same try_send failure
         // as a full native queue, including events from the audition engine.
         let (tx, rx) = mpsc::sync_channel(usize::from(!self.device.overflow));
-        record_event(&tx, &self.core.events_dropped, change);
-        if let Ok(change) = rx.try_recv() {
+        let mut overflow = Overflow::<_, 1>::default();
+        overflow.record(&tx, &self.core.events_dropped, change, |_| Some(0));
+        for change in rx.try_iter().chain(overflow.drain()) {
             if self
                 .core
                 .apply_event(audition, change)
@@ -424,7 +425,7 @@ impl Player<'_> {
         }
         Ok(())
     }
-    fn advance_watchdog(&mut self) -> Result<(), String> {
+    fn advance_watchdog(&mut self) {
         if self.stream.is_none() {
             return self.watchdog();
         }
@@ -433,7 +434,7 @@ impl Player<'_> {
                 .stream
                 .as_ref()
                 .is_some_and(|s| s.state() == OutputStreamState::SuspendedPaused);
-            self.watchdog()?;
+            self.watchdog();
             if self.stream.is_none() {
                 break;
             }
@@ -447,9 +448,8 @@ impl Player<'_> {
             };
             self.next_watch = next;
         }
-        Ok(())
     }
-    fn watchdog(&mut self) -> Result<(), String> {
+    fn watchdog(&mut self) {
         if self.stream.as_ref().is_some_and(|s| {
             funkot_player_core::control_core::output_lost(
                 s.state(),
@@ -460,30 +460,22 @@ impl Player<'_> {
         }) {
             self.stream.take();
             self.core.stream_error_seen.clear();
-            self.core.set_phase(Phase::Disconnected);
-            self.clock.schedule(
+        } else if !self.clock.due(RETRY) {
+            return;
+        }
+        match self.core.reopen(|| Stream::open(self.device.open_failed)) {
+            Ok(s) => {
+                self.watch = funkot_player_core::control_core::CallbackWatch::new(
+                    self.core.callback_ticks.load(Ordering::Relaxed),
+                );
+                self.stream = Some(s);
+                self.next_watch = self.clock.now.saturating_add(1000);
+            }
+            Err(_) => self.clock.schedule(
                 RETRY,
                 self.clock.monotonic() + funkot_player_core::control_core::REOPEN_COOLDOWN,
-            );
-        } else if self.clock.due(RETRY) {
-            match self.core.reopen(|| Stream::open(self.device.open_failed)) {
-                Ok(s) => {
-                    self.watch = funkot_player_core::control_core::CallbackWatch::new(
-                        self.core.callback_ticks.load(Ordering::Relaxed),
-                    );
-                    self.stream = Some(s);
-                    self.next_watch = self.clock.now.saturating_add(1000);
-                }
-                Err(e) => {
-                    self.clock.schedule(
-                        RETRY,
-                        self.clock.monotonic() + funkot_player_core::control_core::REOPEN_COOLDOWN,
-                    );
-                    return Err(e);
-                }
-            }
+            ),
         }
-        Ok(())
     }
     fn pull(&mut self, frames: u32) -> Result<(), String> {
         if self
@@ -580,23 +572,29 @@ impl Player<'_> {
                 s.pause()?;
                 self.next_watch = self.clock.now.saturating_add(60000);
                 self.core.output_state(s.state());
+                if self.core.dormant_error() {
+                    self.watchdog();
+                }
             }
-            Command::AudioError { error } => self.core.stream_error_seen.report(error),
+            Command::AudioError { error } => {
+                self.core.report_stream_error(error);
+                if self.core.dormant_error() {
+                    self.watchdog();
+                }
+            }
             Command::Advance { ms } => {
                 self.clock.now = self.clock.now.checked_add(ms).ok_or("clock overflow")?;
-                self.advance_watchdog()?;
+                self.advance_watchdog();
             }
             Command::MediaSession { event } => {
-                self.core.focus(event);
-                if self.audition.is_none() {
-                    let paused = self.core.snapshot().intent != Intent::Playing;
-                    if self.paused.swap(paused, Ordering::Release) != paused {
-                        self.core.fade.invalidate();
-                        if !paused {
-                            self.wake()?
-                        }
-                        self.persist();
+                if self
+                    .core
+                    .focus(event, &self.paused, || self.audition = None)
+                {
+                    if !self.paused() {
+                        self.wake()?;
                     }
+                    self.persist();
                 }
             }
             Command::Fault { port, enabled } => match port {
@@ -632,7 +630,7 @@ impl Player<'_> {
         self.device.publish(state);
         let running = self.stream.is_some() && !self.paused();
         self.device.foreground(running);
-        if running {
+        if running || state.resume_owed {
             self.device.request_focus()
         } else {
             self.device.abandon_focus()

@@ -331,6 +331,8 @@ class FakePlayer:
         if self.stream is None:
             raise Refused("no stream")
         self.stream, self.output = "asleep", "suspended_paused"
+        if self.error and self.fault != "dormant_error_waits":
+            self._reopen()
 
     def _audio_error(self, error):
         if error in HARMLESS_ERRORS or self.stream is None:

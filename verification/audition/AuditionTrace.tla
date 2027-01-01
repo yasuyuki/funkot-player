@@ -14,6 +14,7 @@ Enter ==
   \/ E.op \in Presses /\ ~Refused /\ PressPause
 Continue ==
   \/ \E r \in Req :
+       \/ BeginDecode(r) \/ EndDecode(r)
        \/ Refused /\ PrepareFails(r)
        \/ ~Refused /\ RaiseAuditioning(r)
        \/ SwapInAudition(r) \/ UnmuteAudition(r) \/ EndPreparing(r)
@@ -29,7 +30,7 @@ Observed ==
 
 TraceNext ==
   \/ Enters(Enter) \/ Continues(Continue)
-  \/ Completes(Refused \/ ~(Listening \/ Toggling \/ Returning), ~LockHeld /\ Observed)
+  \/ Completes(Refused \/ ~(Listening \/ Toggling \/ Returning), ~CommandBusy /\ Observed)
      /\ UNCHANGED vars
 TraceSpec == Init /\ TraceInit /\ [][TraceNext]_allVars
 =============================================================================

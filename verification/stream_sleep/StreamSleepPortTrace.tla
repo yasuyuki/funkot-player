@@ -18,7 +18,10 @@ Enter ==
   \/ Failing /\ DormantError
   \/ E.op = "fault" /\ E.port = "open" /\ DeviceChanges(~E.enabled)
   \/ E.op = "advance" /\ (GivesUpStream \/ Reopening)
-Continue == (Failing \/ E.op = "advance") /\ Reopening
+\* An unrecovered error can precede the sleep that makes it actionable.
+ErrorAtSleep == E.op = "audio_sleep" /\ ~Refused /\ E.pendingError
+Continue == \/ (Failing \/ E.op = "advance" \/ ErrorAtSleep) /\ Reopening
+            \/ ErrorAtSleep /\ DormantError
 
 \* The player refuses only what the model cannot do either.
 RefusalFits ==
@@ -28,6 +31,7 @@ RefusalFits ==
 Observed ==
   Alive =>
     /\ paused = Paused /\ RefusalFits
+    /\ (ErrorAtSleep => stream # "asleep")
     /\ IF stream = "asleep" THEN E.output = "suspended_paused"
        ELSE E.output = IF out = "ok" THEN "running" ELSE out
 

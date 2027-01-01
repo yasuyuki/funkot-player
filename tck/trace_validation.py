@@ -139,11 +139,6 @@ MODELS = {
             ("audition_ignores_call", "removal_during_audition"),
             ("noisy_keeps_owed", "removal_during_call"),
         ),
-        defects=(
-            ("control.audition_interruption", "call_during_audition"),
-            ("control.audition_interruption", "removal_during_audition"),
-            ("control.noisy_interruption", "removal_during_call"),
-        ),
     ),
     "StreamSleepPort": Model(
         "stream_sleep", frozenset(_MAIN | {"audio_sleep", "audio_error"}),
@@ -154,6 +149,7 @@ MODELS = {
                 START, pull(), PAUSE, SLEEP, pull(), SLEEP, pull(), advance(60000), PLAY, pull(),
             ),
             "loss": (START, pull(), *LOSE, advance(4000), *REGAIN, PAUSE, pull(), SLEEP),
+            "error_at_sleep": (START, pull(), PAUSE, pull(), audio_error("other"), SLEEP),
             "dormant_error": (START, pull(), PAUSE, pull(), SLEEP, audio_error("other")),
             "dormant_error_no_device": (
                 START, pull(), PAUSE, pull(), SLEEP, fault("open"),
@@ -162,12 +158,9 @@ MODELS = {
         },
         faults=(
             ("sleep_before_fade", "sleeps"),
+            ("dormant_error_waits", "error_at_sleep"),
             ("dormant_error_waits", "dormant_error"),
             ("dormant_error_waits", "dormant_error_no_device"),
-        ),
-        defects=(
-            ("control.dormant_error", "dormant_error"),
-            ("control.dormant_error", "dormant_error_no_device"),
         ),
     ),
     "SourceSwitch": Model(
@@ -224,6 +217,7 @@ def convert(model, events):
     if not events:
         raise Unusable("the trace is empty")
     records, before = [], {}
+    pending_error = None
     for number, event in enumerate(events, 1):
         data = event["data"]
         command, snapshot = data.get("command"), data.get("snapshot")
@@ -235,7 +229,13 @@ def convert(model, events):
         if operation not in MODELS[model].vocabulary | NEUTRAL:
             raise Unusable(f"{model} does not describe {operation}, event {number}")
         main = [snapshot["main_frames"], snapshot["main_polls"], snapshot["index"]]
+        if operation == "audio_error" and command["error"] in ("other", "stream_invalidated"):
+            if pending_error != "stream_invalidated":
+                pending_error = command["error"]
+        elif operation == "audio_pull" and event["ev"] == "accepted" and pending_error == "other":
+            pending_error = None
         records.append({
+            "pendingError": pending_error is not None,
             "op": operation, "outcome": event["ev"],
             "error": command.get("error", ""), "port": command.get("port", ""),
             "enabled": command.get("enabled", False),
@@ -246,6 +246,8 @@ def convert(model, events):
                 "phase", "intent", "output", "audition", "finished", "index", "pending",
                 "in_flight", "source", "current_source")},
         })
+        if snapshot["output"] in ("lost", "reopening") or snapshot["phase"] == "idle":
+            pending_error = None
         before = {"misses": snapshot["render_lock_misses"], "main": main}
     return records
 

@@ -45,11 +45,21 @@
       "QUERY": 2,
       "FLAG": 3,
       "PLAY": 4,
-      "PAUSE": 5
+      "PAUSE": 5,
+      "INTERRUPTION_BEGAN": 6,
+      "INTERRUPTION_ENDED": 7,
+      "FOCUS_LOST_PERMANENTLY": 8,
+      "OUTPUT_BECAME_NOISY": 9,
+      "OBSERVATION_STARTED": 10,
+      "OBSERVATION_DELAYED": 11,
+      "OBSERVATION_FAILED": 12,
+      "OBSERVATION_LOST": 13
     },
     "phaseBits": {
       "pausedBit": 0,
       "phaseShift": 1,
+      "phaseMask": 7,
+      "observeBit": 4,
       "phases": {
         "Idle": 0,
         "Starting": 1,
