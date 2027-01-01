@@ -932,19 +932,66 @@ struct FolderLabelUndo {
 static LAST_FOLDER_LABEL_UNDO: Mutex<Option<Vec<FolderLabelUndo>>> = Mutex::new(None);
 
 fn persist_session() {
-    let Some(dir) = runtime().data_dir.get() else {
-        log::warn!("persist_session: data directory not resolved yet");
+    save_live_session(
+        control(),
+        runtime().data_dir.get().map(PathBuf::as_path),
+        false,
+    );
+}
+
+fn save_live_session(core: &ControlCore, dir: Option<&Path>, retry_only: bool) {
+    let _saving = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if retry_only && !core.progress_save().retry_pending {
         return;
+    }
+    let outcome = if let Some(dir) = dir {
+        let session = core
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        store::persist_session(dir, &session)
+    } else {
+        store::ProgressSave {
+            failure: Some("session data directory not resolved yet".into()),
+            retry_pending: true,
+        }
     };
-    let _saving = SAVE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let session = control()
-        .session
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    store::persist_session(dir, &session);
+    core.record_progress_save(outcome);
+}
+
+fn retry_session_save(core: &ControlCore, dir: &Path) {
+    // Avoid contending with edits on healthy ticks. Check again under
+    // SAVE_LOCK in case another save has already caught up.
+    if core.progress_save().retry_pending {
+        save_live_session(core, Some(dir), true);
+    }
+}
+
+#[test]
+fn session_retry_saves_latest_live_progress_and_stops_after_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = ControlCore::new();
+    let path = dir.path();
+    let store = playback_state::PlaybackStore::open(path);
+    let mut initial = store::Session::new();
+    initial.paused = true;
+    store::save_session(path, &initial).unwrap();
+    let snapshot = store.snapshot().unwrap();
+    playback_state::set_fail_persist_stage(3);
+    save_live_session(&core, Some(path), false);
+    assert!(core.progress_save().failure.is_some());
+    assert!(core.progress_save().retry_pending);
+    assert!(!core.session.lock().unwrap().paused);
+    assert_eq!(store.snapshot().unwrap(), snapshot);
+    core.session.lock().unwrap().paused = true;
+    retry_session_save(&core, path);
+    assert!(core.progress_save().failure.is_none());
+    let saved = store.snapshot().unwrap();
+    assert!(saved.session.paused);
+    assert!(saved.revision > snapshot.revision);
+    retry_session_save(&core, path);
+    assert_eq!(store.snapshot().unwrap().revision, saved.revision);
 }
 
 /// Where the audio thread reports back to the UI. `cpal::Stream` is not `Send`
@@ -3113,6 +3160,7 @@ fn audio_thread(
         }
         wake_seq = stream_wake().current();
 
+        retry_session_save(control(), &data_dir);
         if let Some(service) = playlist_service::existing() {
             playlist_service::retry_manual_priority(&service, runtime().playback.get());
         }
@@ -3975,6 +4023,7 @@ struct TransitionInfo {
 #[derive(serde::Serialize, Clone)]
 struct PlayerState {
     phase: &'static str,
+    save_error: Option<String>,
     paused: bool,
     now_playing: Option<String>,
     previous: Option<String>,
@@ -4080,6 +4129,7 @@ impl AppRuntime {
         };
         PlayerState {
             phase: self.core.phase().as_str(),
+            save_error: self.core.progress_save().failure,
             paused: is_paused(),
             now_playing: now_playing.as_deref().map(path_str),
             previous: previous.as_deref().map(path_str),
@@ -5864,8 +5914,8 @@ mod cache_state_tests {
         assert_eq!(store::load_history(&data.0), history);
         let hash = funkot_core::cache::content_hash(&track).unwrap();
         let edited = funkot_core::cache::load(&cache.0, &hash).unwrap();
-        assert_eq!(edited.intro_bars, analysis.intro_bars + 4);
-        assert!(edited.intro_bars_manual);
+        assert_eq!(edited.intro_bars, analysis.intro_bars);
+        assert_eq!(edited.intro_bars_manual, analysis.intro_bars_manual);
         let disk_overrides = store::load_overrides(&data.0);
         let disk_labels = store::load_labels(&data.0);
         let disk_history = store::load_history(&data.0);
@@ -5879,8 +5929,8 @@ mod cache_state_tests {
             Some(&hash),
             None,
         );
-        assert_eq!(row.intro_bars, Some(analysis.intro_bars + 4));
-        assert!(row.intro_manual);
+        assert_eq!(row.intro_bars, Some(analysis.intro_bars));
+        assert_eq!(row.intro_manual, analysis.intro_bars_manual);
     }
 
     #[test]
@@ -5976,6 +6026,21 @@ mod cache_state_tests {
     }
 
     #[test]
+    fn failed_cached_edit_restores_exact_override_bytes() {
+        let cache = TempDir::new("missing-analysis");
+        let data = TempDir::new("rollback-bars");
+        let (track, _) = track_with_analysis(&cache.0);
+        let library = data.0.join(store::LIBRARY_FILE);
+        let original = br#"{ "other": { "intro_bars": 8 } }"#;
+        std::fs::write(&library, original).unwrap();
+        let error = set_bars_impl(&cache.0, &data.0, &track, Some(16), None, true)
+            .err()
+            .unwrap();
+        assert!(error.contains("cannot edit cached bars"));
+        assert_eq!(std::fs::read(library).unwrap(), original);
+    }
+
+    #[test]
     fn set_label_impl_true_writes_labels_and_mirrors_override() {
         let cache = TempDir::new("label-true-cache");
         let data = TempDir::new("label-true-data");
@@ -6062,7 +6127,7 @@ mod cache_state_tests {
     }
 
     #[test]
-    fn set_label_impl_returns_error_when_mirror_replacement_fails_after_clearing_label() {
+    fn set_label_impl_keeps_label_when_mirror_is_unreadable() {
         let cache = TempDir::new("label-mirror-persist-failure-cache");
         let data = TempDir::new("label-mirror-persist-failure-data");
         let (track, analysis) = track_with_analysis(&cache.0);
@@ -6083,8 +6148,8 @@ mod cache_state_tests {
             .err()
             .expect("failed mirror replacement must reject");
 
-        assert!(error.contains("label saved, but playback override could not be saved"));
-        assert!(store::load_labels(&data.0).is_empty());
+        assert!(error.contains("library.json"));
+        assert_eq!(store::load_labels(&data.0), labels);
         assert_store_blocker_intact(&library);
     }
 
@@ -6936,7 +7001,7 @@ mod cache_state_tests {
     }
 
     #[test]
-    fn set_folder_label_impl_returns_error_when_mirror_replacement_fails_after_label_save() {
+    fn set_folder_label_impl_keeps_labels_when_mirror_is_unreadable() {
         let data = TempDir::new("folder-label-mirror-persist-failure-data");
         let music = TempDir::new("folder-label-mirror-persist-failure-music");
         let track = music.0.join("track.wav");
@@ -6955,13 +7020,8 @@ mod cache_state_tests {
 
         let error = set_folder_label_impl(&data.0, &music.0, false).unwrap_err();
 
-        assert!(error.contains("labels saved, but playback override could not be saved"));
-        assert_eq!(
-            store::load_labels(&data.0)
-                .get(&hash)
-                .map(|entry| entry.verdict),
-            Some(false)
-        );
+        assert!(error.contains("library.json"));
+        assert_eq!(store::load_labels(&data.0), labels);
         assert_store_blocker_intact(&library);
     }
 
@@ -7532,8 +7592,15 @@ fn scan_library_under_index_lock(
     });
 
     let (paths, complete) = scan_tracks(music_dir)?;
-    let overrides = store::load_overrides(data_dir);
-    let labels = store::load_labels(data_dir);
+    let mut errors = Vec::new();
+    let overrides = store::try_load_overrides(data_dir).unwrap_or_else(|e| {
+        errors.push(e.to_string());
+        store::Overrides::new()
+    });
+    let labels = store::try_load_labels(data_dir).unwrap_or_else(|e| {
+        errors.push(e.to_string());
+        store::Labels::new()
+    });
     let history = store::load_history(data_dir);
     let loaded_index = store::load_hash_index(data_dir);
     let provenance = loaded_index.provenance;
@@ -7674,7 +7741,8 @@ fn scan_library_under_index_lock(
         });
         tag_service::publish(data_dir, committed);
     }
-    let persistence_error = commit_result.err();
+    errors.extend(commit_result.err());
+    let persistence_error = (!errors.is_empty()).then(|| errors.join("; "));
     if let Some(error) = &persistence_error {
         log::warn!("library persistence: {error}");
     }
@@ -8048,23 +8116,7 @@ fn set_bars_impl(
     let hash = funkot_core::cache::content_hash(track)
         .map_err(|e| format!("cannot hash {}: {e}", track.display()))?;
 
-    let edit = store::BarOverride {
-        intro_bars,
-        outro_structure_bars,
-        funkot: None,
-    };
-    runtime()
-        .media
-        .edit_bars(
-            cache_dir,
-            &hash,
-            edit.intro_bars,
-            edit.outro_structure_bars,
-            mark_manual,
-        )
-        .map_err(|e| format!("cannot edit cached bars: {e}"))?;
-
-    let mut overrides = store::load_overrides(data_dir);
+    let mut overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
     if mark_manual {
         let entry = overrides.entry(hash.clone()).or_default();
         if let Some(n) = intro_bars {
@@ -8087,8 +8139,20 @@ fn set_bars_impl(
             overrides.remove(&hash);
         }
     }
-    store::save_overrides(data_dir, &overrides)
-        .map_err(|e| format!("cannot persist manual bars: {e}"))?;
+    store::save_overrides_then(data_dir, &overrides, || {
+        runtime()
+            .media
+            .edit_bars(
+                cache_dir,
+                &hash,
+                intro_bars,
+                outro_structure_bars,
+                mark_manual,
+            )
+            .map(|_| ())
+            .map_err(|e| std::io::Error::other(format!("cannot edit cached bars: {e}")))
+    })
+    .map_err(|e| format!("cannot persist manual bars: {e}"))?;
 
     let labels = store::load_labels(data_dir);
     let history = store::load_history(data_dir);
@@ -8118,6 +8182,13 @@ fn set_label(
     set_label_impl(&cache_dir, &data_dir, Path::new(&path), verdict)
 }
 
+fn load_label_edit(data_dir: &Path) -> Result<(store::Labels, store::Overrides), String> {
+    let labels =
+        store::try_load_labels(data_dir).map_err(|e| format!("cannot persist labels: {e}"))?;
+    let overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
+    Ok((labels, overrides))
+}
+
 fn set_label_impl(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
@@ -8127,7 +8198,7 @@ fn set_label_impl(
     let hash = store_cache::content_hash(data_dir, track)
         .map_err(|e| format!("cannot hash {}: {e}", track.display()))?;
 
-    let mut labels = store::load_labels(data_dir);
+    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
     match verdict {
         Some(v) => {
             labels.insert(
@@ -8142,9 +8213,7 @@ fn set_label_impl(
             labels.remove(&hash);
         }
     }
-    store::save_labels(data_dir, &labels).map_err(|e| format!("cannot persist labels: {e}"))?;
 
-    let mut overrides = store::load_overrides(data_dir);
     match verdict {
         Some(v) => {
             overrides.entry(hash.clone()).or_default().funkot = Some(v);
@@ -8161,8 +8230,8 @@ fn set_label_impl(
             }
         }
     }
-    store::save_overrides(data_dir, &overrides)
-        .map_err(|e| format!("label saved, but playback override could not be saved: {e}"))?;
+    store::save_labels_and_overrides(data_dir, &labels, &overrides)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
 
     let history = store::load_history(data_dir);
     Ok(track_row(
@@ -8197,8 +8266,7 @@ fn set_folder_label_impl(
 ) -> Result<(usize, Vec<FolderLabelUndo>), String> {
     let (paths, _complete) = scan_tracks(dir)?;
     let mut index = store::load_hash_index(data_dir).index;
-    let mut labels = store::load_labels(data_dir);
-    let mut overrides = store::load_overrides(data_dir);
+    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
     let labeled_at_ms = now_ms();
     let mut count = 0usize;
     let mut undo: Vec<FolderLabelUndo> = Vec::new();
@@ -8226,9 +8294,8 @@ fn set_folder_label_impl(
         count += 1;
     }
 
-    store::save_labels(data_dir, &labels).map_err(|e| format!("cannot persist labels: {e}"))?;
-    store::save_overrides(data_dir, &overrides)
-        .map_err(|e| format!("labels saved, but playback override could not be saved: {e}"))?;
+    store::save_labels_and_overrides(data_dir, &labels, &overrides)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
     Ok((count, undo))
 }
 
@@ -8258,8 +8325,7 @@ fn undo_folder_label_impl(
     data_dir: &std::path::Path,
     entries: &[FolderLabelUndo],
 ) -> Result<usize, String> {
-    let mut labels = store::load_labels(data_dir);
-    let mut overrides = store::load_overrides(data_dir);
+    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
 
     for entry in entries {
         match &entry.label {
@@ -8285,9 +8351,8 @@ fn undo_folder_label_impl(
         }
     }
 
-    store::save_labels(data_dir, &labels).map_err(|e| format!("cannot persist labels: {e}"))?;
-    store::save_overrides(data_dir, &overrides)
-        .map_err(|e| format!("cannot persist manual bars: {e}"))?;
+    store::save_labels_and_overrides(data_dir, &labels, &overrides)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
     Ok(entries.len())
 }
 
@@ -8338,15 +8403,13 @@ fn clear_labels(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn clear_labels_impl(data_dir: &std::path::Path) -> Result<(), String> {
-    store::save_labels(data_dir, &store::Labels::new())
-        .map_err(|e| format!("cannot persist labels: {e}"))?;
-    let mut overrides = store::load_overrides(data_dir);
+    let mut overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
     for entry in overrides.values_mut() {
         entry.funkot = None;
     }
     overrides.retain(|_, entry| entry.intro_bars.is_some() || entry.outro_structure_bars.is_some());
-    store::save_overrides(data_dir, &overrides)
-        .map_err(|e| format!("cannot persist manual bars: {e}"))?;
+    store::save_labels_and_overrides(data_dir, &store::Labels::new(), &overrides)
+        .map_err(|e| format!("cannot persist labels: {e}"))?;
     Ok(())
 }
 

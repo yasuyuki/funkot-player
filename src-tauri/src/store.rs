@@ -551,14 +551,6 @@ pub fn fingerprint_matches(path: &Path, entry: &HashIndexEntry) -> bool {
     file_mtime_ms_and_len(path) == Some((entry.mtime_ms, entry.len))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TransitionFlag {
-    pub count: u32,
-    pub last_flagged_ms: u64,
-}
-
-pub type Flags = BTreeMap<String, TransitionFlag>;
-
 pub fn flag_key(from_hash: &str, to_hash: &str) -> String {
     format!("{from_hash}\t{to_hash}")
 }
@@ -1379,10 +1371,15 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_overrides_file_is_empty_not_a_panic() {
+    fn corrupt_overrides_allows_browsing_but_refuses_saves() {
         let dir = TempDir::new("overrides-corrupt");
-        fs::write(dir.0.join(LIBRARY_FILE), b"{not json").unwrap();
-        assert!(load_overrides(&dir.0).is_empty());
+        for original in [b"{not json".as_slice(), br#"{"track":{"unknown":12}}"#] {
+            fs::write(dir.0.join(LIBRARY_FILE), original).unwrap();
+            assert!(load_overrides(&dir.0).is_empty());
+            let error = save_overrides(&dir.0, &Default::default()).unwrap_err();
+            assert!(error.to_string().contains(LIBRARY_FILE));
+            assert_eq!(fs::read(dir.0.join(LIBRARY_FILE)).unwrap(), original);
+        }
     }
 
     #[test]
@@ -1865,10 +1862,13 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_labels_file_is_empty_not_a_panic() {
+    fn corrupt_labels_allows_browsing_but_refuses_saves() {
         let dir = TempDir::new("labels-corrupt");
         fs::write(dir.0.join(LABELS_FILE), b"{not json").unwrap();
         assert!(load_labels(&dir.0).is_empty());
+        let error = save_labels(&dir.0, &Default::default()).unwrap_err();
+        assert!(error.to_string().contains(LABELS_FILE));
+        assert_eq!(fs::read(dir.0.join(LABELS_FILE)).unwrap(), b"{not json");
     }
 
     #[test]
@@ -2459,7 +2459,7 @@ mod tests {
     }
 
     #[test]
-    fn feedback_zip_stores_files_and_empty_object_fallback() {
+    fn feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources() {
         let dir = TempDir::new("feedback-zip");
         let library = br#"{"aaa":{"intro_bars":16}}"#;
         fs::write(dir.0.join(LIBRARY_FILE), library).unwrap();
@@ -2498,6 +2498,16 @@ mod tests {
         assert!(!dir.0.join(FLAGS_FILE).exists());
         assert!(!dir.0.join(QUEUE_FILE).exists());
         assert!(!dir.0.join(DISMISSED_FILE).exists());
+        let original = fs::read(&dest).unwrap();
+        for name in [FLAGS_FILE, LABELS_FILE, LIBRARY_FILE] {
+            let path = dir.0.join(name);
+            fs::write(&path, br#"{"bad":false}"#).unwrap();
+            let error = write_feedback_zip(&dir.0, &dest, &meta).unwrap_err();
+            assert!(error.to_string().contains(name));
+            assert_eq!(fs::read(&path).unwrap(), br#"{"bad":false}"#);
+            assert_eq!(fs::read(&dest).unwrap(), original);
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

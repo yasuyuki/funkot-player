@@ -70,6 +70,34 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn corrupt_manual_maps_leave_tracks_browsable_and_unrelated_edits_writable() {
+    let fixture = Fixture::new();
+    let labels = fixture.data.join(store::LABELS_FILE);
+    let library = fixture.data.join(store::LIBRARY_FILE);
+    fs::write(&labels, b"{").unwrap();
+    let scanned = fixture.scan();
+    assert_eq!(scanned.rows.len(), 1);
+    assert!(scanned
+        .persistence_error
+        .unwrap()
+        .contains(store::LABELS_FILE));
+    let mut bars = store::Overrides::new();
+    bars.insert("other".into(), store::BarOverride::default());
+    store::save_overrides(&fixture.data, &bars).unwrap();
+    assert!(clear_labels_impl(&fixture.data)
+        .unwrap_err()
+        .contains(store::LABELS_FILE));
+    assert_eq!(store::load_overrides(&fixture.data), bars);
+    fs::write(&library, b"[]").unwrap();
+    let scanned = fixture.scan();
+    assert_eq!(scanned.rows.len(), 1);
+    let error = scanned.persistence_error.unwrap();
+    assert!(error.contains(store::LABELS_FILE) && error.contains(store::LIBRARY_FILE));
+    assert_eq!(fs::read(labels).unwrap(), b"{");
+    assert_eq!(fs::read(library).unwrap(), b"[]");
+}
+
+#[test]
 fn index_write_failure_keeps_tracks_and_retries_without_claiming_saved_tags() {
     let fixture = Fixture::new();
     let blocked = fixture.data.join("hash-index.json");

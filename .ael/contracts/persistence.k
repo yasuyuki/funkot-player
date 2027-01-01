@@ -48,6 +48,7 @@ ext.PermanentRequirement("FP-DATA-008") {
 
 ext.PermanentRequirement("FP-DATA-009") {
     title = "Feedback export"
+    description = "Validate library.json, labels.json and flags.json before opening the archive. Only absent maps count as empty. The archive contains library.json, flags.json and metadata."
     statement = "The feedback export fails with a reason when one of its source files is unreadable, and never exports empty data instead."
 }
 

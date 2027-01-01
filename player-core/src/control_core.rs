@@ -395,6 +395,7 @@ pub struct ControlCore {
     pub audition_preparing: AtomicBool,
     pub audition_lock: Mutex<()>,
     pub session: Mutex<store::Session>,
+    progress_save: Mutex<store::ProgressSave>,
     pub events_dropped: AtomicU64,
     pub callback_ticks: AtomicU64,
     pub main_frames: AtomicU64,
@@ -429,6 +430,7 @@ impl ControlCore {
             audition_preparing: AtomicBool::new(false),
             audition_lock: Mutex::new(()),
             session: Mutex::new(store::Session::new()),
+            progress_save: Mutex::default(),
             events_dropped: AtomicU64::new(0),
             callback_ticks: AtomicU64::new(0),
             main_frames: AtomicU64::new(0),
@@ -444,6 +446,19 @@ impl ControlCore {
             manual_next_request_lock: Mutex::new(()),
         }
     }
+    /// The host serializes save attempts. Never retain an obsolete snapshot
+    /// for retry: a pause or a reservation may have changed since the failure.
+    pub fn record_progress_save(&self, outcome: store::ProgressSave) {
+        *self.progress_save.lock().unwrap_or_else(|e| e.into_inner()) = outcome;
+    }
+
+    pub fn progress_save(&self) -> store::ProgressSave {
+        self.progress_save
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Fold a callback event while holding the same lock used to park and
     /// restore the main title. The host performs I/O only after we release it.
     pub fn apply_event(&self, audition: bool, change: PlaybackChange) -> Option<PlaybackEffect> {

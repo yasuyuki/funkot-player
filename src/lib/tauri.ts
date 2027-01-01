@@ -53,6 +53,7 @@ export interface TransitionInfo {
 
 export interface PlayerState {
   phase: string;
+  save_error: string | null;
   paused: boolean;
   now_playing: string | null;
   previous: string | null;
