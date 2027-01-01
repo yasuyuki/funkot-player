@@ -483,6 +483,41 @@ def test_lock_miss(sut):
     d.step(pull(), silent=False, render_lock_misses=2, index=1, phase="playing")
 
 
+def test_lock_miss_after_reopen(sut):
+    # A pull that cannot take the lock is not a recovery confirmation.
+    d = control_driver(sut)
+    held = ("phase", "output", "intent", "supply", "index", "main_frames", "plays")
+    d.play()
+    d.step(fault("open"))
+    d.step(advance(4000), None, phase="disconnected", output="lost")
+    d.step(fault("open", False))
+    d.step(advance(4000))
+    before = {name: d.snapshot[name] for name in held}
+    d.step(fault("render_lock_miss"))
+    d.step(pull(), silent=True, **before)
+    d.step(fault("render_lock_miss", False))
+    d.step(pull(), phase="playing", output="running")
+    d.step(CRASH, "crashed")
+    d.play()
+    d.step(audio_error("other"))
+    d.step(advance(4000), None, output="reopening")
+    before = {name: d.snapshot[name] for name in held}
+    d.step(fault("render_lock_miss"))
+    d.step(pull(), silent=True, **before)
+    d.step(fault("render_lock_miss", False))
+    d.step(pull(), phase="playing", output="running")
+
+
+def test_progress_save_retry(sut):
+    d = control_driver(sut)
+    d.step(fault("persistence"))
+    d.step(transport("start"), phase="starting")
+    d.step(pull(), plays=1, save_failed=True, silent=False)
+    d.step(fault("persistence", False))
+    d.step(advance(60000), None, save_failed=False)
+    d.step(CRASH, "crashed", plays=1)
+
+
 def test_event_overflow_is_reported(sut):
     d = control_driver(sut)
     d.play()
@@ -649,6 +684,7 @@ CASES = (
     Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
     Case("persistence.feedback", "FP-DATA-009", test_feedback),
     Case("persistence.session", "FP-DATA-002", test_unsaved_session),
+    Case("control.progress_retry", "FP-DATA-002", test_progress_save_retry),
     Case("control.phase", "FP-ORCH-001", test_phase),
     Case("control.transport", "FP-ORCH-004", test_transport),
     Case("control.next", "FP-ORCH-005", test_manual_next),
@@ -661,6 +697,7 @@ CASES = (
     Case("control.output_recovery", "FP-ORCH-012", test_output_recovery),
     Case("control.stream_sleep", "FP-AUD-004", test_stream_sleep),
     Case("control.lock_miss", "FP-AUD-003", test_lock_miss),
+    Case("control.lock_miss_reopen", "FP-AUD-003", test_lock_miss_after_reopen),
     Case("control.overflow", "FP-AUD-004", test_event_overflow_is_reported),
     Case("control.audition_interruption", "FP-ORCH-011", test_interruption_stops_audition),
     Case("control.noisy_interruption", "FP-ORCH-010", test_removed_output_cancels_resume),

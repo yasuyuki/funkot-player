@@ -46,6 +46,8 @@ CONTROL_FAULTS = {
     "control.output_recovery": ("never_reopens",),
     "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
     "control.lock_miss": ("miss_not_counted", "miss_audible"),
+    "control.lock_miss_reopen": ("miss_recovers",),
+    "control.progress_retry": ("no_progress_retry",),
     "control.overflow": ("drop_not_counted",),
     "control.audition_interruption": ("audition_ignores_call",),
     "control.noisy_interruption": ("noisy_keeps_owed",),

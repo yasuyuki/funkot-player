@@ -1641,6 +1641,15 @@ pub fn add_notification_favorite(
     )
 }
 
+/// Retries a failed progress save. The playback loop calls this on the same
+/// tick as session-save retry.
+pub fn retry_progress(service: &Shared) {
+    let mut owner = service.lock().unwrap_or_else(|e| e.into_inner());
+    if owner.progress_error {
+        owner.save_progress();
+    }
+}
+
 /// Gives manual additions the next slot once swapping it is safe.
 ///
 /// An append keeps a prepared automatic pick when it cannot replace it then

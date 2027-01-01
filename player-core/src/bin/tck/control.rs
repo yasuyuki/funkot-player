@@ -22,6 +22,7 @@ use funkot_player_core::{
         },
     },
     render_step::{try_render, Overflow, RenderStep},
+    store::ProgressSave,
     wire::{Command, ControlRequest, EngineEvent, Fault},
 };
 use serde_json::{json, Value};
@@ -147,7 +148,6 @@ struct Player<'a> {
     nav: AtomicBool,
     source: u64,
     plays: u64,
-    save_failed: bool,
 }
 impl NextPlayback for Player<'_> {
     type Render = Fake;
@@ -356,7 +356,15 @@ impl Player<'_> {
     }
     fn persist(&mut self) {
         let bytes = serde_json::to_vec(&(self.source, self.plays, self.paused())).unwrap();
-        self.save_failed = self.store.save_data(&self.dir, STATE, &bytes).is_err();
+        let failure = self
+            .store
+            .save_data(&self.dir, STATE, &bytes)
+            .err()
+            .map(|error| error.to_string());
+        self.core.record_progress_save(ProgressSave {
+            retry_pending: failure.is_some(),
+            failure,
+        });
     }
     fn poll_engine(&mut self) {
         let audition = self.audition.is_some();
@@ -592,6 +600,9 @@ impl Player<'_> {
             Command::Advance { ms } => {
                 self.clock.now = self.clock.now.checked_add(ms).ok_or("clock overflow")?;
                 self.advance_watchdog();
+                if self.core.progress_save().retry_pending {
+                    self.persist();
+                }
             }
             Command::MediaSession { event } => {
                 if self
@@ -671,7 +682,7 @@ impl Player<'_> {
             .as_ref()
             .map(|(from, to, ..)| [from, to]));
         snapshot["now_ms"] = json!(self.clock.wall_ms());
-        snapshot["save_failed"] = json!(self.save_failed);
+        snapshot["save_failed"] = json!(self.core.progress_save().failure.is_some());
         snapshot["pending"] = json!(self.core.manual_next_pending.load(Ordering::Acquire));
         snapshot["in_flight"] = json!(self.core.manual_next_in_flight.load(Ordering::Acquire));
         snapshot["foreground"] = json!(self.device.foreground);
@@ -706,7 +717,6 @@ pub fn worker() -> io::Result<()> {
         dir,
         source,
         plays,
-        save_failed: false,
     };
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
