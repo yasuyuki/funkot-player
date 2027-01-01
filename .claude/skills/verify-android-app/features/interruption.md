@@ -1,9 +1,9 @@
 # Interruption
 
-A phone call pauses the music. When the call ends the music resumes, unless the
-listener pressed play or pause during the call, from any place. After a call longer
-than about a minute it stays paused. Whatever was pressed, music that plays after a
-call pauses again for the next one. Contract: the entries on 一時停止 in
+A phone call pauses the music. When the call ends the music resumes unless the
+listener chose play or pause, the output was removed, or the service stopped
+observing the call. The duration of the call alone never cancels resumption.
+Music that plays after a call pauses again for the next one. Contract: the entries on 一時停止 in
 `CONTEXT.md`, the decisions on
 [#271](https://github.com/yasuyuki/funkot-player/issues/271), and
 [#273](https://github.com/yasuyuki/funkot-player/issues/273).
@@ -32,6 +32,5 @@ The shade on Android 13 and later presses through the MediaSession, as the lock
 screen does. Headset keys cannot be a scenario: during a call Android sends them
 to the phone app only.
 
-Not-run: the notification's own button, used by Android 12 and earlier (the
-`verify-audio-focus` model covers it); calls longer than about a minute; audible
+Not-run: the notification's own button, used by Android 12 and earlier; calls longer than about a minute; audible
 output (the emulator runs muted); a phone from any maker; VoIP calls and other apps that take the audio focus.

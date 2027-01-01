@@ -12,6 +12,7 @@ use std::sync::{
 use std::{path::PathBuf, time::Instant};
 #[derive(Default)]
 pub struct AuditionSession {
+    interrupted_during_prepare: bool,
     pub pair: Option<(PathBuf, PathBuf)>,
     pub parked_now: Option<PathBuf>,
     pub parked_previous: Option<PathBuf>,
@@ -69,6 +70,13 @@ impl NowTracker {
             self.now = Some(old_to);
             self.now_started_frames = Some(stamp);
             self.now_entry_frame_out = entry;
+        }
+        // Overflow can coalesce A -> B and B -> C into just B -> C.
+        // The source is authoritative, but B's start stamp was lost.
+        if self.now.as_ref() != Some(&from) {
+            self.previous = self.now.replace(from.clone());
+            self.now_started_frames = None;
+            self.now_entry_frame_out = 0;
         }
         self.in_progress = Some((from, to, origin, at_frames, entry_frame_out));
     }
@@ -221,7 +229,7 @@ impl Snapshot {
         match (self.supply, self.output, self.intent) {
             (Supply::Idle, ..) => Phase::Idle,
             (Supply::Failed, ..) => Phase::Failed,
-            (_, Output::Lost | Output::Reopening, _) => Phase::Disconnected,
+            (_, Output::Lost, _) => Phase::Disconnected,
             (Supply::Paused, ..) => Phase::Paused,
             (Supply::Starting, ..) => Phase::Starting,
             (_, _, Intent::UserPaused | Intent::InterruptedPaused | Intent::Ended)
@@ -519,11 +527,11 @@ impl ControlCore {
             Phase::Failed => s.supply = Supply::Failed,
             Phase::Disconnected => s.output = Output::Lost,
             Phase::Paused => {
+                // A silent pull can be a temporary audition mute, even one
+                // published after rollback. Only transport owns pause intent.
                 s.supply = Supply::Paused;
                 if finished {
                     s.intent = Intent::Ended;
-                } else if s.intent != Intent::InterruptedPaused && s.intent != Intent::Ended {
-                    s.intent = Intent::UserPaused;
                 }
                 s.output = Output::Running;
             }
@@ -576,26 +584,80 @@ impl ControlCore {
     /// successful callback with a later store when open returns.
     pub fn reopen<T, E>(&self, open: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         self.fade.invalidate();
-        self.update(|s| s.output = Output::Reopening);
+        self.update(|s| {
+            if s.output != Output::Lost {
+                s.output = Output::Reopening;
+            }
+        });
         open().inspect_err(|_| self.set_phase(Phase::Disconnected))
     }
-    pub fn focus(&self, event: FocusEvent) {
+    /// The adapter serializes transport and audition installation with this
+    /// operation. Restore the parked mix without ever starting it on a loss.
+    pub fn focus(
+        &self,
+        event: FocusEvent,
+        paused: &AtomicBool,
+        remove_audition: impl FnOnce(),
+    ) -> bool {
         use FocusEvent::*;
-        // W1-08 moves the Android listener here. Until then model its delivered
-        // events: no pause during audition and no noisy receiver while paused.
-        if self.auditioning() {
-            return;
+        let before = self.snapshot();
+        let intrusion = matches!(
+            event,
+            InterruptionBegan | FocusLostPermanently | OutputBecameNoisy
+        );
+        let preparing = self.audition_preparing.load(Ordering::Acquire);
+        let cancel_build = intrusion && preparing;
+        if cancel_build {
+            self.audition_session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .interrupted_during_prepare = true;
         }
-        self.update(|s| match event {
-            InterruptionBegan if s.intent == Intent::Playing => {
-                s.intent = Intent::InterruptedPaused
+        let stop = intrusion && before.audition == Audition::Auditioning;
+        let intent = match event {
+            _ if stop || cancel_build => Intent::UserPaused,
+            _ if before.audition == Audition::Auditioning => return false,
+            InterruptionBegan if before.intent == Intent::Playing => Intent::InterruptedPaused,
+            InterruptionEnded if before.resume_owed => Intent::Playing,
+            ObservationLost | ObservationFailed if before.resume_owed => Intent::UserPaused,
+            FocusLostPermanently | OutputBecameNoisy if before.intent != Intent::Ended => {
+                Intent::UserPaused
             }
-            InterruptionEnded if s.resume_owed => s.intent = Intent::Playing,
-            ObservationLost | ObservationFailed if s.resume_owed => s.intent = Intent::UserPaused,
-            FocusLostPermanently if s.intent != Intent::Ended => s.intent = Intent::UserPaused,
-            OutputBecameNoisy if s.intent == Intent::Playing => s.intent = Intent::UserPaused,
-            _ => {}
-        });
+            _ => return false,
+        };
+        if !stop && !cancel_build && intent == before.intent {
+            return false;
+        }
+        // Focus gain changes the listener's intent, but only the installer
+        // (or rollback on failure) may release the temporary decode mute.
+        let pause = preparing || intent != Intent::Playing;
+        let changed = paused.swap(pause, Ordering::AcqRel) != pause;
+        if stop {
+            self.restore_mix(intent);
+            remove_audition();
+        } else {
+            self.update(|s| s.intent = intent);
+        }
+        if stop || changed || cancel_build {
+            self.fade.invalidate();
+            self.wake.notify();
+        }
+        true
+    }
+    /// A temporary decode mute must not abandon focus or persist as a pause.
+    pub fn listener_paused(&self, paused: &AtomicBool) -> bool {
+        paused.load(Ordering::Acquire)
+            && !(self.audition_preparing.load(Ordering::Acquire)
+                && self.snapshot().intent == Intent::Playing)
+    }
+    pub fn report_stream_error(&self, error: crate::ports::driven::audio_out::StreamError) {
+        self.stream_error_seen.report(error);
+        if self.dormant_error() {
+            self.wake.notify();
+        }
+    }
+    pub fn dormant_error(&self) -> bool {
+        self.snapshot().output == Output::SuspendedPaused && self.stream_error_seen.is_set()
     }
     pub fn want_suspend(&self, paused: bool, silent: bool, capture: bool) -> bool {
         audio_power::should_suspend_stream(
@@ -615,18 +677,44 @@ impl ControlCore {
     }
     pub fn prepare_audition<E>(
         &self,
+        transport: std::sync::MutexGuard<'_, ()>,
         paused: &AtomicBool,
         build: impl FnOnce() -> Result<E, String>,
         install: impl FnOnce(E) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.audition_preparing.store(true, Ordering::Relaxed);
+        self.audition_preparing.store(true, Ordering::Release);
+        let before_intent = self.snapshot().intent;
         let before = paused.swap(true, Ordering::AcqRel);
-        let result = build().and_then(install);
-        if result.is_err() {
-            paused.store(before, Ordering::Relaxed);
-            self.wake.notify();
+        // Preparation still excludes other commands. OS facts must not wait
+        // for decoding, and a cancelled build must never unmute the mix.
+        drop(transport);
+        let built = build();
+        let _transport = self.audition_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let interrupted = std::mem::take(
+            &mut self
+                .audition_session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .interrupted_during_prepare,
+        );
+        let result = if interrupted {
+            Err("audition interrupted".into())
+        } else {
+            built.and_then(install)
+        };
+        if result.is_err() && !interrupted {
+            let intent = self.snapshot().intent;
+            if intent == before_intent {
+                paused.store(before, Ordering::Relaxed);
+            } else {
+                self.fade.invalidate();
+                paused.store(intent != Intent::Playing, Ordering::Release);
+            }
         }
         self.audition_preparing.store(false, Ordering::Release);
+        if result.is_err() {
+            self.wake.notify();
+        }
         result
     }
     pub fn press_manual_next(
@@ -760,11 +848,15 @@ impl ControlCore {
 
 impl ControlCore {
     pub fn try_audition_lock(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
-        match self.audition_lock.try_lock() {
-            Ok(guard) => Ok(guard),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => Err("audition in progress".into()),
+        let guard = match self.audition_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err("audition in progress".into()),
+        };
+        if self.audition_preparing.load(Ordering::Acquire) {
+            return Err("audition in progress".into());
         }
+        Ok(guard)
     }
 
     pub fn auditioning(&self) -> bool {
@@ -772,11 +864,6 @@ impl ControlCore {
     }
     pub fn set_auditioning(&self, active: bool) {
         self.update(|s| {
-            if !active && s.audition == Audition::Auditioning {
-                // Returning to the mix always resumes it. Avoid briefly exposing
-                // a pre-audition pause while removing the audition flag.
-                s.intent = Intent::Playing;
-            }
             s.audition = if active {
                 Audition::Auditioning
             } else {
@@ -804,19 +891,16 @@ impl ControlCore {
         }
         self.set_auditioning(true);
     }
-    pub fn resume_autodj(
-        &self,
-        paused: &AtomicBool,
-        restore: impl FnOnce(),
-        notify: impl FnOnce(),
-    ) {
-        paused.store(true, Ordering::Relaxed);
+    fn restore_mix(&self, intent: Intent) {
         {
             let mut now = self
                 .now
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            self.set_auditioning(false);
+            self.update(|s| {
+                s.audition = Audition::Idle;
+                s.intent = intent;
+            });
             let mut session = self
                 .audition_session
                 .lock()
@@ -827,6 +911,15 @@ impl ControlCore {
             now.now_started_frames = session.parked_now_started_frames.take();
             now.now_entry_frame_out = session.parked_now_entry_frame_out;
         }
+    }
+    pub fn resume_autodj(
+        &self,
+        paused: &AtomicBool,
+        restore: impl FnOnce(),
+        notify: impl FnOnce(),
+    ) {
+        paused.store(true, Ordering::Relaxed);
+        self.restore_mix(Intent::Playing);
         restore();
         self.record_pause_change(false);
         paused.store(false, Ordering::Relaxed);
@@ -912,6 +1005,129 @@ mod transport_tests {
         assert_eq!(core.snapshot().output, Output::Running);
     }
     #[test]
+    fn an_interruption_during_decode_prevents_install_and_resume() {
+        let core = ControlCore::new();
+        core.set_phase(Phase::Playing);
+        let paused = AtomicBool::new(false);
+        let result = core.prepare_audition(
+            core.try_audition_lock().unwrap(),
+            &paused,
+            || {
+                assert!(core.try_audition_lock().is_err());
+                let _transport = core.audition_lock.try_lock().unwrap();
+                assert!(core.focus(FocusEvent::InterruptionBegan, &paused, || unreachable!()));
+                Ok(())
+            },
+            |_| panic!("interrupted engine installed"),
+        );
+        assert!(result.is_err());
+        assert!(paused.load(Ordering::Acquire));
+        assert!(!core.snapshot().resume_owed);
+        assert!(core.try_audition_lock().is_ok());
+    }
+
+    #[test]
+    fn call_ends_during_successful_audition_decode() {
+        call_ends_during_decode(Ok(()));
+    }
+
+    #[test]
+    fn call_ends_during_failed_audition_decode() {
+        call_ends_during_decode(Err("decode failed".into()));
+    }
+
+    fn call_ends_during_decode(decoded: Result<(), String>) {
+        let core = ControlCore::new();
+        core.set_phase(Phase::Playing);
+        let paused = AtomicBool::new(false);
+        assert!(core.focus(FocusEvent::InterruptionBegan, &paused, || unreachable!()));
+        core.set_phase(Phase::Paused);
+        assert!(core.snapshot().resume_owed);
+        let succeeds = decoded.is_ok();
+        let result = core.prepare_audition(
+            core.try_audition_lock().unwrap(),
+            &paused,
+            || {
+                let _transport = core.audition_lock.try_lock().unwrap();
+                assert!(core.focus(FocusEvent::InterruptionEnded, &paused, || unreachable!()));
+                assert!(paused.load(Ordering::Acquire), "mix must stay muted");
+                core.set_phase(Phase::Paused);
+                assert_eq!(core.snapshot().intent, Intent::Playing);
+                assert!(!core.snapshot().resume_owed);
+                assert!(!core.listener_paused(&paused));
+                decoded
+            },
+            |_| {
+                assert!(paused.load(Ordering::Acquire));
+                core.park_audition();
+                paused.store(false, Ordering::Release);
+                Ok(())
+            },
+        );
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(core.auditioning(), succeeds);
+        assert!(!paused.load(Ordering::Acquire));
+        // A callback that sampled the temporary mute can finish late.
+        core.set_phase(Phase::Paused);
+        assert_eq!(core.snapshot().intent, Intent::Playing);
+        assert!(!core.snapshot().resume_owed);
+        core.set_phase(Phase::Playing);
+        assert_eq!(core.phase(), Phase::Playing);
+    }
+
+    #[test]
+    fn overflow_recovers_the_current_track_during_the_next_transition() {
+        let core = ControlCore::new();
+        core.now
+            .lock()
+            .unwrap()
+            .on_track_started("a".into(), 10, 20);
+        let (tx, _rx) = std::sync::mpsc::sync_channel(0);
+        let mut overflow = crate::render_step::Overflow::<_, 1>::default();
+        let dropped = AtomicU64::new(0);
+        for (from, to) in [("a", "b"), ("b", "c")] {
+            let change = PlaybackChange::Transition {
+                from: from.into(),
+                to: to.into(),
+                origin: Origin::Automatic,
+                entry: 42,
+            };
+            overflow.record(&tx, &dropped, change, |_| Some(0));
+        }
+        let mut tail = overflow.drain();
+        let effect = core.apply_event(false, tail.next().unwrap()).unwrap();
+        assert!(tail.next().is_none());
+        assert_eq!(effect.heard, Some("b".into()));
+        {
+            let now = core.now.lock().unwrap();
+            assert_eq!(now.now, Some("b".into()));
+            assert_eq!(now.previous, Some("a".into()));
+            assert_eq!(now.now_started_frames, None);
+            assert_eq!(now.now_entry_frame_out, 0);
+        }
+        core.apply_event(false, PlaybackChange::TransitionEnded);
+        let now = core.now.lock().unwrap();
+        assert_eq!(now.now, Some("c".into()));
+        assert_eq!(now.previous, Some("b".into()));
+        assert_eq!(now.now_entry_frame_out, 42);
+    }
+
+    #[test]
+    fn a_dormant_error_wakes_the_waiter_even_before_it_parks() {
+        use crate::ports::driven::audio_out::StreamError;
+        for error in [StreamError::StreamInvalidated, StreamError::Other] {
+            let core = ControlCore::new();
+            core.output_state(OutputStreamState::SuspendedPaused);
+            let seen = core.wake.current();
+            core.report_stream_error(StreamError::Xrun);
+            assert_eq!(core.wake.current(), seen);
+            core.report_stream_error(error);
+            assert_ne!(core.wake.current(), seen);
+            assert!(core.dormant_error());
+        }
+    }
+
+    #[test]
     fn reopening_waits_for_callback_and_does_not_clobber_an_early_callback() {
         let core = ControlCore::new();
         core.set_phase(Phase::Playing);
@@ -936,7 +1152,11 @@ mod transport_tests {
     fn explicit_play_during_interruption_waits_for_callback() {
         let core = ControlCore::new();
         core.set_phase(Phase::Playing);
-        core.focus(FocusEvent::InterruptionBegan);
+        core.focus(
+            FocusEvent::InterruptionBegan,
+            &AtomicBool::new(false),
+            || {},
+        );
         assert_eq!(core.phase(), Phase::Paused);
         let paused = AtomicBool::new(true);
         core.change_pause(&paused, PauseRequest::Set(false), || {});

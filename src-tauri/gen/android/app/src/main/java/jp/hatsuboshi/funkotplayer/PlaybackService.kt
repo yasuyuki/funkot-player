@@ -57,8 +57,8 @@ internal val MEDIA_SESSION_ACTIONS: Long =
  * [publishState] and `playbackAlive` on the Rust side).
  *
  * The MediaSession therefore belongs to the process, not to this service.
- * Android destroys the service about a minute after it leaves the foreground
- * (`am_stop_idle_service`, measured), and a released session takes the shade's
+ * Android can destroy the service after it leaves the foreground.
+ * A released session takes the shade's
  * media controls with it, dropping the listener's way back into the collapsed
  * silent-notification strip. Kept alive, the paused controls stay where a
  * music app's controls belong, and their callbacks start the service back up
@@ -91,6 +91,16 @@ class PlaybackService : Service() {
         private const val CONTROL_FLAG = 3
         private const val CONTROL_PLAY = 4
         private const val CONTROL_PAUSE = 5
+        private const val CONTROL_INTERRUPTION_BEGAN = 6
+        private const val CONTROL_INTERRUPTION_ENDED = 7
+        private const val CONTROL_FOCUS_LOST_PERMANENTLY = 8
+        private const val CONTROL_OUTPUT_BECAME_NOISY = 9
+        private const val CONTROL_OBSERVATION_STARTED = 10
+        private const val CONTROL_OBSERVATION_DELAYED = 11
+        private const val CONTROL_OBSERVATION_FAILED = 12
+        private const val CONTROL_OBSERVATION_LOST = 13
+        private const val OBSERVE_BIT = 4
+        private const val PHASE_MASK = 7
 
         /** Must match Rust `Phase::Disconnected as u8`. */
         private const val PHASE_DISCONNECTED = 6
@@ -134,19 +144,6 @@ class PlaybackService : Service() {
         fun stopFrom(context: Context) {
             deliberateStop = true
             context.stopService(Intent(context, PlaybackService::class.java))
-        }
-
-        /**
-         * The listener pressed play or pause in the app. Like the notification
-         * and the lock screen, that cancels the automatic resume after a call.
-         * [syncFrom] alone must not: tracks changing also call it. Clears the
-         * flag here, not in the posted sync, so a second press or the end of
-         * the call cannot get ahead of it.
-         */
-        @JvmStatic
-        fun listenerPressedFrom(context: Context) {
-            instance?.pausedForTransientFocus = false
-            syncFrom(context)
         }
 
         /** Re-read the paused flag and the track after either changed. */
@@ -229,7 +226,6 @@ class PlaybackService : Service() {
             if (svc == null) {
                 startService(appContext ?: return, action)
             } else {
-                svc.pausedForTransientFocus = false
                 svc.applyControlState(onNativeControl(control))
             }
         }
@@ -261,7 +257,7 @@ class PlaybackService : Service() {
 
         /**
          * Packed control state after applying the action:
-         * bit0 = paused; bits 1.. = phase discriminant (must match Rust).
+         * bit 0 = paused, bits 1..3 = phase, bit 4 = keep observing focus and output.
          */
         @JvmStatic
         external fun onNativeControl(action: Int): Int
@@ -309,44 +305,24 @@ class PlaybackService : Service() {
      */
     private var hasAudioFocus = false
 
-    /**
-     * A call paused the music and its end resumes it. Any play or pause by the
-     * listener clears this. Volatile: the app's button arrives off the main thread.
-     */
-    @Volatile
-    private var pausedForTransientFocus = false
     private var noisyReceiverRegistered = false
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        if (!playbackAlive()) return@OnAudioFocusChangeListener
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedForTransientFocus = false
-                abandonAudioFocus()
-                applyControlState(onNativeControl(CONTROL_PAUSE))
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                val currentlyPaused = (onNativeControl(CONTROL_QUERY) and 1) != 0
-                if (!currentlyPaused) {
-                    pausedForTransientFocus = true
-                    applyControlState(onNativeControl(CONTROL_PAUSE))
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedForTransientFocus) {
-                    pausedForTransientFocus = false
-                    applyControlState(onNativeControl(CONTROL_PLAY))
-                }
-            }
+        if (instance !== this || !playbackAlive()) return@OnAudioFocusChangeListener
+        val fact = when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> CONTROL_FOCUS_LOST_PERMANENTLY
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> CONTROL_INTERRUPTION_BEGAN
+            AudioManager.AUDIOFOCUS_GAIN -> CONTROL_INTERRUPTION_ENDED
+            else -> return@OnAudioFocusChangeListener
         }
+        applyControlState(onNativeControl(fact))
     }
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
             if (!playbackAlive()) return
-            pausedForTransientFocus = false
-            applyControlState(onNativeControl(CONTROL_PAUSE))
+            applyControlState(onNativeControl(CONTROL_OUTPUT_BECAME_NOISY))
         }
     }
 
@@ -373,7 +349,11 @@ class PlaybackService : Service() {
 
     private fun ensureAudioFocus() {
         if (hasAudioFocus) return
-        val manager = audioManager ?: getSystemService(AudioManager::class.java).also { audioManager = it } ?: return
+        val manager = audioManager ?: getSystemService(AudioManager::class.java).also { audioManager = it }
+        if (manager == null) {
+            onNativeControl(CONTROL_OBSERVATION_FAILED)
+            return
+        }
         val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -387,7 +367,13 @@ class PlaybackService : Service() {
             .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
             .build()
             .also { audioFocusRequest = it }
-        hasAudioFocus = manager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        val result = manager.requestAudioFocus(request)
+        hasAudioFocus = result != AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        onNativeControl(when (result) {
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> CONTROL_OBSERVATION_STARTED
+            AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> CONTROL_OBSERVATION_DELAYED
+            else -> CONTROL_OBSERVATION_FAILED
+        })
     }
 
     private fun abandonAudioFocus() {
@@ -448,18 +434,9 @@ class PlaybackService : Service() {
         }
 
         val packed = when (intent?.action) {
-            ACTION_TOGGLE -> {
-                pausedForTransientFocus = false
-                onNativeControl(CONTROL_TOGGLE)
-            }
-            ACTION_PLAY -> {
-                pausedForTransientFocus = false
-                onNativeControl(CONTROL_PLAY)
-            }
-            ACTION_PAUSE -> {
-                pausedForTransientFocus = false
-                onNativeControl(CONTROL_PAUSE)
-            }
+            ACTION_TOGGLE -> onNativeControl(CONTROL_TOGGLE)
+            ACTION_PLAY -> onNativeControl(CONTROL_PLAY)
+            ACTION_PAUSE -> onNativeControl(CONTROL_PAUSE)
             ACTION_NEXT -> onNativeControl(CONTROL_NEXT)
             ACTION_FAVORITE -> onNativeControl(CONTROL_QUERY).also {
                 saveFavorite(intent.getStringExtra(EXTRA_FAVORITE_TARGET), publishNow = false)
@@ -482,11 +459,11 @@ class PlaybackService : Service() {
     override fun onDestroy() {
         clearActionFeedback?.let { mainHandler.removeCallbacks(it) }
         clearActionFeedback = null
+        onNativeControl(CONTROL_OBSERVATION_LOST)
         setNoisyReceiver(false)
         abandonAudioFocus()
         instance = null
-        // Android destroys this service about a minute after it leaves the
-        // foreground, which for us means "the listener paused a while ago".
+        // Android can destroy this service after it leaves the foreground.
         // Leave the session and its notification standing: together they are
         // the way back, and the session's callbacks start this service again.
         // A stop we asked for, or playback that is gone, means nobody is
@@ -511,7 +488,8 @@ class PlaybackService : Service() {
      */
     private fun publishState(packed: Int, fromStart: Boolean = false) {
         val paused = (packed and 1) != 0
-        val phase = packed ushr 1
+        val phase = (packed ushr 1) and PHASE_MASK
+        val observe = (packed and (1 shl OBSERVE_BIT)) != 0
         val localeTag = currentLocaleTag()
         val localeCtx = localizedContext(localeTag)
         val track = JSONObject(currentTrack())
@@ -522,20 +500,13 @@ class PlaybackService : Service() {
         setSessionMetadata(title, track.getString("artist"))
         val notification = buildNotification(paused, phase, track, localeCtx)
 
-        if (!paused) {
-            ensureAudioFocus()
-            setNoisyReceiver(true)
-            enterForeground(notification)
-            return
-        }
+        setNoisyReceiver(observe)
+        if (!observe) abandonAudioFocus()
+        if (!paused || fromStart) enterForeground(notification)
+        if (observe) ensureAudioFocus()
+        if (!paused) return
 
-        setNoisyReceiver(false)
-        if (!pausedForTransientFocus) {
-            abandonAudioFocus()
-        }
-        if (fromStart) {
-            enterForeground(notification)
-        } else {
+        if (!fromStart) {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, notification)
         }

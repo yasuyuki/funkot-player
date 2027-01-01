@@ -32,51 +32,6 @@ VARIANTS = (
     ("checked", '  PauseWrite = "checked"\n', ("FailedStaysFailed",)),
 )
 
-# check_audio_focus.py reads lib.rs with function_bodies and layout_free.
-FUNCTION = re.compile(r"^(?P<indent>\s*)(?:pub(?:\([^)]*\))?\s+)?(?:extern \"C\"\s+)?fn\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\b")
-
-
-def test_module_lines(lines):
-    """Line indexes inside top-level `#[cfg(test)] mod name {` blocks."""
-    inside = set()
-    index = 0
-    while index < len(lines):
-        if lines[index].strip() == "#[cfg(test)]" and index + 1 < len(lines) and re.match(r"^mod \w+ \{", lines[index + 1]):
-            end = index + 2
-            while end < len(lines) and lines[end] != "}":
-                end += 1
-            inside.update(range(index, end + 1))
-            index = end + 1
-        else:
-            index += 1
-    return inside
-
-
-def layout_free(text):
-    """Drop what rustfmt changes when it wraps a line: whitespace and trailing commas."""
-    return re.sub(r"\s+|,(?=\s*(?:[)\]}]|$))", "", text)
-
-
-def function_bodies(text):
-    """Map each non-test function name to the list of its bodies' text."""
-    lines = text.splitlines()
-    tests = test_module_lines(lines)
-    bodies = {}
-    for start, line in enumerate(lines):
-        if start in tests:
-            continue
-        match = FUNCTION.match(line)
-        if match is None or line.rstrip().endswith(";"):
-            continue
-        closing = match["indent"] + "}"
-        end = start + 1
-        while end < len(lines) and lines[end].rstrip() != closing:
-            end += 1
-        if end == len(lines):
-            raise RuntimeError(f"lib.rs:{start + 1}: cannot find the end of fn {match['name']}")
-        bodies.setdefault(match["name"], []).append("\n".join(lines[start : end + 1]))
-    return bodies
-
 
 def config_for(cfg, rules):
     head, separator, _ = cfg.partition("INVARIANTS\n")

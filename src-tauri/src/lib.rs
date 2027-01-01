@@ -32,7 +32,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use funkot_core::engine::{prepare_tracks_parallel, Engine, EngineEvent, NavAction, PreparedTrack};
 use funkot_core::EngineOptions;
 use funkot_player_core::ports::driven::audio_out::{AudioOut, StreamError};
-use funkot_player_core::render_step::{record_event, RenderSource, RenderStep};
+use funkot_player_core::render_step::{Overflow, RenderSource, RenderStep};
 use funkot_player_core::{audio_power, engine_observation, output_guard, playback_diagnostics};
 
 use funkot_player_core::queue::{self, DrainPolicy, QueueItem, QueueOrigin, SharedQueue};
@@ -94,9 +94,6 @@ impl Playback {
             && render.audition.is_none()
     }
 
-    fn send_event(&self, event: PlaybackEvent) {
-        record_event(&self.event_tx, &control().events_dropped, event);
-    }
     fn publish_engine_observation(&self, engine: &Engine) {
         self.observation
             .publish(engine.current_index(), engine.is_finished());
@@ -160,7 +157,7 @@ fn persist_pause_state(paused: &AtomicBool) {
             .session
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        session.paused = paused.load(Ordering::Relaxed);
+        session.paused = control().listener_paused(paused);
     }
     persist_session();
 }
@@ -194,8 +191,58 @@ fn ensure_pause_allowed(auditioning: bool, preparing: bool) -> Result<(), String
 }
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
-fn pack_native_control_state(paused: bool, phase: Phase) -> i32 {
-    ((phase as i32) << 1) | (paused as i32)
+fn pack_native_control_state(paused: bool, phase: Phase, resume_owed: bool) -> i32 {
+    let observe = !paused || resume_owed;
+    ((observe as i32) << 4) | ((phase as i32) << 1) | (paused as i32)
+}
+
+#[cfg(target_os = "android")]
+fn native_control_state() -> i32 {
+    use funkot_player_core::ports::driving::observation::Observation;
+    let state = control().snapshot();
+    let paused = runtime()
+        .playback
+        .get()
+        .is_some_and(|p| control().listener_paused(&p.paused));
+    pack_native_control_state(paused, state.phase, state.resume_owed)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn focus_event(
+    action: i32,
+) -> Option<funkot_player_core::ports::driven::media_session::FocusEvent> {
+    use funkot_player_core::ports::driven::media_session::FocusEvent::*;
+    match action {
+        6 => Some(InterruptionBegan),
+        7 => Some(InterruptionEnded),
+        8 => Some(FocusLostPermanently),
+        9 => Some(OutputBecameNoisy),
+        10 => Some(ObservationStarted),
+        11 => Some(ObservationDelayed),
+        12 => Some(ObservationFailed),
+        13 => Some(ObservationLost),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn apply_focus(
+    core: &ControlCore,
+    playback: &Playback,
+    event: funkot_player_core::ports::driven::media_session::FocusEvent,
+) -> bool {
+    let _transport = core.audition_lock.lock().unwrap_or_else(|e| e.into_inner());
+    // Serialize the intent change with the callback that publishes its phase.
+    let mut state = playback.render.lock().unwrap_or_else(|e| e.into_inner());
+    let mut retired = None;
+    let changed = core.focus(event, &playback.paused, || {
+        retired = state.audition.take();
+        state.was_in_transition = state.engine.transition_frames_into().is_some();
+        state.stall.reset_silence();
+    });
+    drop(state);
+    drop(retired);
+    changed
 }
 
 /// Whether the notification's transport still has a playback session behind
@@ -1322,10 +1369,14 @@ mod flip_paused_tests {
     #[test]
     fn pack_native_control_state_encodes_paused_and_phase() {
         assert!(
-            pack_native_control_state(true, Phase::Disconnected)
+            pack_native_control_state(true, Phase::Disconnected, false)
                 == ((Phase::Disconnected as i32) << 1) | 1
         );
-        assert!(pack_native_control_state(false, Phase::Playing) == (Phase::Playing as i32) << 1);
+        assert_eq!(pack_native_control_state(false, Phase::Playing, false), 20);
+        assert_eq!(pack_native_control_state(true, Phase::Paused, true), 23);
+        assert_eq!(pack_native_control_state(true, Phase::Paused, false), 7);
+        assert!(focus_event(5).is_none());
+        assert!((6..=13).all(|code| focus_event(code).is_some()));
     }
 
     #[test]
@@ -1349,9 +1400,11 @@ mod flip_paused_tests {
 
     #[test]
     fn failed_audition_prepare_restores_the_listeners_pause() {
+        let core = ControlCore::new();
         for before in [true, false] {
             let paused = AtomicBool::new(before);
-            let built = control().prepare_audition(
+            let built = core.prepare_audition(
+                core.try_audition_lock().unwrap(),
                 &paused,
                 || {
                     assert!(
@@ -1364,8 +1417,12 @@ mod flip_paused_tests {
             );
             assert!(built.is_err());
             assert_eq!(paused.load(Ordering::Relaxed), before, "failed build");
-            let installed =
-                control().prepare_audition(&paused, || Ok(()), |_| Err("not playing".to_string()));
+            let installed = core.prepare_audition(
+                core.try_audition_lock().unwrap(),
+                &paused,
+                || Ok(()),
+                |_| Err("not playing".to_string()),
+            );
             assert!(installed.is_err());
             assert_eq!(paused.load(Ordering::Relaxed), before, "failed install");
         }
@@ -1617,8 +1674,33 @@ struct RenderState {
     audition: Option<Engine>,
     stall: StallWatch,
     was_in_transition: bool,
+    overflow: Overflow<PlaybackEvent, 8>,
     #[cfg(debug_assertions)]
     ready_after: Option<(u64, usize)>,
+}
+
+impl RenderState {
+    fn send_event(&mut self, tx: &SyncSender<PlaybackEvent>, event: PlaybackEvent) {
+        self.overflow
+            .record(tx, &control().events_dropped, event, |event| {
+                // One slot per change of the main and audition observations.
+                let (kind, audition) = match event {
+                    PlaybackEvent::Engine { event, audition } => (
+                        match event {
+                            EngineEvent::TransitionStarted { .. } => 0,
+                            EngineEvent::TrackStarted { .. } => 1,
+                            EngineEvent::Finished => 2,
+                            EngineEvent::TrackFailed { .. } => return None,
+                        },
+                        audition,
+                    ),
+                    PlaybackEvent::TransitionEnded { audition } => (3, audition),
+                    #[cfg(debug_assertions)]
+                    PlaybackEvent::NextRenderReady { .. } => return None,
+                };
+                Some(kind * 2 + usize::from(*audition))
+            });
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -2103,7 +2185,27 @@ fn failed_first_track_keeps_bulk_work_waiting_until_replacement_starts() {
 
 fn events_thread(rx: Receiver<PlaybackEvent>) {
     let mut failed_start = None;
-    for ev in rx {
+    let playback = runtime()
+        .playback
+        .get()
+        .expect("playback installed before event thread");
+    let mut tail = Overflow::<PlaybackEvent, 8>::default().drain();
+    let events = std::iter::from_fn(|| {
+        if let Some(event) = tail.next().or_else(|| rx.try_recv().ok()) {
+            return Some(event);
+        }
+        {
+            // Producers hold this lock through try_send and overflow capture.
+            // Check the channel again before detaching the coalesced tail.
+            let mut render = playback.render.lock().unwrap_or_else(|e| e.into_inner());
+            if let Ok(event) = rx.try_recv() {
+                return Some(event);
+            }
+            tail = render.overflow.drain();
+        }
+        tail.next().or_else(|| rx.recv().ok())
+    });
+    for ev in events {
         if let PlaybackEvent::Engine {
             event,
             audition: false,
@@ -2409,10 +2511,13 @@ impl NextPlayback for Playback {
     /// Stands in for the callback, which does not render while paused.
     fn publish_paused_engine(&self, render: &mut RenderState) {
         for event in render.engine.poll_events() {
-            self.send_event(PlaybackEvent::Engine {
-                event,
-                audition: false,
-            });
+            render.send_event(
+                &self.event_tx,
+                PlaybackEvent::Engine {
+                    event,
+                    audition: false,
+                },
+            );
         }
         publish_next_state(&render.engine);
         control().frames_until_transition.store(
@@ -2424,7 +2529,10 @@ impl NextPlayback for Playback {
 
     fn end_transition(&self, r: &mut RenderState) {
         if std::mem::take(&mut r.was_in_transition) {
-            self.send_event(PlaybackEvent::TransitionEnded { audition: false });
+            r.send_event(
+                &self.event_tx,
+                PlaybackEvent::TransitionEnded { audition: false },
+            );
         }
     }
     fn send_next(&self) -> Result<(), std::sync::mpsc::TrySendError<()>> {
@@ -2593,7 +2701,7 @@ impl AudioOut for CpalOutput {
                     let m = format!("stream error: {e}");
                     log::error!("{m}");
                     let _ = err_log.send(m);
-                    control().stream_error_seen.report(stream_error(e.kind()));
+                    control().report_stream_error(stream_error(e.kind()));
                 },
                 None,
             ) {
@@ -2719,7 +2827,7 @@ impl RenderRecorder {
             #[cfg(debug_assertions)]
             if !audition {
                 if let Some(event) = state.next_ready_event() {
-                    record_event(event_tx, &control().events_dropped, event);
+                    state.send_event(event_tx, event);
                 }
             }
             if let Some(render_diagnostics) = render_diagnostics {
@@ -2781,18 +2889,10 @@ impl RenderRecorder {
             control().publish_phase(phase, result.finished);
 
             for event in events {
-                record_event(
-                    event_tx,
-                    &control().events_dropped,
-                    PlaybackEvent::Engine { event, audition },
-                );
+                state.send_event(event_tx, PlaybackEvent::Engine { event, audition });
             }
             if state.was_in_transition && !in_transition {
-                record_event(
-                    event_tx,
-                    &control().events_dropped,
-                    PlaybackEvent::TransitionEnded { audition },
-                );
+                state.send_event(event_tx, PlaybackEvent::TransitionEnded { audition });
             }
             state.was_in_transition = in_transition;
         }) {
@@ -2968,6 +3068,9 @@ fn audio_thread(
     say!("engine created");
 
     let paused = Arc::new(AtomicBool::new(initial_paused));
+    if initial_paused {
+        control().record_pause_change(true);
+    }
     let nav_tx = engine.nav_sender();
     let observation = Arc::new(engine_observation::EngineObservation::new(
         engine.current_index(),
@@ -2978,6 +3081,7 @@ fn audio_thread(
         audition: None,
         stall: StallWatch::new(sample_rate),
         was_in_transition: false,
+        overflow: Default::default(),
         #[cfg(debug_assertions)]
         ready_after: None,
     }));
@@ -3056,7 +3160,9 @@ fn audio_thread(
             audio_power::OutputStreamState::Running => Duration::from_secs(1),
             audio_power::OutputStreamState::SuspendedPaused => Duration::from_secs(60),
         };
-        stream_wake().wait_since(wake_seq, wait_dur);
+        if !(control().dormant_error() || (stream.is_none() && retry_after.is_none())) {
+            stream_wake().wait_since(wake_seq, wait_dur);
+        }
         wake_seq = stream_wake().current();
 
         retry_session_save(control(), &data_dir);
@@ -3071,8 +3177,13 @@ fn audio_thread(
             }
         }
 
+        let disconnected = control().phase() == Phase::Disconnected;
+        if disconnected != reported_lost {
+            reported_lost = disconnected;
+            service_sync_state();
+            emit_playback_changed();
+        }
         let Some(output) = stream.as_mut() else {
-            control().set_phase(Phase::Disconnected);
             let ready = retry_after.map(|t| Instant::now() >= t).unwrap_or(true);
             if ready {
                 if let Ok(mut state) = render.lock() {
@@ -3083,12 +3194,16 @@ fn audio_thread(
                         cb_watch =
                             CallbackWatch::new(control().callback_ticks.load(Ordering::Relaxed));
                         stream = Some(s);
-                        reported_lost = false;
                         retry_after = None;
                         say!("output device reopened");
                     }
                     Err(e) => {
                         log::warn!("output device reopen failed: {e}");
+                        if !reported_lost {
+                            reported_lost = true;
+                            service_sync_state();
+                            emit_playback_changed();
+                        }
                         retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
                     }
                 }
@@ -3120,7 +3235,9 @@ fn audio_thread(
                 }
                 Err(e) => log::warn!("stream.pause: {e}"),
             }
-        } else if output.state() == audio_power::OutputStreamState::SuspendedPaused && !want_suspend
+        } else if output.state() == audio_power::OutputStreamState::SuspendedPaused
+            && !want_suspend
+            && !control().dormant_error()
         {
             match output.play() {
                 Ok(()) => {
@@ -3168,11 +3285,7 @@ fn audio_thread(
             events_dropped_seen = dropped;
         }
         if lost {
-            control().set_phase(Phase::Disconnected);
-            if !reported_lost {
-                log::error!("output device disconnected: closing stream and retrying reopen");
-                reported_lost = true;
-            }
+            log::warn!("output stream stopped: reopening");
             // Drop *before* clearing the flag: stream drop joins cpal's worker
             // so the error callback finishes first.
             if let Some(output) = stream.take() {
@@ -3181,9 +3294,8 @@ fn audio_thread(
             control().set_fade_silent(false);
             control().stream_error_seen.clear();
             stalled_since = None;
-            retry_after = Some(Instant::now() + REOPEN_COOLDOWN);
-        } else {
-            reported_lost = false;
+            // The first attempt is immediate. Only failed attempts cool down.
+            retry_after = None;
         }
     }
 }
@@ -3715,6 +3827,7 @@ fn install_audition(engine: Engine) -> Result<(), String> {
     };
     drop(previous);
     playback.paused.store(false, Ordering::Relaxed);
+    service_sync_state();
     stream_wake().notify();
     emit_playback_changed();
     Ok(())
@@ -3750,7 +3863,7 @@ impl AppRuntime {
         if !self.media.is_file(&to).unwrap_or(false) {
             return Err(format!("to track not found: {to_path}"));
         }
-        let _audition = self.core.try_audition_lock()?;
+        let transport = self.core.try_audition_lock()?;
 
         let cold_start = self.playback.get().is_none();
         if cold_start {
@@ -3772,6 +3885,7 @@ impl AppRuntime {
         }
         let sample_rate = playback.sample_rate;
         self.core.prepare_audition(
+            transport,
             &playback.paused,
             || build_audition_engine(&from, &to, Path::new(&cache_dir), sample_rate),
             install_audition,
@@ -3788,6 +3902,9 @@ impl AppRuntime {
     fn resume_autodj(&self) -> Result<(), String> {
         let _audition = self.core.try_audition_lock()?;
         let playback = self.playback.get().ok_or("not playing")?;
+        if !self.core.auditioning() {
+            return Err("no audition".into());
+        }
         self.core.resume_autodj(
             &playback.paused,
             || {
@@ -3802,9 +3919,11 @@ impl AppRuntime {
                     previous
                 };
                 drop(previous);
-                service_sync_state();
             },
-            emit_playback_changed,
+            || {
+                service_sync_state();
+                emit_playback_changed();
+            },
         );
         persist_session();
         Ok(())
@@ -3876,7 +3995,7 @@ impl AppRuntime {
         )?;
         let playback = self.playback.get().ok_or("not playing")?;
         let now_paused = flip_paused(&playback.paused);
-        service_listener_pressed();
+        service_sync_state();
         emit_playback_changed();
         Ok(now_paused)
     }
@@ -3892,8 +4011,7 @@ fn is_paused() -> bool {
     runtime()
         .playback
         .get()
-        .map(|p| p.paused.load(Ordering::Relaxed))
-        .unwrap_or(false)
+        .is_some_and(|p| control().listener_paused(&p.paused))
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -4309,12 +4427,36 @@ mod manual_next_discard_tests {
                 audition: None,
                 stall: StallWatch::new(RATE),
                 was_in_transition: false,
+                overflow: Default::default(),
                 #[cfg(debug_assertions)]
                 ready_after: None,
             })),
             sample_rate: RATE,
         };
         (playback, events)
+    }
+
+    #[test]
+    fn focus_interrupts_the_installed_engine_and_cancels_resume() {
+        let core = ControlCore::new();
+        let (playback, _) = playback_with_events(2);
+        core.set_phase(Phase::Playing);
+        core.park_audition();
+        playback.render.lock().unwrap().audition = Some(
+            Engine::from_prepared(
+                EngineOptions {
+                    output_sample_rate: RATE,
+                    ..Default::default()
+                },
+                vec![track(0), track(1)],
+            )
+            .unwrap(),
+        );
+        assert!(apply_focus(&core, &playback, focus_event(6).unwrap()));
+        assert!(playback.render.lock().unwrap().audition.is_none());
+        assert!(!apply_focus(&core, &playback, focus_event(7).unwrap()));
+        assert!(playback.paused.load(Ordering::Acquire));
+        assert_eq!(core.phase(), Phase::Paused);
     }
 
     #[cfg(debug_assertions)]
@@ -8855,13 +8997,6 @@ fn service_set_running(running: bool) {
     service_call(if running { "startFrom" } else { "stopFrom" });
 }
 
-/// Like `service_sync_state`, for the listener's own play or pause.
-fn service_listener_pressed() {
-    if runtime().service_running.load(Ordering::Relaxed) {
-        service_call("listenerPressedFrom");
-    }
-}
-
 fn service_sync_state() {
     if runtime().service_running.load(Ordering::Relaxed) {
         service_call("syncFrom");
@@ -8995,17 +9130,18 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
             Err(_) => false,
         };
         LAST_FLAG_OK.store(ok, Ordering::Relaxed);
-        let paused = runtime()
-            .playback
-            .get()
-            .map(|p| p.paused.load(Ordering::Relaxed))
-            .unwrap_or(false);
-        return pack_native_control_state(paused, control().phase());
+        return native_control_state();
     }
-
     let Some(playback) = runtime().playback.get() else {
-        return pack_native_control_state(false, control().phase());
+        return native_control_state();
     };
+    if let Some(event) = focus_event(action) {
+        if apply_focus(control(), playback, event) {
+            persist_pause_state(&playback.paused);
+            emit_playback_changed();
+        }
+        return native_control_state();
+    }
     match action {
         0 | 4 | 5 => {
             let audition = control().try_audition_lock();
@@ -9035,7 +9171,7 @@ pub extern "C" fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeContro
         }
         _ => {}
     }
-    pack_native_control_state(playback.paused.load(Ordering::Relaxed), control().phase())
+    native_control_state()
 }
 
 #[cfg(target_os = "android")]

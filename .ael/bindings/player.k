@@ -135,7 +135,6 @@ impl.Bind(ref.requirement("FP-ORCH-003")) {
     verified_by = [
         impl.symbol("test_event_overflow_keeps_state", file = "tck/conformance.py")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-ORCH-004")) {
@@ -180,14 +179,12 @@ impl.Bind(ref.requirement("FP-ORCH-010")) {
         impl.symbol("test_removed_output_cancels_resume", file = "tck/conformance.py")
         impl.file("verification/audio_focus/AudioFocusPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-ORCH-011")) {
     verified_by = [
         impl.symbol("test_interruption_stops_audition", file = "tck/conformance.py")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-ORCH-012")) {
@@ -196,7 +193,6 @@ impl.Bind(ref.requirement("FP-ORCH-012")) {
         impl.symbol("test_dormant_error_recovers", file = "tck/conformance.py")
         impl.file("verification/stream_sleep/StreamSleepPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-ORCH-013")) {

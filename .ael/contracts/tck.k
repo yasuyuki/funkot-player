@@ -144,7 +144,6 @@ impl.Bind(ref.invariant("tck_rejects_broken_players")) {
         impl.symbol("SelfSensitivityTest::test_broken_persistence_fails")
         impl.symbol("SelfSensitivityTest::test_broken_control_trace_fails")
         impl.symbol("SelfSensitivityTest::test_broken_control_fails")
-        impl.symbol("SelfSensitivityTest::test_known_control_defects_match_the_ledger")
         impl.symbol("SelfSensitivityTest::test_every_control_test_and_fault_is_covered")
         impl.symbol("SelfSensitivityTest::test_simulation_rejects_broken_players")
         impl.symbol("SchemasTest::test_control_snapshot_rejects_near_misses")

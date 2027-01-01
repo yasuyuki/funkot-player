@@ -340,10 +340,8 @@ describe the player at its ports instead of its code.
 
 ## Library list, audio focus and stream sleep
 
-Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`
-against the code with `check_audio_focus.py`, and its rules hold; how to run and
-read it is in [verify-audio-focus](../.claude/skills/verify-audio-focus/SKILL.md).
-CI does not run the other two, and their rules hold.
+The original models and their statecharts are retained here. CI replays
+playback traces on AudioFocusPort and StreamSleepPort, as described above.
 
 | Folder | What it covers | Broken rules |
 | --- | --- | --- |

@@ -1,32 +1,3 @@
 {
-  "entries": [
-    {
-      "req_id": "FP-ORCH-011",
-      "issue": 293,
-      "test_id": "control.audition_interruption",
-      "reason": "An interruption or a removed output device during an audition is ignored, so the audition keeps playing.",
-      "removal_condition": "Both stop the audition, and playback stays paused after the interruption ends."
-    },
-    {
-      "req_id": "FP-ORCH-010",
-      "issue": 293,
-      "test_id": "control.noisy_interruption",
-      "reason": "Removing the output device while a resumption is owed is ignored, so playback resumes on another output after the call.",
-      "removal_condition": "The removal cancels the owed resumption."
-    },
-    {
-      "req_id": "FP-ORCH-012",
-      "issue": 293,
-      "test_id": "control.dormant_error",
-      "reason": "An error from a dormant output waits up to 60 s for the next look and then shows a lost output before any attempt to reopen it.",
-      "removal_condition": "The error starts reopening at once, and only a failed attempt shows a lost output."
-    },
-    {
-      "req_id": "FP-ORCH-003",
-      "issue": 293,
-      "test_id": "control.overflow_state",
-      "reason": "A lost event is counted, but the displayed item stays behind the item that plays.",
-      "removal_condition": "After a lost event, the displayed item matches the item that plays."
-    }
-  ]
+  "entries": []
 }

@@ -18,6 +18,7 @@ ext.PermanentRequirement("FP-ORCH-002") {
 ext.PermanentRequirement("FP-ORCH-003") {
     title = "Event loss"
     statement = "When events overflow, the observer learns that some are missing and the player state stays consistent."
+    description = "After a lost track change, the displayed item catches up to the item that plays."
 }
 
 ext.PermanentRequirement("FP-ORCH-004") {
@@ -60,18 +61,19 @@ ext.PermanentRequirement("FP-ORCH-010") {
     title = "Resume after an interruption"
     statement = "Only a pause caused by an interruption resumes by itself, and only while no later event has cancelled that resumption."
     description = """The user's play or pause, removal of the output device and loss of the operating system's observation each cancel it.
-A manual Next request keeps it. No fixed time limit applies."""
+The player keeps observing output removal while a resumption is owed. A manual Next request keeps it. No fixed time limit applies."""
 }
 
 ext.PermanentRequirement("FP-ORCH-011") {
     title = "Interruption during audition"
-    statement = "An interruption or a removed output device also stops an audition, and playback stays paused afterwards."
+    statement = "A transient or permanent focus loss or a removed output device stops an audition, and playback stays paused afterwards."
 }
 
 ext.PermanentRequirement("FP-ORCH-012") {
     title = "Output recovery"
     statement = "The player distinguishes reopening the output from losing it, and shows a lost output only after reopening fails."
     description = """An error from a dormant output starts recovery at once, before the user next presses play.
+This also applies when an error is still outstanding as the output falls asleep.
 If the first open fails, playback has failed. On Windows, a lost device is replaced by the default device.
 On Android, removing the output device pauses playback."""
 }

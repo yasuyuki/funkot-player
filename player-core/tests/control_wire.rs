@@ -95,10 +95,10 @@ fn reopening_requires_a_successful_pull_and_contention_freezes_both_engines() {
         pull(),
     ]);
     let s = |i: usize| &steps[i]["snapshot"];
-    assert_eq!(s(2)["output"], "lost");
+    assert_eq!(s(2)["output"], "reopening");
     assert_eq!(s(3)["output"], "reopening");
-    assert_eq!(s(3)["phase"], "disconnected");
-    assert_eq!(s(5)["phase"], "disconnected");
+    assert_eq!(s(3)["phase"], "starting");
+    assert_eq!(s(5)["phase"], "starting");
     assert_eq!(s(5)["main_frames"], 0);
     assert_eq!(s(5)["main_polls"], 0);
     assert_eq!(s(5)["silent"], true);
@@ -125,7 +125,10 @@ fn audition_uses_the_same_bounded_event_delivery_as_main() {
     for (i, step) in steps[4..].iter().enumerate() {
         assert_eq!(step["dropped"], i + 1);
         assert_eq!(step["snapshot"]["plays"], 1);
-        assert_eq!(step["snapshot"]["now"], "0-0");
-        assert!(step["snapshot"]["in_progress"].is_null());
+        assert_eq!(
+            step["snapshot"]["now"],
+            if i == 2 { "audition-1" } else { "audition-0" }
+        );
+        assert_eq!(step["snapshot"]["in_progress"].is_null(), i != 1);
     }
 }

@@ -27,7 +27,7 @@ VARIABLES
 
 vars == <<paused, auditioning, preparing, installed, wantMain, before, pc, rpc, tpc>>
 
-Running == {"building", "flagged", "swapped", "unmuted"}
+Running == {"muted", "building", "built", "flagged", "swapped", "unmuted"}
 
 TypeOK ==
     /\ paused \in BOOLEAN /\ auditioning \in BOOLEAN /\ preparing \in BOOLEAN
@@ -45,31 +45,42 @@ Init ==
     /\ pc = [r \in Req |-> "idle"]
     /\ rpc = "idle" /\ tpc = "idle"
 
-\* AUDITION_LOCK is held from command entry until the command returns.
-LockHeld == (\E r \in Req : pc[r] \in Running) \/ rpc # "idle" \/ tpc # "idle"
+\* During decode, audition_preparing excludes other transport commands while
+\* the lock is released for OS facts. AudioFocusPort covers interruptions.
+CommandBusy == (\E r \in Req : pc[r] \in Running) \/ rpc # "idle" \/ tpc # "idle"
 
 MainAudible == installed = 0 /\ ~paused
 BannerShown == auditioning \/ preparing
-Building == \E r \in Req : pc[r] = "building"
+Building == \E r \in Req : pc[r] \in {"muted", "building", "built"}
 
 Listen(r) ==
     /\ pc[r] \in {"idle", "done", "failed"}
-    /\ Serialize => ~LockHeld           \* lib.rs:audition_transition | let _audition = self.core.try_audition_lock()?;
-    /\ preparing' = TRUE                \* control_core.rs:prepare_audition | self.audition_preparing.store(true, Ordering::Relaxed);
+    /\ Serialize => ~CommandBusy           \* lib.rs:audition_transition | let transport = self.core.try_audition_lock()?;
+    /\ preparing' = TRUE                \* control_core.rs:prepare_audition | self.audition_preparing.store(true, Ordering::Release);
     /\ before' = [before EXCEPT ![r] = paused]  \* control_core.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
     /\ paused' = TRUE                   \* control_core.rs:prepare_audition | let before = paused.swap(true, Ordering::AcqRel);
-    /\ pc' = [pc EXCEPT ![r] = "building"]
+    /\ pc' = [pc EXCEPT ![r] = "muted"]
     /\ UNCHANGED <<auditioning, installed, wantMain, rpc, tpc>>
 
+BeginDecode(r) ==
+    /\ pc[r] = "muted"                  \* control_core.rs:prepare_audition | drop(transport);
+    /\ pc' = [pc EXCEPT ![r] = "building"]
+    /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, rpc, tpc>>
+
+EndDecode(r) ==
+    /\ pc[r] = "building"               \* control_core.rs:prepare_audition | self.audition_lock.lock()
+    /\ pc' = [pc EXCEPT ![r] = "built"]
+    /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, rpc, tpc>>
+
 PrepareFails(r) ==
-    /\ pc[r] = "building"
+    /\ pc[r] = "built"
     /\ paused' = IF RestoreOnFailure THEN before[r] ELSE FALSE  \* control_core.rs:prepare_audition | paused.store(before, Ordering::Relaxed);
     /\ preparing' = FALSE               \* control_core.rs:prepare_audition | self.audition_preparing.store(false, Ordering::Release);
     /\ pc' = [pc EXCEPT ![r] = "failed"]
     /\ UNCHANGED <<auditioning, installed, wantMain, before, rpc, tpc>>
 
 RaiseAuditioning(r) ==
-    /\ pc[r] = "building"
+    /\ pc[r] = "built"
     /\ auditioning' = TRUE              \* control_core.rs:park_audition | self.set_auditioning(true);
     /\ pc' = [pc EXCEPT ![r] = "flagged"]
     /\ UNCHANGED <<paused, preparing, installed, wantMain, before, rpc, tpc>>
@@ -95,7 +106,7 @@ EndPreparing(r) ==
 PressResume ==
     /\ rpc = "idle"
     /\ BannerShown                      \* PlaybackBar.svelte | {#if auditioning}
-    /\ IF Serialize THEN ~LockHeld      \* lib.rs:resume_autodj | let _audition = self.core.try_audition_lock()?;
+    /\ IF Serialize THEN ~CommandBusy      \* lib.rs:resume_autodj | let _audition = self.core.try_audition_lock()?;
                     ELSE ~preparing     \* the pre-#115 AUDITION_PREPARING guard
     /\ rpc' = "checked"
     /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, pc, tpc>>
@@ -108,7 +119,7 @@ ResumeMutes ==
 
 ResumeClearsAuditioning ==
     /\ rpc = "muted"
-    /\ auditioning' = FALSE             \* control_core.rs:resume_autodj | self.set_auditioning(false);
+    /\ auditioning' = FALSE             \* control_core.rs:restore_mix | s.audition = Audition::Idle;
     /\ rpc' = "restored"
     /\ UNCHANGED <<paused, preparing, installed, wantMain, before, pc, tpc>>
 
@@ -128,7 +139,7 @@ ResumeUnmutes ==
 PressPause ==
     /\ tpc = "idle"
     /\ ~BannerShown                     \* transportMode.ts | if (auditioning) return "off";
-    /\ Serialize => ~LockHeld           \* lib.rs:toggle_pause | let _audition = self.core.try_audition_lock()?;
+    /\ Serialize => ~CommandBusy           \* lib.rs:toggle_pause | let _audition = self.core.try_audition_lock()?;
     /\ ~auditioning /\ ~preparing       \* lib.rs:toggle_pause | ensure_pause_allowed(
     /\ tpc' = "checked"
     /\ UNCHANGED <<paused, auditioning, preparing, installed, wantMain, before, pc, rpc>>
@@ -143,6 +154,7 @@ PauseFlips ==
 Reader == (\E r \in Req : Listen(r)) \/ PressResume \/ PressPause
 
 System ==
+    \/ \E r \in Req : BeginDecode(r) \/ EndDecode(r)
     \/ \E r \in Req : PrepareFails(r)
     \/ \E r \in Req : RaiseAuditioning(r)
     \/ \E r \in Req : SwapInAudition(r)

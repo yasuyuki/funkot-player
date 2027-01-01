@@ -501,7 +501,7 @@ def test_event_overflow_is_reported(sut):
 
 def test_interruption_stops_audition(sut):
     d = control_driver(sut)
-    for event in ("interruption_began", "output_became_noisy"):
+    for event in ("interruption_began", "output_became_noisy", "focus_lost_permanently"):
         d.play()
         d.step(transport("audition"), audition="auditioning")
         d.step(pull(), phase="playing")
@@ -533,6 +533,14 @@ def _dormant(d):
 def test_dormant_error_recovers(sut):
     d = control_driver(sut)
     for error in ("stream_invalidated", "other"):
+        d.play()
+        d.step(transport("pause"))
+        d.step(pull())
+        d.step(audio_error(error))
+        d.step(fault("open"))
+        _expect_state(f"{error} still pending at sleep", d.step(SLEEP, None),
+                      output="lost", phase="disconnected")
+        d.step(CRASH, "crashed")
         # No time passes: only a player that the error itself wakes has tried to reopen.
         _dormant(d)
         d.step(fault("open"))

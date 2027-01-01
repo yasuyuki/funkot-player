@@ -26,6 +26,61 @@ pub struct Rendered<E> {
     pub finished: bool,
 }
 
+/// While the queue is full, retain the latest observation of each kind in
+/// producer-owned storage. Later changes must not overtake this tail. The
+/// consumer takes it under the render lock after draining the older events.
+pub struct Overflow<E, const N: usize> {
+    pending: [Option<E>; N],
+}
+impl<E, const N: usize> Default for Overflow<E, N> {
+    fn default() -> Self {
+        Self {
+            pending: std::array::from_fn(|_| None),
+        }
+    }
+}
+impl<E, const N: usize> Overflow<E, N> {
+    pub fn record(
+        &mut self,
+        tx: &SyncSender<E>,
+        dropped: &AtomicU64,
+        event: E,
+        kind: impl Fn(&E) -> Option<usize>,
+    ) {
+        let event = if self.pending[0].is_none() {
+            let Err(error) = tx.try_send(event) else {
+                return;
+            };
+            match error {
+                std::sync::mpsc::TrySendError::Full(e)
+                | std::sync::mpsc::TrySendError::Disconnected(e) => e,
+            }
+        } else {
+            event
+        };
+        dropped.fetch_add(1, Ordering::Relaxed);
+        if let Some(key) = kind(&event) {
+            let index = self
+                .pending
+                .iter()
+                .position(|slot| slot.as_ref().is_none_or(|other| kind(other) == Some(key)))
+                .expect("one slot per observation kind");
+            self.pending[index] = None;
+            self.pending[index..].rotate_left(1);
+            let last = self
+                .pending
+                .iter()
+                .position(Option::is_none)
+                .unwrap_or(N - 1);
+            self.pending[last] = Some(event);
+        }
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = E> + use<E, N> {
+        std::mem::take(self).pending.into_iter().flatten()
+    }
+}
+
 pub fn record_event<E>(events: &SyncSender<E>, dropped: &AtomicU64, event: E) {
     if events.try_send(event).is_err() {
         dropped.fetch_add(1, Ordering::Relaxed);
@@ -155,6 +210,26 @@ mod tests {
         assert!(errors.is_set());
         errors.clear();
         assert!(!errors.is_set());
+    }
+
+    #[test]
+    fn overflow_keeps_the_latest_changes_in_order_until_drained() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let dropped = AtomicU64::new(0);
+        let mut overflow = Overflow::<usize, 3>::default();
+        let mut record = |event| overflow.record(&tx, &dropped, event, |n| Some(n % 3));
+        record(0);
+        record(1);
+        record(2);
+        assert_eq!(rx.recv(), Ok(0));
+        record(4);
+        record(3);
+        record(5);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(overflow.drain().collect::<Vec<_>>(), [4, 3, 5]);
+        assert_eq!(dropped.load(Ordering::Relaxed), 5);
+        overflow.record(&tx, &dropped, 6, |_| Some(0));
+        assert_eq!(rx.recv(), Ok(6));
     }
 
     #[test]

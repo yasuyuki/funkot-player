@@ -269,7 +269,7 @@
     "requirement.FP-ORCH-006": {
       "verifier_files": {
         "verification/audition/AuditionTrace.tla": {
-          "content_hash": "08836b67bde36781722f65429301c8b011c623b467bdbaff3a2ba37fb2be337c"
+          "content_hash": "f776d8d42186f523a9a1d98d74f8b68e23ffe0e9d415f121add8ac203db09d3c"
         }
       },
       "verifier_symbols": {
@@ -351,21 +351,21 @@
         "tck::conformance::test_interruption_stops_audition": {
           "file": "tck/conformance.py",
           "signature_hash": "1f941d4613fe2de52c47c603d7259fe1b735c8129b93322e56944d44133dcc41",
-          "body_hash": "3284769bee12006d23f1312bdfdd89b7cf58cd0505c612de73efb66ef6e766b8"
+          "body_hash": "368377a282487315693d93b9472a53d18312ddeef01ee3ae5ff6bb27134441b4"
         }
       }
     },
     "requirement.FP-ORCH-012": {
       "verifier_files": {
         "verification/stream_sleep/StreamSleepPortTrace.tla": {
-          "content_hash": "ebf8548b4aca12d0dbcc923f26e50e90a34ce131f7b8969b15e5d7094bbee078"
+          "content_hash": "71403df6dfa06a2f0a01aff8d5942b91d4174749742f8085b251cebf30f0f110"
         }
       },
       "verifier_symbols": {
         "tck::conformance::test_dormant_error_recovers": {
           "file": "tck/conformance.py",
           "signature_hash": "feeef04cff43e82c2e82a8772274cf3d066c11d3aec67dadb6eaa73351f1aaa3",
-          "body_hash": "a2e62d31c41136140f39fc94d98c6de48fa951e5843c3a3ce43d6bb331e6345f"
+          "body_hash": "61ed77ad5866e3214782a9237cb4c3bb6ea05a75a38f6a0057aeb3beeb432d5c"
         },
         "tck::conformance::test_output_recovery": {
           "file": "tck/conformance.py",
@@ -590,17 +590,12 @@
         "tck::test_self_sensitivity::SelfSensitivityTest::test_every_control_test_and_fault_is_covered": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "a83104e668400c3a95b77f129495e4cb32193b245004e9af5fdbb4fac5a79af6",
-          "body_hash": "b5aab8a5bd90e43a3d8a0c1ea57859f4b61cb3f37f7366781cd4bded807aa605"
-        },
-        "tck::test_self_sensitivity::SelfSensitivityTest::test_known_control_defects_match_the_ledger": {
-          "file": "tck/test_self_sensitivity.py",
-          "signature_hash": "ef8b39a0351543888ac6f65fd89c58ce9db91acd318cdabec0b02af1e5891fc3",
-          "body_hash": "fcc616f0af37302e03c427a080259e24e71933b3d4d043510f84de142bd54ad4"
+          "body_hash": "e7973b821bba2d06a36f65bd6cb1dc704487a62571b352a0277d4fe31b7bbe67"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_rejects_broken_players": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "02bd1e0d4d7885cf859ae7d5536387910e2721960b3717a5bb5f377b35b18900",
-          "body_hash": "3366cbd856f988278840d87d4bd31a6b75306ee0b99cdeb0d41e863196495bea"
+          "body_hash": "fda3d44d9b2b512da0aa82f7b8dd8881defee22bfd809290e65afbfb0469d192"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_unclean_shutdown_fails": {
           "file": "tck/test_self_sensitivity.py",

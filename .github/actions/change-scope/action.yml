@@ -9,7 +9,7 @@ outputs:
     value: ${{ steps.scope.outputs.frontend == 'true' || steps.scope.outputs.native == 'true' }}
   other_tlc:
     description: true when a model other than the source switch has to be checked
-    value: ${{ steps.scope.outputs.proof_tlc_manual_next == 'true' || steps.scope.outputs.proof_tlc_audition == 'true' || steps.scope.outputs.proof_tlc_transport_phase == 'true' || steps.scope.outputs.proof_tlc_audio_focus == 'true' }}
+    value: ${{ steps.scope.outputs.proof_tlc_manual_next == 'true' || steps.scope.outputs.proof_tlc_audition == 'true' || steps.scope.outputs.proof_tlc_transport_phase == 'true' }}
   frontend:
     value: ${{ steps.scope.outputs.frontend }}
   native:
@@ -36,8 +36,6 @@ outputs:
     value: ${{ steps.scope.outputs.proof_tlc_audition }}
   proof_tlc_transport_phase:
     value: ${{ steps.scope.outputs.proof_tlc_transport_phase }}
-  proof_tlc_audio_focus:
-    value: ${{ steps.scope.outputs.proof_tlc_audio_focus }}
   proofs:
     value: ${{ steps.scope.outputs.proofs }}
   sha:

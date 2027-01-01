@@ -147,7 +147,7 @@ def kotlin_control_codes(source: str) -> dict[str, int]:
     return {
         name: int(value)
         for name, value in re.findall(
-            r"private const val CONTROL_([A-Z]+)\s*=\s*([0-9]+)", source
+            r"private const val CONTROL_([A-Z_]+)\s*=\s*([0-9]+)", source
         )
     }
 
@@ -207,10 +207,16 @@ def check_jni(root: Path, spec: dict) -> None:
     if got_codes != jni["controlCodes"]:
         fail(f"Kotlin CONTROL_* codes are {got_codes}, expected {jni['controlCodes']}")
 
-    rust_codes = set()
+    focus_codes = {
+        re.sub(r"(?<!^)(?=[A-Z])", "_", event).upper(): int(code)
+        for code, event in re.findall(r"^\s*(\d+) => Some\(([A-Z][a-zA-Z]+)\),", lib, re.M)
+    }
+    if focus_codes != {name: code for name, code in got_codes.items() if code >= 6}:
+        fail(f"Rust focus events disagree with Kotlin: {focus_codes}")
+    rust_codes = set(focus_codes.values())
     if re.search(r"\baction == 3\b", lib):
         rust_codes.add(3)
-    start = lib.find("match action {")
+    start = lib.find("match action {", lib.index("fn Java_jp_hatsuboshi_funkotplayer_PlaybackService_onNativeControl"))
     if start < 0:
         fail("src-tauri/src/lib.rs onNativeControl has no match action block")
     body = lib[start : start + 1200]
@@ -228,7 +234,12 @@ def check_jni(root: Path, spec: dict) -> None:
         fail("identity manifest phaseBits must keep paused in bit 0 and phase shifted by 1")
     if "((phase as i32) << 1) | (paused as i32)" not in lib:
         fail("pack_native_control_state no longer packs paused in bit 0 and phase in bits 1..")
-    if "packed ushr 1" not in kotlin:
+    if (bits["phaseMask"] != 7 or bits["observeBit"] != 4
+            or "((observe as i32) << 4)" not in lib
+            or "PHASE_MASK = 7" not in kotlin or "OBSERVE_BIT = 4" not in kotlin
+            or "(packed and (1 shl OBSERVE_BIT))" not in kotlin):
+        fail("Playback observation must use bit 4 above the three phase bits")
+    if "(packed ushr 1) and PHASE_MASK" not in kotlin:
         fail("PlaybackService.kt no longer unpacks phase with packed ushr 1")
     if "(onNativeControl(CONTROL_QUERY) and 1)" not in kotlin and "and 1" not in kotlin:
         fail("PlaybackService.kt no longer reads the paused bit with and 1")
