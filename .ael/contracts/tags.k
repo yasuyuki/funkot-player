@@ -1,29 +1,65 @@
 import ael
-import ael.impl
 import ael.ref
+import ext
+
+ext.PermanentRequirement("FP-DATA-011") {
+    title = "Tag identity"
+    statement = "A tag is either the production year or a name, and names that differ only in surrounding white space, Unicode composition or ASCII case are one tag."
+    description = """A name is trimmed and saved in NFC. An empty name, a control character and more than 128 Unicode scalar values are refused.
+A year is a number from 1000 to 9999. The name 2024 is not a year."""
+}
+
+ext.PermanentRequirement("FP-DATA-012") {
+    title = "Automatic year"
+    statement = "The automatic year comes only from the best kind of date in the file: recording, then general, then release."
+    description = """It is used when its dates are valid, name one year that is not after the current one, and come from the current extraction.
+Otherwise the player shows whether the year is missing, invalid, conflicting or in the future, and a lower kind never hides that. An original release date is never used."""
+}
+
+ext.PermanentRequirement("FP-DATA-013") {
+    title = "Effective tags"
+    statement = "A track shows the embedded tags that the user did not exclude together with the tags that the user added."
+    description = """The player tells whether a tag is embedded, added or both, and shows the spelling that the user typed.
+Removing a tag excludes it in later scans too, until the user adds it again. A year that the user set or hid replaces the automatic one.
+A track has at most 128 names, and an edit that would exceed the limit is refused. When a file alone exceeds it, only the added names show."""
+}
+
+ext.PermanentRequirement("FP-DATA-014") {
+    title = "Tag edits"
+    statement = "A tag edit changes every target or none, and never writes to a music file."
+    description = """Every target must still have the content that the user saw. Files with the same content share one record.
+An edit that changes nothing is not saved. An edit based on an outdated list, or made while another process holds the tags, is refused and loses no other edit."""
+}
+
+ext.PermanentRequirement("FP-DATA-015") {
+    title = "Manual tag protection"
+    statement = "Manual tags that the player cannot read stay unchanged and refuse edits, while embedded tags stay visible."
+    description = """Schema 1 is converted in memory. The first save that changes something keeps the original as track-tags.v1.json before it writes schema 2.
+An identical copy serves again. A different one is never overwritten, and the save fails."""
+}
 
 ael.Component("tag_store") {
     title = "Manual tag store"
     statement = "Stores the production years, added tags and excluded tags that the user chose for each track."
+    description = "A tag edit never takes playback, queue or cache locks."
     forbids = [
-        ael.Forbid(ref.component("native_player")) {reason = "A tag edit must not take playback, queue or cache locks."}
         ael.Forbid(ref.component("tag_service")) {reason = "The store does not know the library. The service passes it content hashes and automatic tags."}
     ]
+    satisfies = [ref.requirement("FP-DATA-011"), ref.requirement("FP-DATA-014"), ref.requirement("FP-DATA-015")]
     preserves = [ref.invariant("manual_tags_survive"), ref.invariant("tag_batch_is_atomic")]
 }
 
 ael.Component("tag_service") {
     title = "Tag service"
-    statement = "Combines the committed library with manual tags and checks each edit against that library."
+    statement = "Combines the committed index with manual tags and checks each edit against that index."
+    description = """The committed index is an input: each file's path, content hash and embedded metadata, as published by the last finished scan.
+The service never starts a scan, and never takes playback locks or the scan lock. The current year is an input too."""
     uses = [
         ael.Use(ref.component("tag_store")) {purpose = "Reads and saves manual tags."}
-        ael.Use(ref.component("native_player")) {purpose = "Reads the hash index and embedded metadata. The service never takes playback locks or the scan lock."}
     ]
+    satisfies = [ref.requirement("FP-DATA-012"), ref.requirement("FP-DATA-013"), ref.requirement("FP-DATA-014")]
     preserves = [ref.invariant("tag_batch_is_atomic"), ref.invariant("tag_edits_leave_audio_unchanged")]
 }
-
-impl.Bind(ref.component("tag_store")) {owns = [impl.glob("src-tauri/src/track_tags.rs")]}
-impl.Bind(ref.component("tag_service")) {owns = [impl.glob("src-tauri/src/tag_service.rs")]}
 
 ael.State(ref.component("tag_store"), "track_tags_json") {
     form = "store"
@@ -31,9 +67,9 @@ ael.State(ref.component("tag_store"), "track_tags_json") {
     access = "owner_only"
     title = "track-tags.json"
     statement = "Schema 2 stores one manual record per content hash, with each tag stored as its value."
-    description = """Identical copies and renamed files share one record.
+    description = """spec/schemas/track-tags.schema.json defines the format. Identical copies and renamed files share one record.
 An external change to embedded metadata can change the hash. Manual tags do not move to the new hash.
-While an edit runs, track-tags.lock serializes the read, change and write across processes."""
+One exclusive section covers the read, the revision check, the copy of schema 1 and the replacement. Each implementation chooses how to lock."""
     preserves = [ref.invariant("manual_tags_survive")]
 }
 
@@ -51,17 +87,6 @@ When an addition and a suppression of one track meet on one value, the addition 
     preserves = [ref.invariant("manual_tags_survive")]
 }
 
-impl.Bind(ref.component("tag_store").operation("load")) {
-    code = [impl.symbol("TrackTagsStore::load")]
-    verified_by = [
-        impl.symbol("round_trip_corrupt_and_schema_are_fail_closed", purpose = "Compares the bytes of a damaged or unknown file before and after loading.")
-        impl.symbol("v1_genre_and_custom_become_one_tag_and_the_original_is_kept", purpose = "Converts both kinds and checks that loading does not rewrite the file.")
-        impl.symbol("a_v1_tag_without_a_known_kind_is_corrupt")
-        impl.symbol("read_io_error_stays_read_only")
-        impl.symbol("damaged_store_keeps_embedded_reading_but_rejects_edit")
-    ]
-}
-
 ael.Operation(ref.component("tag_store"), "apply_patch") {
     title = "Save a manual edit"
     statement = "Writes one edit for all requested content hashes, or leaves the stored file unchanged."
@@ -71,50 +96,30 @@ The first save after a schema 1 conversion keeps the original bytes as track-tag
     writes = [ref.component("tag_store").state("track_tags_json")]
     errors = {
         backup_differs = "When a different track-tags.v1.json exists, the save fails and neither file changes."
-        busy = "Another process holds track-tags.lock, or a crashed process left it behind."
+        busy = "Another process holds the tags, or a crashed process left its lock behind."
         write_failed = "The previous file and revision stay in force."
     }
     preserves = [ref.invariant("manual_tags_survive"), ref.invariant("tag_batch_is_atomic")]
 }
 
-impl.Bind(ref.component("tag_store").operation("apply_patch")) {
-    code = [impl.symbol("TrackTagsStore::apply_patch_with_auto")]
-    verified_by = [
-        impl.symbol("year_and_batch_patch_are_atomic", purpose = "Counts one write for a batch and none for a rejected or empty edit.")
-        impl.symbol("a_different_v1_backup_is_never_overwritten")
-        impl.symbol("concurrent_edit_conflicts_instead_of_losing_the_first_write")
-    ]
-    unverified = [impl.Gap {reason = "No test leaves track-tags.lock behind and expects busy."}]
-}
-
 ael.Operation(ref.component("tag_service"), "update_track_tags") {
     title = "Update track tags"
-    statement = "Checks every target against the committed library, then saves the patch for their content hashes."
+    statement = "Checks every target against the committed index, then saves the patch for their content hashes."
     description = """Add and remove are patches, not replacements. An omitted year means no change, auto removes the manual override, and unset suppresses the automatic year.
-A file whose modification time or size no longer matches the library is rehashed. A copy or sync that keeps the content can still be edited, and a replaced file is refused.
+A file whose modification time or size no longer matches the index is rehashed. A copy or sync that keeps the content can still be edited, and a replaced file is refused.
 Paths with the same hash share one manual record. changed and no_op count unique content hashes, not displayed paths."""
     calls = [ref.component("tag_store").operation("apply_patch")]
     pre = ["The caller sends the revision from its latest tag list and the expected hash of every target."]
     errors = {
         invalid_input = "The patch or target list is not valid."
-        identity_unavailable = "The library is not ready, or a target has no resolved content hash in it."
+        identity_unavailable = "No index is committed yet, or a target has no resolved content hash in it."
         identity_changed = "A target's content no longer has the expected hash."
-        stale_revision = "The library, the current year or the manual tags changed after the caller's list."
+        stale_revision = "The index, the current year or the manual tags changed after the caller's list."
         store_read_only = "The manual tag file is damaged, unreadable or has an unknown schema."
         persist_failed = "The save failed."
         busy = "Another edit holds the store."
     }
     preserves = [ref.invariant("tag_batch_is_atomic"), ref.invariant("tag_edits_leave_audio_unchanged")]
-}
-
-impl.Bind(ref.component("tag_service").operation("update_track_tags")) {
-    code = [impl.symbol("update", file = "src-tauri/src/tag_service.rs"), impl.symbol("store_error")]
-    verified_by = [
-        impl.symbol("source_replacement_missing_and_wrong_identity_refuse_entire_batch")
-        impl.symbol("touched_source_with_same_content_can_still_be_edited")
-        impl.symbol("automatic_changes_invalidate_revision_and_no_op_does_not")
-        impl.symbol("duplicate_paths_share_one_transaction_and_all_displays")
-    ]
 }
 
 ael.Invariant("tag_batch_is_atomic") {
@@ -124,13 +129,6 @@ ael.Invariant("tag_batch_is_atomic") {
     scope = [ref.component("tag_store"), ref.component("tag_service")]
 }
 
-impl.Bind(ref.invariant("tag_batch_is_atomic")) {
-    verified_by = [
-        impl.symbol("source_replacement_missing_and_wrong_identity_refuse_entire_batch", purpose = "Adds one missing target to a valid batch and expects no file.")
-        impl.symbol("apply_patch_persistence_failure_keeps_disk_snapshot_and_revision", purpose = "Fails the write at three stages and compares the file bytes.")
-    ]
-}
-
 ael.Invariant("manual_tags_survive") {
     title = "Manual tags survive"
     statement = "The player never replaces manual tags that it cannot read with empty data."
@@ -138,23 +136,10 @@ ael.Invariant("manual_tags_survive") {
     scope = [ref.component("tag_store")]
 }
 
-impl.Bind(ref.invariant("manual_tags_survive")) {
-    verified_by = [
-        impl.symbol("round_trip_corrupt_and_schema_are_fail_closed", purpose = "Compares the bytes of a damaged or unknown file before and after loading.")
-        impl.symbol("unknown_schema_is_distinguished_before_decoding_its_future_shape", purpose = "Refuses an edit to an unknown schema and compares the bytes.")
-        impl.symbol("a_different_v1_backup_is_never_overwritten")
-    ]
-    unverified = [impl.Gap {reason = "No test runs cache cleanup beside a manual tag file."}]
-}
-
 ael.Invariant("tag_edits_leave_audio_unchanged") {
     title = "Audio files stay unchanged"
     statement = "Reading or editing tags never writes to a music file."
     scope = [ref.component("tag_service")]
-}
-
-impl.Bind(ref.invariant("tag_edits_leave_audio_unchanged")) {
-    verified_by = [impl.symbol("edits_survive_scan_restart_and_leave_sources_and_other_data_unchanged", purpose = "Compares the bytes and modification time of the source file.")]
 }
 
 ael.Decision("tags_are_a_year_or_a_name") {

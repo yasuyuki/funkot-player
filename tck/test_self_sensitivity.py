@@ -19,6 +19,7 @@ import runner
 from conformance import Case, ConformanceFailure, control_driver
 from fake_player import FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
+from fake_tags import TAG_FAULTS
 from json_schema import ValidationError
 from sut import WIRE
 
@@ -58,6 +59,19 @@ CONTROL_FAULTS = {
     "control.dormant_error": ("dormant_error_waits",),
     "control.overflow_state": ("overflow_stale",),
 }
+# The rule that each tags test must see broken. fake_tags.py describes the faults.
+TAGS_TEST_FAULTS = {
+    "tags.identity": ("case_splits_tags", "nfc_skipped", "long_name_accepted", "number_is_year"),
+    "tags.automatic_year": ("lower_rank_hides_problem", "original_year_used", "future_year_used",
+                            "outdated_metadata_used"),
+    "tags.effective": ("embedded_spelling_wins", "add_keeps_removal", "limit_ignores_embedded"),
+    "tags.batch": ("partial_batch", "copies_differ", "no_op_saves", "replaced_file_edited",
+                   "music_written"),
+    "tags.concurrent": ("stale_overwrites", "lock_ignored"),
+    "tags.save_failure": ("failed_save_shown",),
+    "tags.migration": ("load_converts_file", "backup_missing", "backup_overwritten"),
+    "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
+}
 
 
 def command_line(*arguments):
@@ -67,9 +81,9 @@ def command_line(*arguments):
 
 class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
-        # The control tests have their own checks below, so the other checks need not repeat them.
+        # The control and tags tests have their own checks below, so the others need not repeat them.
         others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys()]
+                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys()]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -134,7 +148,7 @@ class SelfSensitivityTest(unittest.TestCase):
         # The body makes its own handshake, as the tests of a required capability do.
         cases = tuple(Case(f"optional.{name}", "FP-UI-001", control_driver, capability=name)
                       for name in OPTIONAL_CAPABILITIES)
-        for behavior, outcome in (("none", "SKIP"), ("declares_optional", "PASS")):
+        for behavior, outcome in (("required_only", "SKIP"), ("declares_optional", "PASS")):
             with self.subTest(behavior=behavior), \
                     mock.patch.object(runner, "CASES", (*runner.CASES, *cases)):
                 status, output = self.run_fake(behavior)
@@ -202,6 +216,19 @@ class SelfSensitivityTest(unittest.TestCase):
         used = {fault for faults in CONTROL_FAULTS.values() for fault in faults}
         self.assertEqual(FAULTS.keys(), used)
 
+    def test_broken_tags_fail(self):
+        for test_id, faults in TAGS_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_tags_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.capability == "tags"}
+        self.assertEqual(tests, TAGS_TEST_FAULTS.keys())
+        used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(TAG_FAULTS.keys(), used)
+
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
         ledger = self.directory / "empty.json"
@@ -239,6 +266,21 @@ class SelfSensitivityTest(unittest.TestCase):
                         fault, "--dst-profile", profile, "--dst-seeds", str(seed))
                     self.assertEqual(status, 1, output)
                     self.assertIn(f"FAIL dst.{profile} seed {seed}", output)
+
+    def test_simulation_rejects_every_broken_tag_rule(self):
+        fixed = [str(seed) for profile, seed in dst.fixed_seeds() if profile == "tags"]
+        for fault in TAG_FAULTS:
+            with self.subTest(fault=fault):
+                status, output = self.simulate(
+                    fault, "--dst-profile", "tags", "--dst-seeds", *fixed)
+                self.assertEqual(status, 1, output)
+                self.assertIn("FAIL dst.tags", output)
+                self.assertIn("FP-DATA-01", output)
+
+    def test_simulation_skips_an_undeclared_capability(self):
+        status, output = self.simulate("required_only", "--dst-profile", "tags", "--dst-seeds")
+        self.assertEqual((status, output.count("SKIP dst.tags"), output.count("PASS ")),
+                         (0, 3, 0), output)
 
     def test_simulation_failure_can_be_reproduced(self):
         arguments = ("--dst-profile", "playback", "--dst-seeds", "1")

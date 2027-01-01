@@ -4,6 +4,8 @@ mod control;
 mod persistence;
 #[path = "tck/progress.rs"]
 mod progress;
+#[path = "tck/tags.rs"]
+mod tags;
 use funkot_player_core::audio_power::{FadeSignal, StreamErrorMark};
 use funkot_player_core::engine_observation::{EngineObservation, EngineSnapshot};
 use funkot_player_core::output_guard;
@@ -89,6 +91,7 @@ fn pull(req: PullRequest) -> Value {
 
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut control = control::Supervisor::default();
+    let mut tags = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -112,7 +115,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         wire_version: WIRE_VERSION,
                         spec_edition: SPEC_EDITION,
                         sut_name: env!("CARGO_BIN_NAME"),
-                        capabilities: &["handshake", "audio", "persistence", "control"],
+                        capabilities: &["handshake", "audio", "persistence", "control", "tags"],
                     },
                 )?;
             }
@@ -145,6 +148,20 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             Some(Operation::Persistence(req)) => {
                 let reply = match persistence::exercise(&req) {
                     Ok(observed) => json!({"type":"res","id":req.id,"ok":true,"observed":observed}),
+                    Err(e) => {
+                        json!({"type":"res","id":req.id,"ok":false,"error":{"code":"invalid_request","message":e.to_string()}})
+                    }
+                };
+                serde_json::to_writer(&mut output, &reply)?;
+            }
+            Some(Operation::Tags(req)) => {
+                let reply = match tags::step(&mut tags, req.command) {
+                    Ok(mut reply) => {
+                        reply["type"] = json!("res");
+                        reply["id"] = json!(req.id);
+                        reply["ok"] = json!(true);
+                        reply
+                    }
                     Err(e) => {
                         json!({"type":"res","id":req.id,"ok":false,"error":{"code":"invalid_request","message":e.to_string()}})
                     }
@@ -246,7 +263,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

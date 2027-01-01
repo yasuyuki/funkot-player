@@ -7,7 +7,8 @@ metadata is a candidate for the tag store; manual edits and exclusions are
 resolved separately and remain authoritative.
 
 `src-tauri/src/audio_metadata.rs` uses the Symphonia 0.6 metadata probe without
-decoding audio.  It reads every metadata revision and both media-level and
+decoding audio; `player-core/src/tag_core/year.rs` then resolves the year.
+The probe reads every metadata revision and both media-level and
 per-track tag collections.  Symphonia 0.6's WAV reader parses RIFF INFO, but
 its constructor retains only `opts.external_data.metadata`, discarding that
 local result. WAV therefore has a narrow, read-only fallback for `INAM`,
@@ -116,10 +117,10 @@ store generation. A track includes nullable `content_hash`, `effective` tags
 `diagnostics`. Origin is `embedded`, `manual`, or `both`. Keys include their
 kind, for example `year:2024`, `tag:funkot`, and `tag:2024`. The only kinds are
 `year` and `tag`: an embedded genre and a value the user typed are the same tag
-([decision `tags_are_a_year_or_a_name`](../.ael/tags/tags.k)).
+([decision `tags_are_a_year_or_a_name`](../.ael/contracts/tags.k)).
 
 The typed definitions in `src/lib/tauri.ts` and their corresponding Rust
-structures in `src-tauri/src/tag_service.rs` are the field-level contract.
+structures in `player-core/src/tag_core.rs` are the field-level contract.
 `update_track_tags` receives this example through the Tauri `request` argument:
 
 ```json
@@ -134,7 +135,7 @@ structures in `src-tauri/src/tag_service.rs` are the field-level contract.
 }
 ```
 
-The [AEL spec](../.ael/tags/tags.k) defines how an update checks its targets, what
+The [AEL spec](../.ael/contracts/tags.k) defines how an update checks its targets, what
 the patch and the response counts mean, and every error code. Manual-store
 recovery and backup are documented in [local data](local-data.md).
 
@@ -252,7 +253,7 @@ analysis facts. **Back to the list** returns focus to the same row.
 
 ## Identity and data protection
 
-The [AEL spec](../.ael/tags/tags.k) defines how manual tags follow the content
+The [AEL spec](../.ael/contracts/tags.k) defines how manual tags follow the content
 hash, how schema 1 converts to schema 2, and what happens to a damaged or
 unknown file. See [local data](local-data.md) for backup and stale-lock recovery.
 Tags are not exported, imported or added to the feedback ZIP.

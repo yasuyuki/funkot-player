@@ -1,25 +1,17 @@
-#[cfg(test)]
-use std::cell::Cell;
+//! Manual tags: what the user chose for each content hash, and the rules for changing it.
+//! The store does not know the library. Its caller passes content hashes and automatic tags.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use unicode_normalization::UnicodeNormalization;
 
-const FILE_NAME: &str = "track-tags.json";
-const LOCK_NAME: &str = "track-tags.lock";
+use crate::ports::driven::tag_store::{FileTagPersistence, TagPersistence, TagSave};
+
 const SCHEMA_VERSION: u32 = 2;
-/// The v1 bytes are kept here when the first v2 save replaces them.
-const V1_BACKUP_NAME: &str = "track-tags.v1.json";
-const MAX_TAGS: usize = 128;
+pub const MAX_TAGS: usize = 128;
 const MAX_SCALARS: usize = 128;
-#[cfg(test)]
-thread_local! {
-    static FAIL_NEXT_PERSIST: Cell<u8> = const { Cell::new(0) };
-    static SUCCESSFUL_PERSISTS: Cell<usize> = const { Cell::new(0) };
-}
 
 /// A tag other than the year. There is deliberately no kind: an embedded
 /// genre and a value the user typed are the same tag (AEL decision tags_are_a_year_or_a_name).
@@ -81,24 +73,15 @@ pub enum YearState {
     Unset,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct ManualRecord {
+/// The manual record of one content hash. A hash without a record has the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TrackManualState {
     #[serde(default)]
-    year: YearState,
+    pub year: YearState,
     #[serde(default)]
-    manual_additions: Vec<Tag>,
+    pub manual_additions: Vec<Tag>,
     #[serde(default)]
-    suppressed_auto_tags: Vec<Tag>,
-}
-
-impl Default for ManualRecord {
-    fn default() -> Self {
-        Self {
-            year: YearState::Auto,
-            manual_additions: vec![],
-            suppressed_auto_tags: vec![],
-        }
-    }
+    pub suppressed_auto_tags: Vec<Tag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -107,7 +90,7 @@ struct Document {
     #[serde(default)]
     generation: u64,
     #[serde(default)]
-    tracks: BTreeMap<String, ManualRecord>,
+    tracks: BTreeMap<String, TrackManualState>,
     /// The v1 file this document was converted from, until a save keeps it.
     #[serde(skip)]
     converted_from_v1: Option<Vec<u8>>,
@@ -153,13 +136,6 @@ pub struct TrackTagPatch {
 pub struct Snapshot {
     pub revision: String,
     pub tracks: BTreeMap<String, TrackManualState>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TrackManualState {
-    pub year: YearState,
-    pub manual_additions: Vec<Tag>,
-    pub suppressed_auto_tags: Vec<Tag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +188,7 @@ pub fn effective_tags(auto: &[Tag], manual: &TrackManualState) -> Vec<EffectiveT
 
 pub struct TrackTagsStore {
     dir: PathBuf,
+    files: Box<dyn TagPersistence>,
     state: Mutex<StoreState>,
 }
 
@@ -223,27 +200,31 @@ enum StoreState {
     ReadOnly(LoadState),
 }
 
+impl StoreState {
+    fn saved(document: Document) -> Self {
+        Self::Ready {
+            document,
+            load_state: LoadState::Ready,
+        }
+    }
+
+    fn document(&self) -> Result<&Document, StoreError> {
+        match self {
+            Self::Ready { document, .. } => Ok(document),
+            Self::ReadOnly(problem) => Err(StoreError::ReadOnly(problem.clone())),
+        }
+    }
+}
+
 impl TrackTagsStore {
     pub fn load(dir: impl Into<PathBuf>) -> Self {
+        Self::load_with(dir, Box::new(FileTagPersistence))
+    }
+
+    pub fn load_with(dir: impl Into<PathBuf>, files: Box<dyn TagPersistence>) -> Self {
         let dir = dir.into();
-        let state = match read_document(&dir) {
-            Ok((state, Some(doc))) => {
-                debug_assert_eq!(state, LoadState::Ready);
-                StoreState::Ready {
-                    document: doc,
-                    load_state: state,
-                }
-            }
-            Ok((state, None)) => StoreState::Ready {
-                document: Document::default(),
-                load_state: state,
-            },
-            Err(state) => StoreState::ReadOnly(state),
-        };
-        Self {
-            dir,
-            state: Mutex::new(state),
-        }
+        let state = Mutex::new(read_state(files.read(&dir)));
+        Self { dir, files, state }
     }
 
     pub fn load_state(&self) -> LoadState {
@@ -255,45 +236,18 @@ impl TrackTagsStore {
 
     pub fn snapshot(&self) -> Result<Snapshot, StoreError> {
         let state = self.state.lock().expect("track tag state mutex poisoned");
-        let StoreState::Ready { document: doc, .. } = &*state else {
-            return Err(read_only_error(&state));
-        };
-        Ok(snapshot_of(doc))
+        state.document().map(snapshot_of)
     }
 
     #[cfg(test)]
     pub fn reload(&self) -> Result<Snapshot, StoreError> {
         let mut state = self.state.lock().expect("track tag state mutex poisoned");
-        match read_document(&self.dir) {
-            Ok((load_state, Some(document))) => {
-                let snapshot = snapshot_of(&document);
-                *state = StoreState::Ready {
-                    document,
-                    load_state,
-                };
-                Ok(snapshot)
-            }
-            Ok((load_state, None)) => {
-                let document = Document::default();
-                let snapshot = snapshot_of(&document);
-                *state = StoreState::Ready {
-                    document,
-                    load_state,
-                };
-                Ok(snapshot)
-            }
-            Err(problem) => {
-                *state = StoreState::ReadOnly(problem.clone());
-                Err(StoreError::ReadOnly(problem))
-            }
-        }
+        *state = read_state(self.files.read(&self.dir));
+        state.document().map(snapshot_of)
     }
 
-    /// Locks in this order: the process-local state mutex, then the portable
-    /// create-new lockfile. It never takes playback, queue, or cache locks.
-    /// The lockfile avoids `File::lock`, which Android filesystems may reject.
     /// Apply with no embedded metadata. Callers that have metadata should use
-    /// [`apply_patch_with_auto`] so the effective-tag limit includes it.
+    /// [`Self::apply_patch_with_auto`] so the effective-tag limit includes it.
     #[cfg(test)]
     pub fn apply_patch(
         &self,
@@ -304,6 +258,8 @@ impl TrackTagsStore {
         self.apply_patch_with_auto(hashes, expected_revision, patch, &BTreeMap::new())
     }
 
+    /// Locks in this order: the process-local state mutex, then the exclusive section of the
+    /// file. It never takes playback, queue, or cache locks.
     pub fn apply_patch_with_auto(
         &self,
         hashes: &[String],
@@ -317,73 +273,43 @@ impl TrackTagsStore {
         }
         let hashes: BTreeSet<_> = hashes.iter().cloned().collect();
         let mut state = self.state.lock().expect("track tag state mutex poisoned");
-        if !matches!(*state, StoreState::Ready { .. }) {
-            return Err(read_only_error(&state));
-        }
-        let _file_lock = FileLock::acquire(&self.dir).map_err(map_io)?;
-        let disk = match read_document(&self.dir) {
-            Ok((_, Some(doc))) => doc,
-            Ok((_, None)) => Document::default(),
-            Err(problem) => {
-                *state = StoreState::ReadOnly(problem.clone());
-                return Err(StoreError::ReadOnly(problem));
-            }
-        };
-        if revision_of(&disk) != expected_revision {
-            *state = StoreState::Ready {
-                document: disk,
-                load_state: LoadState::Ready,
-            };
-            return Err(StoreError::Conflict);
-        }
-        let mut updated = disk.clone();
-        let mut changed = 0;
-        for hash in &hashes {
-            let before = updated.tracks.get(hash).cloned().unwrap_or_default();
-            let after = apply_one(before.clone(), patch)?;
-            let manual = TrackManualState {
-                year: after.year.clone(),
-                manual_additions: after.manual_additions.clone(),
-                suppressed_auto_tags: after.suppressed_auto_tags.clone(),
-            };
-            if effective_tags(
-                auto_by_hash.get(hash).map(Vec::as_slice).unwrap_or(&[]),
-                &manual,
-            )
-            .len()
-                > MAX_TAGS
-            {
-                return Err(StoreError::InvalidPatch);
-            }
-            if before != after {
-                updated.tracks.insert(hash.clone(), after);
-                changed += 1;
-            }
-        }
-        if changed == 0 {
-            *state = StoreState::Ready {
-                document: disk.clone(),
-                load_state: LoadState::Ready,
-            };
-            return Ok(ApplyResult {
-                changed: 0,
-                no_op: hashes.len(),
-                revision: revision_of(&disk),
-            });
-        }
-        updated.generation = disk
-            .generation
-            .checked_add(1)
-            .ok_or(StoreError::Io("revision exhausted".into()))?;
-        if let Some(v1) = updated.converted_from_v1.take() {
-            keep_v1_bytes(&self.dir, &v1).map_err(map_io)?;
-        }
-        persist_document(&self.dir, &updated).map_err(map_io)?;
-        let revision = revision_of(&updated);
-        *state = StoreState::Ready {
-            document: updated,
-            load_state: LoadState::Ready,
-        };
+        state.document()?;
+        // Set by the decision. The state changes only after the files took the save.
+        let mut decided = Err(StoreError::Busy);
+        self.files
+            .update(&self.dir, &mut |disk| {
+                let disk = match read_state(disk) {
+                    StoreState::Ready { document, .. } => document,
+                    StoreState::ReadOnly(problem) => {
+                        *state = StoreState::ReadOnly(problem.clone());
+                        decided = Err(StoreError::ReadOnly(problem));
+                        return None;
+                    }
+                };
+                if revision_of(&disk) != expected_revision {
+                    *state = StoreState::saved(disk);
+                    decided = Err(StoreError::Conflict);
+                    return None;
+                }
+                match edit_document(&disk, &hashes, patch, auto_by_hash) {
+                    Ok(Some((updated, changed, save))) => {
+                        decided = Ok((updated, changed));
+                        Some(save)
+                    }
+                    Ok(None) => {
+                        decided = Ok((disk, 0));
+                        None
+                    }
+                    Err(error) => {
+                        decided = Err(error);
+                        None
+                    }
+                }
+            })
+            .map_err(map_io)?;
+        let (document, changed) = decided?;
+        let revision = revision_of(&document);
+        *state = StoreState::saved(document);
         Ok(ApplyResult {
             changed,
             no_op: hashes.len() - changed,
@@ -394,45 +320,57 @@ impl TrackTagsStore {
     #[cfg(test)]
     pub fn record(&self, hash: &str) -> Result<TrackManualState, StoreError> {
         let state = self.state.lock().expect("track tag state mutex poisoned");
-        let StoreState::Ready { document: doc, .. } = &*state else {
-            return Err(read_only_error(&state));
-        };
-        let record = doc.tracks.get(hash).cloned().unwrap_or_default();
-        Ok(TrackManualState {
-            year: record.year,
-            manual_additions: record.manual_additions,
-            suppressed_auto_tags: record.suppressed_auto_tags,
-        })
+        Ok(state
+            .document()?
+            .tracks
+            .get(hash)
+            .cloned()
+            .unwrap_or_default())
     }
+}
+
+/// Applies one patch to every hash in memory. None means that nothing changes.
+fn edit_document(
+    disk: &Document,
+    hashes: &BTreeSet<String>,
+    patch: &TrackTagPatch,
+    auto_by_hash: &BTreeMap<String, Vec<Tag>>,
+) -> Result<Option<(Document, usize, TagSave)>, StoreError> {
+    let mut updated = disk.clone();
+    let mut changed = 0;
+    for hash in hashes {
+        let before = updated.tracks.get(hash).cloned().unwrap_or_default();
+        let after = apply_one(before.clone(), patch)?;
+        let auto = auto_by_hash.get(hash).map(Vec::as_slice).unwrap_or(&[]);
+        if effective_tags(auto, &after).len() > MAX_TAGS {
+            return Err(StoreError::InvalidPatch);
+        }
+        if before != after {
+            updated.tracks.insert(hash.clone(), after);
+            changed += 1;
+        }
+    }
+    if changed == 0 {
+        return Ok(None);
+    }
+    updated.generation = disk
+        .generation
+        .checked_add(1)
+        .ok_or(StoreError::Io("revision exhausted".into()))?;
+    let v1_original = updated.converted_from_v1.take();
+    let bytes = serde_json::to_vec_pretty(&updated).map_err(|e| StoreError::Io(e.to_string()))?;
+    let save = TagSave { bytes, v1_original };
+    Ok(Some((updated, changed, save)))
 }
 
 fn snapshot_of(doc: &Document) -> Snapshot {
     Snapshot {
         revision: revision_of(doc),
-        tracks: doc
-            .tracks
-            .iter()
-            .map(|(hash, r)| {
-                (
-                    hash.clone(),
-                    TrackManualState {
-                        year: r.year.clone(),
-                        manual_additions: r.manual_additions.clone(),
-                        suppressed_auto_tags: r.suppressed_auto_tags.clone(),
-                    },
-                )
-            })
-            .collect(),
+        tracks: doc.tracks.clone(),
     }
 }
 fn revision_of(doc: &Document) -> String {
     format!("track-tags-v{SCHEMA_VERSION}:{}", doc.generation)
-}
-fn read_only_error(state: &StoreState) -> StoreError {
-    match state {
-        StoreState::ReadOnly(s) => StoreError::ReadOnly(s.clone()),
-        StoreState::Ready { .. } => unreachable!(),
-    }
 }
 fn map_io(e: io::Error) -> StoreError {
     if e.kind() == io::ErrorKind::WouldBlock {
@@ -464,7 +402,10 @@ fn validate_patch(patch: &TrackTagPatch) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn apply_one(mut record: ManualRecord, patch: &TrackTagPatch) -> Result<ManualRecord, StoreError> {
+fn apply_one(
+    mut record: TrackManualState,
+    patch: &TrackTagPatch,
+) -> Result<TrackManualState, StoreError> {
     if let Some(year) = &patch.year_change {
         record.year = year.clone();
     }
@@ -491,7 +432,7 @@ fn apply_one(mut record: ManualRecord, patch: &TrackTagPatch) -> Result<ManualRe
     Ok(record)
 }
 
-fn canonicalize(record: &mut ManualRecord) {
+fn canonicalize(record: &mut TrackManualState) {
     let mut additions = BTreeMap::new();
     for tag in record.manual_additions.drain(..) {
         additions.insert(tag.key(), tag);
@@ -504,12 +445,21 @@ fn canonicalize(record: &mut ManualRecord) {
     record.suppressed_auto_tags = suppressed.into_values().collect();
 }
 
-fn read_document(dir: &Path) -> Result<(LoadState, Option<Document>), LoadState> {
-    let bytes = match fs::read(dir.join(FILE_NAME)) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((LoadState::Missing, None)),
-        Err(_) => return Err(LoadState::IoError),
-    };
+fn read_state(file: io::Result<Option<Vec<u8>>>) -> StoreState {
+    match file {
+        Ok(None) => StoreState::Ready {
+            document: Document::default(),
+            load_state: LoadState::Missing,
+        },
+        Ok(Some(bytes)) => match parse_document(bytes) {
+            Ok(document) => StoreState::saved(document),
+            Err(problem) => StoreState::ReadOnly(problem),
+        },
+        Err(_) => StoreState::ReadOnly(LoadState::IoError),
+    }
+}
+
+fn parse_document(bytes: Vec<u8>) -> Result<Document, LoadState> {
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| LoadState::Corrupt)?;
     let mut doc: Document = match value
@@ -543,7 +493,7 @@ fn read_document(dir: &Path) -> Result<(LoadState, Option<Document>), LoadState>
             }
         }
     }
-    Ok((LoadState::Ready, Some(doc)))
+    Ok(doc)
 }
 
 /// v1 tags carried a genre or custom kind. Both kinds become the same tag; when
@@ -596,7 +546,7 @@ fn convert_v1(value: serde_json::Value, bytes: Vec<u8>) -> Result<Document, Load
                 .collect();
             (
                 hash,
-                ManualRecord {
+                TrackManualState {
                     year: r.year,
                     manual_additions,
                     suppressed_auto_tags,
@@ -612,85 +562,52 @@ fn convert_v1(value: serde_json::Value, bytes: Vec<u8>) -> Result<Document, Load
     })
 }
 
-/// Keeps the v1 original next to the store before v2 replaces it. An existing
-/// copy with other bytes is never overwritten.
-fn keep_v1_bytes(dir: &Path, bytes: &[u8]) -> io::Result<()> {
-    let path = dir.join(V1_BACKUP_NAME);
-    match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut file) => {
-            file.write_all(bytes)?;
-            file.sync_all()
-        }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fs::read(&path)? == bytes => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(io::Error::other(
-            "a different v1 backup of track tags already exists",
-        )),
-        Err(e) => Err(e),
-    }
-}
-
-fn persist_document(dir: &Path, doc: &Document) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let bytes = serde_json::to_vec_pretty(doc)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    #[cfg(test)]
-    fail_persist_stage(1)?;
-    tmp.write_all(&bytes)?;
-    #[cfg(test)]
-    fail_persist_stage(2)?;
-    tmp.as_file().sync_all()?;
-    #[cfg(test)]
-    fail_persist_stage(3)?;
-    tmp.persist(dir.join(FILE_NAME))
-        .map_err(|error| error.error)?;
-    #[cfg(test)]
-    SUCCESSFUL_PERSISTS.with(|count| count.set(count.get() + 1));
-    Ok(())
-}
-
-#[cfg(test)]
-fn fail_persist_stage(stage: u8) -> io::Result<()> {
-    if FAIL_NEXT_PERSIST.with(|fail| {
-        if fail.get() == stage {
-            fail.set(0);
-            true
-        } else {
-            false
-        }
-    }) {
-        return Err(io::Error::other("injected persistence failure"));
-    }
-    Ok(())
-}
-
-struct FileLock {
-    path: PathBuf,
-}
-impl FileLock {
-    fn acquire(dir: &Path) -> io::Result<Self> {
-        fs::create_dir_all(dir)?;
-        let path = dir.join(LOCK_NAME);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => Ok(Self { path }),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "track tag store is busy",
-            )),
-            Err(e) => Err(e),
-        }
-    }
-}
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::driven::tag_store::{FILE_NAME, V1_BACKUP_NAME};
+    use std::fs::{self, File};
+    use std::io::Write;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    /// Counts replacements of the tag file and fails the step that `fail` names:
+    /// 1 before the write, 2 after it, 3 at the replacement, 4 in the v1 backup.
+    #[derive(Default)]
+    struct Probe {
+        fail: Arc<AtomicUsize>,
+        replaced: Arc<AtomicUsize>,
+    }
+    impl Probe {
+        fn fail_at(&self, step: usize) -> io::Result<()> {
+            match self
+                .fail
+                .compare_exchange(step, 0, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => Err(io::Error::other("injected persistence failure")),
+                Err(_) => Ok(()),
+            }
+        }
+    }
+    impl TagPersistence for Probe {
+        fn write_candidate(&self, file: &mut File, name: &str, bytes: &[u8]) -> io::Result<()> {
+            if name == V1_BACKUP_NAME {
+                file.write_all(&bytes[..bytes.len() / 2])?;
+                self.fail_at(4)?;
+                return file.write_all(&bytes[bytes.len() / 2..]);
+            }
+            self.fail_at(1)?;
+            file.write_all(bytes)?;
+            self.fail_at(2)
+        }
+        fn replace(&self, tmp: tempfile::NamedTempFile, dest: &Path) -> io::Result<()> {
+            self.fail_at(3)?;
+            FileTagPersistence.replace(tmp, dest)?;
+            self.replaced.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
 
     struct TempDir(PathBuf);
     impl TempDir {
@@ -754,9 +671,10 @@ mod tests {
 
     #[test]
     fn year_and_batch_patch_are_atomic() {
-        SUCCESSFUL_PERSISTS.with(|count| count.set(0));
         let d = TempDir::new("batch");
-        let s = TrackTagsStore::load(&d.0);
+        let probe = Probe::default();
+        let replaced = probe.replaced.clone();
+        let s = TrackTagsStore::load_with(&d.0, Box::new(probe));
         let rev = s.snapshot().unwrap().revision;
         let r = s
             .apply_patch(
@@ -769,7 +687,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!((r.changed, r.no_op), (2, 0));
-        assert_eq!(SUCCESSFUL_PERSISTS.with(Cell::get), 1);
+        assert_eq!(replaced.load(Ordering::SeqCst), 1);
         let before = s.snapshot().unwrap();
         assert!(matches!(
             s.apply_patch(
@@ -793,7 +711,7 @@ mod tests {
             .unwrap();
         assert_eq!((r.changed, r.no_op), (0, 2));
         assert_eq!(r.revision, before.revision);
-        assert_eq!(SUCCESSFUL_PERSISTS.with(Cell::get), 1);
+        assert_eq!(replaced.load(Ordering::SeqCst), 1);
         eprintln!("tag-store batch: unique_hashes=2 successful_json_replacements=1 invalid_and_noop_additional_saves=0");
     }
 
@@ -856,14 +774,16 @@ mod tests {
     #[test]
     fn apply_patch_persistence_failure_keeps_disk_snapshot_and_revision() {
         let d = TempDir::new("transaction-failure");
-        let s = TrackTagsStore::load(&d.0);
+        let probe = Probe::default();
+        let fail = probe.fail.clone();
+        let s = TrackTagsStore::load_with(&d.0, Box::new(probe));
         let revision = s.snapshot().unwrap().revision;
         s.apply_patch(&["x".into()], &revision, &patch_add("old"))
             .unwrap();
         let before = s.snapshot().unwrap();
         let bytes = fs::read(d.0.join(FILE_NAME)).unwrap();
         for stage in 1..=3 {
-            FAIL_NEXT_PERSIST.with(|fail| fail.set(stage));
+            fail.store(stage, Ordering::SeqCst);
             assert!(matches!(
                 s.apply_patch(&["x".into()], &before.revision, &patch_add("new")),
                 Err(StoreError::Io(_))
@@ -876,6 +796,40 @@ mod tests {
                 "temporary and lock files cleaned up"
             );
         }
+    }
+
+    #[test]
+    fn a_failed_v1_backup_leaves_no_partial_copy_and_the_save_can_be_repeated() {
+        let d = TempDir::new("backup-failure");
+        let v1 = br#"{"schema_version":1,"tracks":{"a":{"manual_additions":[{"kind":"genre","value":"Pop"}]}}}"#;
+        fs::write(d.0.join(FILE_NAME), v1).unwrap();
+        let probe = Probe::default();
+        probe.fail.store(4, Ordering::SeqCst);
+        let s = TrackTagsStore::load_with(&d.0, Box::new(probe));
+        let revision = s.snapshot().unwrap().revision;
+        assert!(matches!(
+            s.apply_patch(&["a".into()], &revision, &patch_add("x")),
+            Err(StoreError::Io(_))
+        ));
+        assert_eq!(fs::read(d.0.join(FILE_NAME)).unwrap(), v1);
+        assert!(!d.0.join(V1_BACKUP_NAME).exists());
+        s.apply_patch(&["a".into()], &revision, &patch_add("x"))
+            .unwrap();
+        assert_eq!(fs::read(d.0.join(V1_BACKUP_NAME)).unwrap(), v1);
+    }
+
+    #[test]
+    fn a_leftover_lock_refuses_the_edit_as_busy_and_is_not_deleted() {
+        let d = TempDir::new("leftover-lock");
+        let lock = d.0.join(crate::ports::driven::tag_store::LOCK_NAME);
+        fs::write(&lock, b"").unwrap();
+        let s = TrackTagsStore::load(&d.0);
+        let revision = s.snapshot().unwrap().revision;
+        let edit = || s.apply_patch(&["x".into()], &revision, &patch_add("new"));
+        assert!(matches!(edit(), Err(StoreError::Busy)));
+        assert!(lock.exists() && !d.0.join(FILE_NAME).exists());
+        fs::remove_file(&lock).unwrap();
+        assert_eq!(edit().unwrap().changed, 1);
     }
 
     #[test]
@@ -933,6 +887,8 @@ mod tests {
 #[cfg(test)]
 mod acceptance_tests {
     use super::*;
+    use crate::ports::driven::tag_store::{FILE_NAME, V1_BACKUP_NAME};
+    use std::fs;
     #[test]
     fn concurrent_edit_conflicts_instead_of_losing_the_first_write() {
         let dir = tempfile::tempdir().unwrap();

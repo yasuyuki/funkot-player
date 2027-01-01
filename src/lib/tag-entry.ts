@@ -2,7 +2,7 @@
 //
 // Existing tags are listed first; creating a tag is the last option and is never preselected
 // while an existing tag matches, so typing "コー" and pressing Enter adds "コール", not "コー".
-// Identity follows Tag::key in src-tauri/src/track_tags.rs: trimmed NFC value, ASCII case folded.
+// Identity follows Tag::key in player-core/src/tag_core/store.rs: trimmed NFC value, ASCII case folded.
 // Near spellings are different tags and are listed side by side, never merged.
 
 export const MAX_TAG_SCALARS = 128;

@@ -15,6 +15,7 @@ pub mod queue_progress;
 pub mod render_step;
 pub mod store;
 pub mod supply_queue;
+pub mod tag_core;
 pub mod transport_fade;
 
 pub mod ports {
@@ -33,6 +34,7 @@ pub mod ports {
         pub mod media_files;
         pub mod media_session;
         pub mod persistence;
+        pub mod tag_store;
         pub mod time;
     }
 }
@@ -59,6 +61,7 @@ pub mod wire {
         Seal(SealRequest),
         Pull(PullRequest),
         Control(ControlRequest),
+        Tags(TagsRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -100,6 +103,56 @@ pub mod wire {
         pub lock_miss: bool,
         pub paused: bool,
         pub samples: Vec<u32>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TagsRequest {
+        pub id: String,
+        pub command: TagsCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum TagsCommand {
+        Open {},
+        Observe {},
+        Clock { year: u16 },
+        Publish { tracks: Vec<TagsTrack> },
+        Write { file: String, text: Option<String> },
+        Replace { path: String, text: Option<String> },
+        Fault { step: Option<TagsFault> },
+        Edit(crate::tag_core::UpdateRequest),
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TagsTrack {
+        pub path: String,
+        pub hash: Option<String>,
+        pub metadata: TagsMetadata,
+        pub genres: Vec<String>,
+        pub years: Vec<TagsYear>,
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TagsMetadata {
+        Ready,
+        Pending,
+        Error,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TagsYear {
+        pub semantic: crate::tag_core::year::YearSemantic,
+        pub value: String,
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TagsFault {
+        Lock,
+        Read,
+        Backup,
+        Write,
+        Replace,
     }
 
     #[derive(Debug, Deserialize, Serialize)]

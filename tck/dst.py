@@ -10,7 +10,8 @@ import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from conformance import control_driver
+import dst_tags
+from conformance import CapabilityNotDeclared, control_driver, tags_driver
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, advance, audio_error, engine_event, fault, focus,
     library, pull, switch_source, transport,
@@ -198,6 +199,7 @@ PROFILES = {
         (3, [advance(4000)], _no_device),
         (2, [fault("open", False)], _off("open")),
     ),
+    "tags": dst_tags.CHOICES,
 }
 
 
@@ -402,9 +404,16 @@ class Oracle:
 
 def simulate(sut, seed, profile="playback", steps=STEPS, known=()):
     """Run one seed on a fresh SUT and return its driver. Raise DstFailure when a rule breaks."""
-    driver = control_driver(sut, run_id=f"{profile}-{seed}")
-    commands, oracle, world = Commands(seed, profile, known), Oracle(known), World()
+    commands = Commands(seed, profile, known)
+    if profile == "tags":
+        driver = tags_driver(sut)
+    else:
+        driver = control_driver(sut, run_id=f"{profile}-{seed}")
     try:
+        if profile == "tags":
+            dst_tags.run(driver, commands, steps)
+            return driver
+        oracle, world = Oracle(known), World()
         world.snapshot = driver.step(OBSERVE, "snapshot", phase="idle")
         for _ in range(steps):
             command = commands.next(world)
@@ -454,6 +463,8 @@ def run_seeds(pairs, argv, checkout, timeout, steps, known, artifacts):
         try:
             with isolated_sut(argv, checkout, timeout) as sut:
                 simulate(sut, seed, profile, steps, known)
+        except CapabilityNotDeclared as absence:
+            print(f"SKIP dst.{profile} seed {seed}\n    {absence}", flush=True)
         except DstFailure as failure:
             passed = False
             target = write_artifact(artifacts, failure, seed, profile, steps, known)

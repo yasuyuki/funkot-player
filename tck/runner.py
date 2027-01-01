@@ -54,7 +54,7 @@ def run_case(case, argv, checkout, timeout, expected):
     except ConformanceFailure as failure:
         detail = f"{failure}\n{failure.diagnostics}".rstrip()
         # Only the listed defect is expected, not another failure of the same test.
-        exact = case.test_id.startswith(("persistence.", "control."))
+        exact = case.test_id.startswith(("persistence.", "control.", "tags."))
         if expected and (not exact or isinstance(failure, DefectObserved)):
             return True, "XFAIL", f"#{expected['issue']}: {detail}"
         return False, "FAIL", detail

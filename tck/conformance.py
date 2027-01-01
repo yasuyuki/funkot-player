@@ -15,6 +15,10 @@ from control import (
 )
 from json_schema import ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
+from tags import (
+    BACKUP, LIMIT, OPEN, STORE, TagsDriver, clock, patch, publish, replace, track, write,
+)
+from tags import fault as tags_fault
 
 
 @dataclass(frozen=True)
@@ -683,6 +687,308 @@ def test_library_analysis(sut):
     d.step(pull(), index=1, pending=False, in_flight=False)
 
 
+def tags_driver(sut):
+    if "tags" not in _handshake(sut)["capabilities"]:
+        raise CapabilityNotDeclared("the SUT does not declare tags")
+    return TagsDriver(sut)
+
+
+def _shown(driver, path):
+    """What the track shows: its year, and each tag name with its origin."""
+    effective = driver.tracks[path]["effective"]
+    years = [(t["value"], t["origin"]) for t in effective if t["kind"] == "year"]
+    names = {t["value"]: t["origin"] for t in effective if t["kind"] == "tag"}
+    if len(years) > 1 or len(years) + len(names) != len(effective):
+        raise ConformanceFailure(f"{path} shows two years or one tag twice: {effective}")
+    return (years[0] if years else None), names
+
+
+def _expect_tags(driver, path, year, **names):
+    shown = _shown(driver, path)
+    if shown != (year, names):
+        raise DefectObserved(f"after {driver.commands[-1]}, {path} shows {shown}, "
+                             f"expected {(year, names)}")
+
+
+def test_tag_identity(sut):
+    d = tags_driver(sut)
+    d.send(publish(track("a.mp3", "h1", ["Funkot", "FUNKOT", " R&B/Soul "])))
+    if len(_shown(d, "a.mp3")[1]) != 2:
+        raise DefectObserved(f"embedded names that are one tag show twice: {_shown(d, 'a.mp3')}")
+    d.send(publish(track("a.mp3", "h1", ["Funkot"])))
+    d.edit(["a.mp3"], patch(add=["  funkot\t"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None, funkot="both")
+    # A decomposed é is saved composed. Case folding is for ASCII only.
+    d.edit(["a.mp3"], patch(add=["Cafe\u0301"], remove=["FUNKOT"]), counts=(1, 0))
+    d.edit(["a.mp3"], patch(add=["Caf\u00e9"]), counts=(0, 1))
+    d.edit(["a.mp3"], patch(add=["CAF\u00c9"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None, **{"Caf\u00e9": "manual", "CAF\u00c9": "manual"})
+    d.edit(["a.mp3"], patch(remove=["Caf\u00e9", "CAF\u00c9"]))
+    for name in ("", " \u3000", "a\nb", "a\u0085b", "a" * 129, "\U0001f3b5" * 129):
+        d.edit(["a.mp3"], patch(add=["Kota", name]), "invalid_input")
+        d.edit(["a.mp3"], patch(remove=[name]), "invalid_input")
+    longest = ("a" * 128, "\U0001f3b5" * 128, "e\u0301" * 128)
+    d.edit(["a.mp3"], patch(add=longest), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None,
+                 **{longest[0]: "manual", longest[1]: "manual", "\u00e9" * 128: "manual"})
+    d.edit(["a.mp3"], patch(remove=longest))
+    # A name made of digits is not a year.
+    d.edit(["a.mp3"], patch(2023, add=["2024"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", ("2023", "manual"), **{"2024": "manual"})
+    d.edit(["a.mp3"], patch(remove=["2023"]))
+    d.edit(["a.mp3"], patch("unset"))
+    _expect_tags(d, "a.mp3", None, **{"2024": "manual"})
+    for year in (0, 999, 10000):
+        d.edit(["a.mp3"], patch(year), "invalid_input")
+    for year in (1000, 9999):
+        d.edit(["a.mp3"], patch(year))
+        _expect_tags(d, "a.mp3", (str(year), "manual"), **{"2024": "manual"})
+    d.send(OPEN)
+    d.send(publish(track("a.mp3", "h1", ["Funkot"])))
+    _expect_tags(d, "a.mp3", ("9999", "manual"), **{"2024": "manual"})
+
+
+def test_automatic_year(sut):
+    d = tags_driver(sut)
+
+    def expect(status, year, years, metadata="ready"):
+        d.send(publish(track("a.mp3", "h1", ["Pop"], years, metadata)))
+        view = d.tracks["a.mp3"]
+        shown = (_shown(d, "a.mp3")[0] or (None,))[0]
+        actual = (view["year_status"], view["auto_year"], shown)
+        if actual != (status, year, year and str(year)):
+            raise DefectObserved(f"{years} ({metadata}) gave {actual}, expected {status}, {year}")
+
+    best_last = [("original", "1990"), ("release", "2022"), ("generic", "2021-05"),
+                 ("recording", "2020-02-29T23:59:59+09:00")]
+    expect("resolved", 2020, best_last)
+    expect("resolved", 2021, best_last[:3])
+    expect("resolved", 2022, best_last[:2])
+    expect("missing", None, best_last[:1])
+    expect("missing", None, [])
+    # A problem of the best kind is reported. The next kind does not hide it.
+    for status, value in (("invalid", "2021-02-29"), ("invalid", "0999"), ("invalid", "20"),
+                          ("invalid", "2020\n"), ("conflict", "2019\n2020"), ("future", "2027")):
+        expect(status, None, [("recording", value), ("release", "2022")])
+    expect("conflict", None, [("generic", "2019"), ("generic", "2020")])
+    expect("resolved", 2020, [("generic", "2020"), ("generic", "2020-01\n2020")])
+    # Values from an older or failed extraction are not used.
+    for metadata in ("pending", "error"):
+        d.send(publish(track("a.mp3", "h1", ["Pop"], [("recording", "2020")], metadata)))
+        if d.tracks["a.mp3"]["metadata_status"] != metadata:
+            raise DefectObserved(f"{metadata} metadata shows as {d.tracks['a.mp3']}")
+        _expect_tags(d, "a.mp3", None)
+    # A new year begins without a scan. An edit based on the old list is then refused.
+    expect("future", None, [("recording", "2027")])
+    old = d.revision
+    d.send(clock(2027))
+    _expect_tags(d, "a.mp3", ("2027", "embedded"), Pop="embedded")
+    d.edit(["a.mp3"], patch(2000), "stale_revision", revision=old)
+    for change, shown in ((2000, ("2000", "manual")), ("unset", None),
+                          ("auto", ("2027", "embedded"))):
+        d.edit(["a.mp3"], patch(change), counts=(1, 0))
+        _expect_tags(d, "a.mp3", shown, Pop="embedded")
+
+
+def test_effective_tags(sut):
+    d = tags_driver(sut)
+    index = publish(track("a.mp3", "h1", ["Funkot", "Pop"]))
+    d.send(index)
+    d.edit(["a.mp3"], patch(add=["FUNKOT", "Kota"], remove=["pop"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None, FUNKOT="both", Kota="manual")
+    # The choices hold after a restart and a scan, also when the file gains or loses tags.
+    d.send(OPEN)
+    d.send(publish(track("a.mp3", "h1", ["POP", "Breaks"])))
+    _expect_tags(d, "a.mp3", None, FUNKOT="manual", Kota="manual", Breaks="embedded")
+    d.send(index)
+    d.edit(["a.mp3"], patch(add=["Pop"], remove=["funkot"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None, Pop="both", Kota="manual")
+    d.edit(["a.mp3"], patch(add=["x"], remove=["X"]), "invalid_input")
+    d.edit(["a.mp3"], patch(add=["Funkot"], remove=["Pop", "Kota"]))
+    _expect_tags(d, "a.mp3", None, Funkot="both")
+    # Embedded and added tags share one limit.
+    many = [f"g{i}" for i in range(LIMIT - 1)]
+    d.send(publish(track("b.mp3", "h2", many)))
+    d.edit(["b.mp3"], patch(add=["x", "y"]), "invalid_input")
+    d.edit(["b.mp3"], patch(add=["x"]), counts=(1, 0))
+    d.edit(["b.mp3"], patch(add=["y"]), "invalid_input")
+    d.edit(["b.mp3"], patch(add=["y"], remove=["g0"]), counts=(1, 0))
+    if len(_shown(d, "b.mp3")[1]) != LIMIT:
+        raise DefectObserved(f"{LIMIT} tags show as {_shown(d, 'b.mp3')}")
+    d.send(publish(track("b.mp3", "h2", [*many, "more", "most"])))
+    _expect_tags(d, "b.mp3", None, x="manual", y="manual")
+
+
+def test_tag_batch(sut):
+    d = tags_driver(sut)
+    d.edit(["a.mp3"], patch(add=["x"]), "identity_unavailable")
+    d.send(publish(track("a.mp3", "h1"), track("copy.mp3", "h1"), track("b.mp3", "h2"),
+                   track("c.mp3", None)))
+    d.edit([], patch(add=["x"]), "invalid_input")
+    for other, hashes, error in (("none.mp3", {}, "identity_unavailable"),
+                                 ("c.mp3", {}, "identity_unavailable"),
+                                 ("b.mp3", {"b.mp3": "h1"}, "identity_changed")):
+        for paths in (["a.mp3", other], [other, "a.mp3"]):
+            d.edit(paths, patch(add=["x"]), error, hashes=hashes)
+    for text in ("other content", None):
+        d.send(replace("b.mp3", text))
+        d.edit(["a.mp3", "b.mp3"], patch(add=["x"]), "identity_changed")
+    d.send(replace("b.mp3", "h2"))
+    if STORE in d.reply["files"]:
+        raise DefectObserved("a refused edit was saved")
+    d.edit(["a.mp3", "copy.mp3", "b.mp3"], patch(2020, add=["x"]), counts=(2, 0))
+    d.edit(["copy.mp3"], patch(add=["y"]), counts=(1, 0))
+    for path in ("a.mp3", "copy.mp3"):
+        _expect_tags(d, path, ("2020", "manual"), x="manual", y="manual")
+    _expect_tags(d, "b.mp3", ("2020", "manual"), x="manual")
+    # The same edit again saves nothing, so the list is still current.
+    revision, files = d.revision, d.reply["files"]
+    for change in (patch(), patch(2020, add=["x"])):
+        d.edit(["a.mp3", "b.mp3"], change, counts=(0, 2))
+        if (d.revision, d.reply["files"]) != (revision, files):
+            raise DefectObserved("an edit that changes nothing was saved")
+    d.edit(["a.mp3", "b.mp3"], patch(add=["y"]), counts=(1, 1))
+
+
+def test_concurrent_tag_edits(sut):
+    d = tags_driver(sut)
+    index = publish(track("a.mp3", "h1", ["Pop"]), track("b.mp3", "h2"))
+    d.send(index)
+    first = d.revision
+    d.edit(["a.mp3"], patch(add=["first"]), counts=(1, 0))
+    d.edit(["a.mp3"], patch(add=["second"]), "stale_revision", revision=first)
+    _expect_tags(d, "a.mp3", None, Pop="embedded", first="manual")
+    old = d.revision
+    d.send(publish(track("a.mp3", "h1", ["Rock"]), track("b.mp3", "h2")))
+    d.edit(["a.mp3"], patch(remove=["Pop"]), "stale_revision", revision=old)
+    # Another process saves between the list and the edit. Its edit survives.
+    saved = json.loads(d.reply["files"][STORE])
+    saved["generation"] += 1
+    saved["tracks"]["h2"] = {"manual_additions": ["theirs"]}
+    d.send(write(STORE, json.dumps(saved)))
+    d.edit(["a.mp3"], patch(add=["second"]), "stale_revision")
+    d.edit(["a.mp3"], patch(add=["second"]), counts=(1, 0))
+    _expect_tags(d, "a.mp3", None, Rock="embedded", first="manual", second="manual")
+    _expect_tags(d, "b.mp3", None, theirs="manual")
+    # Another process holds the tags, also after a restart.
+    d.send(tags_fault("lock"))
+    d.edit(["a.mp3"], patch(add=["third"]), "busy")
+    d.send(OPEN)
+    d.send(index)
+    d.edit(["a.mp3"], patch(add=["third"]), "busy")
+    d.send(tags_fault(None))
+    d.edit(["a.mp3"], patch(add=["third"]), counts=(1, 0))
+
+
+def test_tag_save_failure(sut):
+    d = tags_driver(sut)
+    index = publish(track("a.mp3", "h1", ["Pop"]), track("b.mp3", "h2"))
+    d.send(index)
+    d.edit(["a.mp3"], patch(2020, add=["old"]))
+    revision = d.revision
+    for step in ("write", "replace"):
+        d.send(tags_fault(step))
+        d.edit(["a.mp3", "b.mp3"], patch("unset", add=["new"], remove=["old"]), "persist_failed")
+        _expect_tags(d, "a.mp3", ("2020", "manual"), Pop="embedded", old="manual")
+        if d.revision != revision:
+            raise DefectObserved("a failed save made the list outdated")
+    d.send(OPEN)
+    d.send(index)
+    _expect_tags(d, "a.mp3", ("2020", "manual"), Pop="embedded", old="manual")
+    d.send(tags_fault(None))
+    d.edit(["a.mp3", "b.mp3"], patch(add=["new"]), counts=(2, 0))
+
+
+TAGS_V1 = json.dumps({"schema_version": 1, "generation": 4, "tracks": {
+    "h1": {"year": {"mode": "set", "value": 2020},
+           "manual_additions": [{"kind": "custom", "value": "Practice"},
+                                {"kind": "genre", "value": "Kota"}],
+           "suppressed_auto_tags": [{"kind": "genre", "value": "Pop"},
+                                    {"kind": "genre", "value": "kota"}]}}}, indent=1)
+
+
+def test_tag_migration(sut):
+    d = tags_driver(sut)
+    index = publish(track("a.mp3", "h1", ["Pop", "Funkot"]), track("b.mp3", "h2"))
+
+    def start(*files):
+        for file in files:
+            d.send(file)
+        d.send(OPEN)
+        if d.reply["files"].get(STORE) != TAGS_V1:
+            raise DefectObserved("starting rewrote the schema 1 file")
+        d.send(index)
+
+    def expect_files(what, backup, version):
+        files = d.reply["files"]
+        actual = (files.get(BACKUP), json.loads(files[STORE])["schema_version"])
+        if actual != (backup, version):
+            raise DefectObserved(f"{what}: copy and schema are {actual}")
+
+    old = ("2020", "manual")
+    start(write(STORE, TAGS_V1))
+    # Both kinds are names, and an addition wins over an exclusion of the same name.
+    _expect_tags(d, "a.mp3", old, Funkot="embedded", Practice="manual", Kota="manual")
+    d.edit(["a.mp3"], patch(2020, add=["Kota"]), counts=(0, 1))
+    expect_files("an edit without a change", None, 1)
+    for step, backup in (("backup", None), ("write", TAGS_V1), ("replace", TAGS_V1)):
+        d.send(tags_fault(step))
+        d.edit(["b.mp3"], patch(add=["new"]), "persist_failed")
+        expect_files(f"after a failed {step}", backup, 1)
+    d.send(tags_fault(None))
+    # The copy from the failed save is the same, so it serves again.
+    d.edit(["b.mp3"], patch(add=["new"]), counts=(1, 0))
+    expect_files("after the first save", TAGS_V1, 2)
+    d.send(OPEN)
+    d.send(index)
+    _expect_tags(d, "a.mp3", old, Funkot="embedded", Practice="manual", Kota="manual")
+    _expect_tags(d, "b.mp3", None, new="manual")
+    # A copy of something else is the only one of its data.
+    start(write(STORE, TAGS_V1), write(BACKUP, "another copy"))
+    d.edit(["b.mp3"], patch(add=["new"]), "persist_failed")
+    expect_files("beside another copy", "another copy", 1)
+
+
+def test_unreadable_tags(sut):
+    d = tags_driver(sut)
+    index = publish(track("a.mp3", "h1", ["Pop"], [("recording", "2020")]))
+
+    def expect_read_only(status, text):
+        d.edit(["a.mp3"], patch(add=["x"]), "store_read_only")
+        if d.reply["snapshot"]["store_status"] != status or d.reply["files"][STORE] != text:
+            raise DefectObserved(f"{text} shows as {d.reply['snapshot']['store_status']} "
+                                 f"and is now {d.reply['files'][STORE]}")
+        _expect_tags(d, "a.mp3", ("2020", "embedded"), Pop="embedded")
+
+    bad_tag = {"schema_version": 2, "tracks": {"h1": {"manual_additions": [" x"]}}}
+    bad_year = {"schema_version": 2, "tracks": {"h1": {"year": {"mode": "set", "value": 999}}}}
+    bad_kind = {"schema_version": 1, "tracks": {
+        "h1": {"manual_additions": [{"kind": "mood", "value": "x"}]}}}
+    for status, text in (
+        ("corrupt", ""), ("corrupt", '{"schema_version": 2, "tra'), ("corrupt", "{}"),
+        *(("corrupt", json.dumps(value)) for value in (bad_tag, bad_year, bad_kind)),
+        ("unsupported_schema", '{"schema_version": 3, "tracks": ["later form"]}'),
+    ):
+        d.send(write(STORE, text))
+        d.send(OPEN)
+        d.send(index)
+        expect_read_only(status, text)
+    # The file is readable again, but this process could not read it when it started.
+    good = '{"schema_version": 2, "generation": 1}'
+    d.send(write(STORE, good))
+    d.send(tags_fault("read"))
+    d.send(OPEN)
+    d.send(index)
+    expect_read_only("io_error", good)
+    d.send(tags_fault(None))
+    d.send(OPEN)
+    d.send(index)
+    d.edit(["a.mp3"], patch(add=["x"]), counts=(1, 0))
+    # The file breaks while the player runs.
+    d.send(write(STORE, "{"))
+    expect_read_only("corrupt", "{")
+
+
 CASES = (
     Case("control.library_scan", "FP-ORCH-013", test_library_scan),
     Case("control.library_edits", "FP-ORCH-014", test_library_edits),
@@ -722,4 +1028,12 @@ CASES = (
     Case("control.noisy_interruption", "FP-ORCH-010", test_removed_output_cancels_resume),
     Case("control.dormant_error", "FP-ORCH-012", test_dormant_error_recovers),
     Case("control.overflow_state", "FP-ORCH-003", test_event_overflow_keeps_state),
+    Case("tags.identity", "FP-DATA-011", test_tag_identity, "tags"),
+    Case("tags.automatic_year", "FP-DATA-012", test_automatic_year, "tags"),
+    Case("tags.effective", "FP-DATA-013", test_effective_tags, "tags"),
+    Case("tags.batch", "FP-DATA-014", test_tag_batch, "tags"),
+    Case("tags.concurrent", "FP-DATA-014", test_concurrent_tag_edits, "tags"),
+    Case("tags.save_failure", "FP-DATA-014", test_tag_save_failure, "tags"),
+    Case("tags.migration", "FP-DATA-015", test_tag_migration, "tags"),
+    Case("tags.unreadable", "FP-DATA-015", test_unreadable_tags, "tags"),
 )
