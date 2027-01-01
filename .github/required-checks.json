@@ -57,6 +57,14 @@
   },
   {
     "app": "github-actions",
+    "name": "Windows browser UI contract (desktop)"
+  },
+  {
+    "app": "github-actions",
+    "name": "Windows browser UI contract (narrow)"
+  },
+  {
+    "app": "github-actions",
     "name": "Linux frontend"
   },
   {
