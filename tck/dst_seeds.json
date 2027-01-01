@@ -8,6 +8,7 @@
     "manual_next": [2, 3, 8, 25],
     "audio_focus": [1, 2, 7],
     "stream_sleep": [1, 2, 113],
-    "tags": [1, 8, 10]
+    "tags": [1, 8, 10],
+    "import": [1, 4, 9]
   }
 }

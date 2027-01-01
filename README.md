@@ -652,6 +652,14 @@ cannot be checked mechanically:
   `am` has no option that builds an `ArrayList<Uri>`, so `ACTION_SEND_MULTIPLE`
   cannot be fired this way at all — it has to come from a real share sheet.
 
+  Device smoke check for a multi-share of two files with the same display name
+  (`ACTION_SEND_MULTIPLE` cannot be fired from adb):
+
+  1. Put two different tracks that are both named `01.mp3` in two folders.
+  2. Multi-select both and share them to Funkot from a real share sheet.
+  3. Confirm the Music folder has both `01.mp3` and `01 (2).mp3`, and that
+     neither original was overwritten.
+
 ## Licence
 
 MIT.

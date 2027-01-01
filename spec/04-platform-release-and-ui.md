@@ -10,6 +10,7 @@ UI の本文は [`.ael/contracts/ui.k`](../.ael/contracts/ui.k) にある。
 | FP-PLAT-001 | 薄い殻 |
 | FP-PLAT-002 | リリース不変条件 |
 | FP-PLAT-003 | 適合試験の駆動口 |
+| FP-PLAT-004 | 現在の曲の API への要求 |
 | FP-UI-001 | 画面骨格 |
 | FP-UI-002 | 状態ごとの必須表示と操作 |
 | FP-UI-003 | 入力種別ごとの操作寸法 |
@@ -19,6 +20,7 @@ UI の本文は [`.ael/contracts/ui.k`](../.ael/contracts/ui.k) にある。
 
 FP-PLAT-002 の項目は [`check-release-invariants.sh`](../scripts/check-release-invariants.sh) が定める。
 FP-PLAT-003 の形式は [`tck-wire.schema.json`](schemas/tck-wire.schema.json) が定める。
+FP-PLAT-004 の応答の形式は [`now-playing.schema.json`](schemas/now-playing.schema.json)、応答の意味は FP-ORCH-017 が定める。試験は任意の capability `now_playing` に属する。
 FP-UI-006 の密度下限は [`ui-density.json`](ui-density.json) が [`ui-density.schema.json`](schemas/ui-density.schema.json) の形式で書く。
 
 ### 語彙の対応

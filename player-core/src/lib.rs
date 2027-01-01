@@ -2,9 +2,13 @@
 
 pub mod audio_power;
 pub mod control_core;
+pub mod current_track_api;
 pub mod engine_observation;
 pub mod history_core;
+pub mod import_core;
+pub mod labeling;
 pub mod library_core;
+pub mod now_playing;
 pub mod output_guard;
 pub mod playback_diagnostics;
 pub mod playback_recovery;
@@ -65,6 +69,8 @@ pub mod wire {
         Control(ControlRequest),
         Tags(TagsRequest),
         Feedback(FeedbackRequest),
+        NowPlaying(NowPlayingRequest),
+        Import(ImportRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -181,6 +187,29 @@ pub mod wire {
         Replace,
     }
 
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct NowPlayingRequest {
+        pub id: String,
+        pub query: NowPlayingQuery,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum NowPlayingQuery {
+        Metadata {
+            path: String,
+            title: Option<String>,
+            artist: Option<String>,
+        },
+        Port {
+            setting: Option<String>,
+        },
+        Request {
+            port: std::num::NonZeroU16,
+            bytes: Vec<u8>,
+        },
+    }
+
     #[derive(Debug, Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
     pub struct ControlRequest {
@@ -201,6 +230,9 @@ pub mod wire {
         },
         SwitchSource {
             source: u64,
+        },
+        LabelingMode {
+            enabled: bool,
         },
         Advance {
             ms: u64,
@@ -302,6 +334,54 @@ pub mod wire {
         AuditionPrepare,
         ResumeFailed,
     }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ImportRequest {
+        pub id: String,
+        pub command: ImportCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum ImportCommand {
+        Open {},
+        Observe {},
+        Seed {
+            name: String,
+            text: String,
+        },
+        Stage {
+            id: String,
+            name: String,
+            text: String,
+        },
+        StagePart {
+            id: String,
+            name: String,
+            text: String,
+        },
+        StageLegacy {
+            name: String,
+            text: String,
+        },
+        FinishPart {
+            id: String,
+        },
+        InFlight {
+            enabled: bool,
+        },
+        Fault {
+            step: Option<ImportFault>,
+        },
+        Take {},
+        Crash {},
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ImportFault {
+        ReadDir,
+        Copy,
+    }
+
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ShutdownRequest {

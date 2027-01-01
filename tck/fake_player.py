@@ -7,6 +7,7 @@ player, including the rules that the current player still breaks.
 import json
 
 from control import HARMLESS_ERRORS
+from fake_now_playing import project
 
 FAULTS = {
     "stale_row": "a delayed scan reverts the saved edits",
@@ -60,6 +61,15 @@ FAULTS = {
     "revision_stuck_on_partial": "a one-sided save leaves the revision unchanged",
     "busy_destroys_original": "a busy writer still changes the originals",
 }
+LABELING_FAULTS = {
+    "mode_applies_at_once": "a new labeling mode changes the current playback",
+    "mode_change_hidden": "a changed labeling mode shows only after the next start",
+    "labels_full_tracks": "the labeling mode plays whole tracks",
+    "labeling_drops_history": "the labeling mode discards the audio of earlier tracks",
+    "labeling_shows_wait": "the labeling mode shows that the first track is being prepared",
+    "mode_not_saved": "a restart forgets the labeling mode",
+    "failed_mode_shown": "a labeling mode that could not be saved applies to the next start",
+}
 REOPEN_COOLDOWN_MS = 2000
 STUCK_MS = 3000
 
@@ -75,8 +85,8 @@ class FakePlayer:
         self._boot()
 
     def _boot(self):
-        saved = json.loads(self.store.read_text(encoding="utf-8")) if self.store.exists() else [0, 0]
-        self.source, self.plays = saved
+        saved = json.loads(self.store.read_text(encoding="utf-8")) if self.store.exists() else [0, 0, False]
+        self.source, self.plays, self.labeling = saved
         self.faults = set()
         self.has_pair = False
         self.now_ms = 0
@@ -101,6 +111,7 @@ class FakePlayer:
         self.quiet_ms = 0
         self.retry_at = 0
         self.changing_to = None
+        self.active_labeling = None  # The labeling mode of the current start.
 
     # What an observer sees
 
@@ -139,7 +150,22 @@ class FakePlayer:
             "now": self.item if self.audition is None else self.audition["item"],
             "in_progress": self.in_progress if self.audition is None else None,
             "pending": self.pending, "in_flight": self.in_flight, "save_failed": self.save_failed,
+            "now_playing": project(
+                self.fault, self.item if self.audition is None else self.audition["item"],
+                self.in_progress and self.in_progress[1], self.phase(), self.audition is not None),
+            "labeling": self._labeling_view(),
         }
+
+    def _labeling_view(self):
+        active, following = self.active_labeling, self.labeling
+        if self.fault == "mode_change_hidden" and active is not None:
+            following = active
+        start = None if active is None else {
+            "head_only_secs": 20 if active and self.fault != "labels_full_tracks" else None,
+            "retain_history": active and self.fault != "labeling_drops_history",
+            "first_track_preparing": not active or self.fault == "labeling_shows_wait",
+        }
+        return {"active": active, "next": following, "start": start}
 
     def execute(self, command):
         """Return (outcome, error) of one wire command."""
@@ -182,6 +208,7 @@ class FakePlayer:
         if self.faults & {"media_files", "execution"}:
             raise Refused("cannot read the library")
         self._reset_playback()
+        self.active_labeling = self.labeling
         self.intent, self.supply = "playing", "starting"
         if "open" in self.faults:
             self.supply = "starting" if self.fault == "open_failure_hidden" else "failed"
@@ -453,11 +480,22 @@ class FakePlayer:
         if self.supply != "idle":
             self._prepare()
 
+    def _labeling_mode(self, enabled):
+        if "persistence" in self.faults:
+            if self.fault == "failed_mode_shown":
+                self.labeling = enabled
+            raise Refused("save failed")
+        self.labeling = enabled
+        if self.fault == "mode_applies_at_once" and self.active_labeling is not None:
+            self.active_labeling = enabled
+        self._save()
+
     def _save(self):
         """Progress never blocks the sound: a failed save is shown and the next one retries."""
         self.save_failed = "persistence" in self.faults
         if not self.save_failed and self.fault != "switch_unsaved":
-            self.store.write_text(json.dumps([self.source, self.plays]), encoding="utf-8")
+            self.store.write_text(json.dumps(
+                [self.source, self.plays, self.labeling and self.fault != "mode_not_saved"]), encoding="utf-8")
 
     def _fault(self, port, enabled):
         (self.faults.add if enabled else self.faults.discard)(port)

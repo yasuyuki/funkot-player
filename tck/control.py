@@ -48,6 +48,10 @@ def switch_source(source):
     return {"kind": "switch_source", "source": source}
 
 
+def labeling_mode(enabled):
+    return {"kind": "labeling_mode", "enabled": enabled}
+
+
 SLEEP = {"kind": "audio_sleep"}
 OBSERVE = {"kind": "observe"}
 CRASH = {"kind": "crash_restart"}

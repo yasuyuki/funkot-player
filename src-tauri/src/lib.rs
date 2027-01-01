@@ -30,7 +30,16 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use funkot_core::engine::{prepare_tracks_parallel, Engine, EngineEvent, NavAction, PreparedTrack};
 use funkot_core::EngineOptions;
+#[cfg(target_os = "windows")]
+use funkot_player_core::current_track_api;
+use funkot_player_core::labeling::StartSettings;
+#[cfg(any(target_os = "windows", target_os = "android", test))]
+use funkot_player_core::now_playing::NowPlaying;
+use funkot_player_core::now_playing::{
+    display_metadata, file_name as file_name_str, TrackText as CachedTags,
+};
 use funkot_player_core::ports::driven::audio_out::{AudioOut, StreamError};
+use funkot_player_core::ports::driving::observation::Observation;
 use funkot_player_core::render_step::{Overflow, RenderSource, RenderStep};
 use funkot_player_core::{audio_power, engine_observation, output_guard, playback_diagnostics};
 
@@ -127,27 +136,10 @@ static LOCALE_TAG: Mutex<String> = Mutex::new(String::new());
 
 static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
 
-const LABELING_HEAD_SECS: f64 = 20.0;
-
-const LABELING_AVAILABLE: bool = !cfg!(target_os = "android");
-
-fn effective_labeling_mode(setting: bool) -> bool {
-    setting && LABELING_AVAILABLE
-}
-
-#[cfg(test)]
-mod labeling_mode_tests {
-    use super::*;
-
-    #[test]
-    fn labeling_mode_is_desktop_only() {
-        assert!(!effective_labeling_mode(false));
-        #[cfg(not(target_os = "android"))]
-        assert!(effective_labeling_mode(true));
-        #[cfg(target_os = "android")]
-        assert!(!effective_labeling_mode(true));
-        assert_eq!(effective_labeling_mode(true), LABELING_AVAILABLE);
-    }
+/// Tell the core the labeling mode that was just read or saved. The caller holds `SAVE_LOCK`, so
+/// that the last call matches the file.
+fn publish_labeling_setting(settings: &store::Settings) {
+    control().set_next_labeling_mode(settings.labeling_mode, !cfg!(target_os = "android"));
 }
 
 fn persist_pause_state(paused: &AtomicBool) {
@@ -197,7 +189,6 @@ fn pack_native_control_state(paused: bool, phase: Phase, resume_owed: bool) -> i
 
 #[cfg(target_os = "android")]
 fn native_control_state() -> i32 {
-    use funkot_player_core::ports::driving::observation::Observation;
     let state = control().snapshot();
     let paused = runtime()
         .playback
@@ -844,13 +835,13 @@ fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackR
     }
 }
 
-#[derive(serde::Serialize, Clone, Debug, Default)]
-struct ImportResult {
-    tracks: u32,
-    skipped: u32,
-    failed: u32,
-    in_flight: bool,
-}
+#[cfg(any(test, target_os = "android"))]
+use funkot_player_core::import_core;
+#[cfg(test)]
+use funkot_player_core::import_core::ImportDecision;
+use funkot_player_core::import_core::ImportResult;
+#[cfg(any(test, target_os = "android"))]
+use funkot_player_core::ports::driven::media_files::FsMediaFiles;
 
 #[tauri::command]
 fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
@@ -870,26 +861,27 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
 
         let failed = android_import_take_failed()?;
 
-        let mut result = ImportResult {
+        // The invariant requires has_in_flight before this listing. The core
+        // walks the same directory again after the probe.
+        match std::fs::read_dir(&staging_dir) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ImportResult {
+                    in_flight,
+                    failed,
+                    ..ImportResult::default()
+                });
+            }
+            Err(e) => return Err(format!("cannot read {}: {e}", staging_dir.display())),
+        }
+        import_core::take_pending_import(
+            &FsMediaFiles,
+            &staging_dir,
+            music_dir,
             in_flight,
             failed,
-            ..ImportResult::default()
-        };
-        let entries = match std::fs::read_dir(&staging_dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
-            Err(e) => return Err(format!("cannot read {}: {e}", staging_dir.display())),
-        };
-
-        for entry in entries.filter_map(|e| e.ok()) {
-            take_staged_import(
-                &entry.path(),
-                music_dir,
-                android_import_has_in_flight,
-                &mut result,
-            );
-        }
-        Ok(result)
+            android_import_has_in_flight,
+        )
     }
 }
 
@@ -1842,46 +1834,12 @@ mod manual_next_state_tests {
     }
 }
 
-fn file_name_str(path: &Path) -> String {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("?")
-        .to_string()
-}
-
 fn path_str(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct CachedTags {
-    title: Option<String>,
-    artist: Option<String>,
-}
-
 static TAG_CACHE: LazyLock<Mutex<HashMap<PathBuf, CachedTags>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn session_metadata_for(now: Option<&Path>, tags: &CachedTags) -> (String, String) {
-    let Some(path) = now else {
-        return ("funkot-player".to_string(), String::new());
-    };
-    let title = tags
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| file_name_str(path));
-    let artist = tags
-        .artist
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-    (title, artist)
-}
 
 fn probe_tags_inner(path: &Path) -> Result<CachedTags, String> {
     let (title, artist) = store::probe_audio_tags(path)?;
@@ -1910,39 +1868,19 @@ fn cached_tags_for(path: &Path) -> CachedTags {
     }
 }
 
+/// The current track with its tags. Reading a file for its tags can take long, so it happens
+/// after the observation, with no lock of the player held.
+#[cfg(any(target_os = "windows", target_os = "android", test))]
+fn observe_now_playing(core: &ControlCore) -> (NowPlaying, CachedTags) {
+    let now = core.now_playing();
+    let tags = now.track.as_deref().map(cached_tags_for);
+    (now, tags.unwrap_or_default())
+}
+
 #[cfg(target_os = "windows")]
-fn current_track_http_snapshot() -> current_track_http::CurrentTrackSnapshot {
-    let (path, auditioning) = {
-        let now = control()
-            .now
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (
-            now.now.clone(),
-            control().auditioning() || control().audition_preparing.load(Ordering::Relaxed),
-        )
-    };
-    let Some(path) = path else {
-        return current_track_http::CurrentTrackSnapshot::empty();
-    };
-    if auditioning {
-        return current_track_http::CurrentTrackSnapshot::empty();
-    }
-    let tags = cached_tags_for(&path);
-    let metadata = session_metadata_for(Some(path.as_path()), &tags);
-    let now = control()
-        .now
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if now.now.as_ref() != Some(&path) {
-        return current_track_http::CurrentTrackSnapshot::empty();
-    }
-    current_track_http::CurrentTrackSnapshot::from_state(
-        Some(metadata),
-        control().phase() == Phase::Playing,
-        is_paused(),
-        control().auditioning() || control().audition_preparing.load(Ordering::Relaxed),
-    )
+fn current_track_response() -> current_track_api::Response {
+    let (now, tags) = observe_now_playing(control());
+    current_track_api::Response::new(&now, &tags)
 }
 
 #[cfg(target_os = "android")]
@@ -1956,15 +1894,11 @@ struct NotificationTrack {
 
 #[cfg(target_os = "android")]
 fn notification_track() -> NotificationTrack {
-    let path = control()
-        .now
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .now
-        .clone();
+    let (now, tags) = observe_now_playing(control());
+    let path = now.track;
     let (title, artist) = match path.as_deref() {
-        Some(path) => session_metadata_for(Some(path), &cached_tags_for(path)),
-        None => session_metadata_for(None, &CachedTags::default()),
+        Some(path) => display_metadata(path, &tags),
+        None => ("funkot-player".into(), String::new()),
     };
     let target = path.and_then(|path| {
         let hash = runtime()
@@ -1997,63 +1931,35 @@ fn notification_track() -> NotificationTrack {
 }
 
 #[cfg(test)]
-mod session_metadata_tests {
+mod now_playing_tests {
     use super::*;
 
     #[test]
-    fn tagged_title_and_artist() {
-        let tags = CachedTags {
-            title: Some("My Title".into()),
-            artist: Some("The Artist".into()),
-        };
-        assert_eq!(
-            session_metadata_for(Some(Path::new("/music/track.flac")), &tags),
-            ("My Title".into(), "The Artist".into())
-        );
-    }
+    fn the_observed_track_decides_which_tags_are_read() {
+        let core = ControlCore::new();
+        let none = (NowPlaying::default(), CachedTags::default());
+        assert_eq!(observe_now_playing(&core), none);
 
-    #[test]
-    fn missing_title_falls_back_to_file_name() {
+        let path = PathBuf::from("/now-playing-test/tagged.wav");
         let tags = CachedTags {
-            title: None,
-            artist: Some("The Artist".into()),
+            title: Some("Title".into()),
+            artist: None,
         };
-        assert_eq!(
-            session_metadata_for(Some(Path::new("/music/track.wav")), &tags),
-            ("track.wav".into(), "The Artist".into())
-        );
-    }
-
-    #[test]
-    fn without_now_falls_back() {
-        let tags = CachedTags {
-            title: Some("ignored".into()),
-            artist: Some("ignored".into()),
+        let mut cache = TAG_CACHE.lock().unwrap();
+        cache.insert(path.clone(), tags.clone());
+        drop(cache);
+        let change = PlaybackChange::Started {
+            path: path.clone(),
+            entry: 0,
         };
-        assert_eq!(
-            session_metadata_for(None, &tags),
-            ("funkot-player".into(), String::new())
-        );
-    }
-
-    #[test]
-    fn blank_tags_treated_as_absent() {
-        let tags = CachedTags {
-            title: Some("   ".into()),
-            artist: Some("\t".into()),
+        core.apply_event(false, change);
+        let track = NowPlaying {
+            track: Some(path),
+            playing: false,
         };
-        assert_eq!(
-            session_metadata_for(Some(Path::new("/music/track.wav")), &tags),
-            ("track.wav".into(), String::new())
-        );
-    }
-
-    #[test]
-    fn untagged_uses_file_name() {
-        assert_eq!(
-            session_metadata_for(Some(Path::new("/music/track.wav")), &CachedTags::default()),
-            ("track.wav".into(), String::new())
-        );
+        assert_eq!(observe_now_playing(&core), (track, tags));
+        core.park_audition();
+        assert_eq!(observe_now_playing(&core), none);
     }
 }
 
@@ -2894,7 +2800,7 @@ fn audio_thread(
     queue: SharedQueue,
     initial_paused: bool,
     folder_pos: usize,
-    labeling_mode: bool,
+    start: StartSettings,
 ) {
     macro_rules! say {
         ($($a:tt)*) => {{ let m = format!($($a)*); log::info!("{m}"); let _ = log.send(m); }};
@@ -2945,7 +2851,7 @@ fn audio_thread(
     let options = EngineOptions {
         output_sample_rate: sample_rate,
         cache_dir,
-        head_only_secs: labeling_mode.then_some(LABELING_HEAD_SECS),
+        head_only_secs: start.head_only_secs,
         capture_first_live_provenance: capture_requested,
         ..Default::default()
     };
@@ -3023,7 +2929,7 @@ fn audio_thread(
     let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
     let source = playlist_service::configure(&source_owner, source).into_engine_source();
     let capture_options = options.clone();
-    let create_engine = if labeling_mode || capture_requested {
+    let create_engine = if start.retain_history || capture_requested {
         Engine::new_with_source
     } else {
         Engine::new_forward_only
@@ -3296,57 +3202,16 @@ fn is_supported_track(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
-#[derive(Debug, PartialEq, Eq)]
-enum ImportDecision {
-    Skip,
-    CopyTo(PathBuf),
-}
-
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+#[cfg(test)]
 fn classify_import(
     candidate: &Path,
     music_dir: &Path,
     exists: impl Fn(&Path) -> bool,
 ) -> ImportDecision {
-    if !is_supported_track(candidate) {
-        return ImportDecision::Skip;
-    }
-    let Some(file_name) = candidate.file_name().and_then(|n| n.to_str()) else {
-        return ImportDecision::Skip;
-    };
-    let stem = Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let ext = Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    let visible_stem = stem.trim_start_matches('.');
-    if visible_stem.is_empty() {
-        return ImportDecision::Skip;
-    }
-    let mut n: u32 = 1;
-    loop {
-        let name = if n == 1 {
-            format!("{visible_stem}.{ext}")
-        } else {
-            format!("{visible_stem} ({n}).{ext}")
-        };
-        let dest = music_dir.join(&name);
-        if !exists(&dest) {
-            return ImportDecision::CopyTo(dest);
-        }
-        n += 1;
-    }
+    import_core::classify_import(candidate, music_dir, exists)
 }
 
-/// The temp file lives in `dest`'s own parent, not the staging dir:
-/// `fs::rename` is only atomic within one filesystem, and `music_dir`
-/// (external storage) and the staging dir (`getCacheDir()`, internal
-/// storage) are different mounts on Android.
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+#[cfg(test)]
 fn copy_atomic_with(
     src: &Path,
     dest: &Path,
@@ -3354,111 +3219,18 @@ fn copy_atomic_with(
     rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     remove_tmp: impl FnOnce(&Path),
 ) -> std::io::Result<()> {
-    let Some(parent) = dest.parent() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "dest has no parent",
-        ));
-    };
-    let tmp = parent.join(".funkot-import.part");
-    let result = copy(src, &tmp).and_then(|_bytes| rename(&tmp, dest));
-    if result.is_err() {
-        remove_tmp(&tmp);
-    }
-    result
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn copy_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
-    // Wrapped in closures rather than passed as `std::fs::copy` /
-    // `std::fs::rename` directly: a bare generic fn item only monomorphizes
-    // to one concrete lifetime, which fails `copy_atomic_with`'s `for<'a>
-    // FnOnce(&'a Path, ...)` bound ("implementation of `FnOnce` is not
-    // general enough"); a closure lets inference produce the higher-ranked
-    // signature instead.
-    copy_atomic_with(
-        src,
-        dest,
-        |from, to| std::fs::copy(from, to),
-        |from, to| std::fs::rename(from, to),
-        |tmp| {
-            let _ = std::fs::remove_file(tmp);
-        },
-    )
+    import_core::copy_atomic_with(src, dest, copy, rename, remove_tmp)
 }
 
 /// Imports and removes one entry of the staging directory.
-///
-/// `Import.kt` stages each file as `<id>/<display name>`, so the ID keeps equal
-/// display names apart. A plain file is one that an app version before those
-/// directories left behind, and its own name is the display name.
-#[cfg(any(test, target_os = "android"))]
+#[cfg(test)]
 fn take_staged_import(
     staged: &Path,
     music_dir: &Path,
-    has_in_flight: impl FnOnce() -> Result<bool, String>,
+    has_in_flight: impl FnMut() -> Result<bool, String>,
     result: &mut ImportResult,
 ) {
-    if staged.extension().and_then(|e| e.to_str()) == Some("part") {
-        // A share may have started after the caller's own check. Its copy is
-        // counted before its `.part` exists and IDs are never reused, so a
-        // zero count read here, after the `.part` was listed, means that
-        // nothing will write to it again.
-        if result.in_flight {
-            return;
-        }
-        match has_in_flight() {
-            Ok(true) => result.in_flight = true,
-            Ok(false) => remove_staged_import(staged),
-            Err(e) => log::warn!("keeping {}: {e}", staged.display()),
-        }
-        return;
-    }
-    let files = if staged.is_dir() {
-        match std::fs::read_dir(staged)
-            .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
-        {
-            Ok(files) => files,
-            Err(e) => {
-                result.failed += 1;
-                log::warn!("cannot read staged import {}: {e}", staged.display());
-                return;
-            }
-        }
-    } else {
-        vec![staged.to_path_buf()]
-    };
-    for file in files {
-        match classify_import(&file, music_dir, |p| p.exists()) {
-            ImportDecision::Skip => result.skipped += 1,
-            ImportDecision::CopyTo(dest) => match copy_atomic(&file, &dest) {
-                Ok(()) => result.tracks += 1,
-                Err(e) => {
-                    result.failed += 1;
-                    log::warn!(
-                        "cannot import {} to {}: {e}",
-                        file.display(),
-                        dest.display()
-                    );
-                }
-            },
-        }
-    }
-    remove_staged_import(staged);
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn remove_staged_import(staged: &Path) {
-    let removed = if staged.is_dir() {
-        std::fs::remove_dir_all(staged)
-    } else {
-        std::fs::remove_file(staged)
-    };
-    if let Err(e) = removed {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            log::warn!("cannot remove staged import {}: {e}", staged.display());
-        }
-    }
+    import_core::take_staged_import(&FsMediaFiles, staged, music_dir, has_in_flight, result);
 }
 
 #[cfg(test)]
@@ -3803,7 +3575,6 @@ fn start_impl(
         .map_err(|error| error.message)?;
     drop(_prestart);
     ALLOW_NON_FUNKOT.store(restored.settings.allow_non_funkot, Ordering::Relaxed);
-    let labeling_mode = effective_labeling_mode(restored.settings.labeling_mode);
     let session = restored.session;
     let folder_pos = restored.folder_pos.unwrap_or_else(|| {
         store::restored_folder_pos(
@@ -3818,9 +3589,7 @@ fn start_impl(
     });
     let queue = Arc::clone(&state.queue);
 
-    control()
-        .first_track_preparing
-        .store(!labeling_mode, Ordering::Relaxed);
+    let start = control().start_labeling_mode();
     control().set_phase(Phase::Starting);
     control().yield_for_loader.store(true, Ordering::Relaxed);
 
@@ -3837,7 +3606,7 @@ fn start_impl(
                 queue,
                 initial_paused,
                 folder_pos,
-                labeling_mode,
+                start,
             )
         })
     {
@@ -4155,11 +3924,15 @@ struct PlayerState {
     duration_secs: Option<f64>,
     history_revision: u64,
     playback_started_frames: Option<u64>,
+    /// The labeling mode of the current playback, or None before a start.
+    active_labeling_mode: Option<bool>,
+    /// The labeling mode that the next start will use.
+    next_labeling_mode: bool,
 }
 
 fn audition_display_title(path: &Path) -> String {
     let tags = cached_tags_for(path);
-    session_metadata_for(Some(path), &tags).0
+    display_metadata(path, &tags).0
 }
 
 fn played_duration_for(app: &tauri::AppHandle, now: &Path) -> Option<f64> {
@@ -4247,6 +4020,7 @@ impl AppRuntime {
                 _ => (None, None),
             }
         };
+        let labeling = self.core.labeling_mode();
         PlayerState {
             phase: self.core.phase().as_str(),
             save_error: self.core.progress_save().failure,
@@ -4261,6 +4035,8 @@ impl AppRuntime {
             duration_secs,
             history_revision: HISTORY_REVISION.load(Ordering::Relaxed),
             playback_started_frames: now_started_frames,
+            active_labeling_mode: labeling.active,
+            next_labeling_mode: labeling.next,
         }
     }
 }
@@ -4294,11 +4070,11 @@ fn flag_last_transition_impl(data_dir: &Path, record_undo: bool) -> Result<FlagR
 
     let from_title = {
         let tags = cached_tags_for(&from);
-        session_metadata_for(Some(from.as_path()), &tags).0
+        display_metadata(&from, &tags).0
     };
     let to_title = {
         let tags = cached_tags_for(&to);
-        session_metadata_for(Some(to.as_path()), &tags).0
+        display_metadata(&to, &tags).0
     };
 
     let key = store::flag_key(&from_hash, &to_hash);
@@ -5059,9 +4835,11 @@ fn get_labeling_mode(app: tauri::AppHandle) -> Result<bool, String> {
 fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
     let dirs = resolve_dirs(&app)?;
     let data = Path::new(&dirs.data_dir);
-    with_settings_rmw(data, |settings| {
-        settings.labeling_mode = on;
-    })?;
+    with_settings_rmw_then(
+        data,
+        |settings| settings.labeling_mode = on,
+        publish_labeling_setting,
+    )?;
     Ok(on)
 }
 
@@ -5094,10 +4872,6 @@ fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn notification_locale_tag() -> String {
     LOCALE_TAG.lock().unwrap().clone()
-}
-
-fn with_settings_rmw(data: &Path, mutate: impl FnOnce(&mut store::Settings)) -> Result<(), String> {
-    with_settings_rmw_then(data, mutate, |_| ())
 }
 
 fn with_settings_rmw_then<R>(
@@ -5397,7 +5171,7 @@ fn track_row(
         Some(t) => t,
         None => cached_tags_for(path),
     };
-    let (title, artist) = session_metadata_for(Some(path), &tags);
+    let (title, artist) = display_metadata(path, &tags);
     let hash_revision = hash.map_or(0, |h| library().revision(h));
     let label = hash.and_then(|h| labels.get(h).map(|l| l.verdict));
     let played_at_ms = hash.and_then(|h| history.get(h).map(|r| r.last_played_ms));
@@ -7557,7 +7331,7 @@ mod arrivals_settings_rmw_tests {
         });
         let setter = std::thread::spawn(move || {
             b2.wait();
-            with_settings_rmw(&data_b, |s| s.labeling_mode = true).unwrap();
+            with_settings_rmw_then(&data_b, |s| s.labeling_mode = true, |_| ()).unwrap();
         });
         commit.join().unwrap();
         setter.join().unwrap();
@@ -8001,6 +7775,7 @@ fn resolve_playback_recovery(
     let mut owner = service.lock().unwrap_or_else(|error| error.into_inner());
     let _saving = SAVE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let restored = owner.resolve_legacy_normal_conflict(request.token, request.choice)?;
+    publish_labeling_setting(&restored.settings);
     *control()
         .session
         .lock()
@@ -9546,7 +9321,7 @@ pub fn run() {
             let capture_control =
                 verified_capture_control::prepare(app.handle()).map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
-            current_track_http::start(current_track_http_snapshot);
+            current_track_http::start(current_track_response);
             #[cfg(not(target_os = "android"))]
             use tauri::Manager;
             let handle = app.handle().clone();

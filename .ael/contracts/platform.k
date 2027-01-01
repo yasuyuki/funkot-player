@@ -18,6 +18,13 @@ ext.PermanentRequirement("FP-PLAT-003") {
     statement = "Every implementation has a headless program that speaks the TCK wire protocol and declares the specification edition it implements."
 }
 
+ext.PermanentRequirement("FP-PLAT-004") {
+    title = "Current-track requests"
+    statement = "The current-track API listens only on 127.0.0.1 and only when a port is configured, and answers only GET /now-playing."
+    description = """It checks in this order and stops at the first refusal: 400 for bytes that are not one complete HTTP/1.1 request below 8 KiB, 403 for an Origin header or a Host that is missing, repeated or foreign, 405 for another method, and 404 for another path.
+A Host is this port on 127.0.0.1 or localhost, and port 80 may be left out. An unset, zero or invalid port leaves the API off."""
+}
+
 impl.Bind(ref.requirement("FP-PLAT-001")) {
     unverified = [impl.Gap {reason = "No check looks for playback decisions in the shell, so one could be added unnoticed."}]
 }

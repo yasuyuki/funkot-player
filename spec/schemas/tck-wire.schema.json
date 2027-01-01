@@ -29,15 +29,18 @@
         { "$ref": "#/$defs/control_req" },
         { "$ref": "#/$defs/tags_req" },
         { "$ref": "#/$defs/feedback_req" },
+        { "$ref": "#/$defs/now_playing_req" },
+        { "$ref": "#/$defs/import_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
     },
     "control_req": {"type":"object","properties":{"type":{"const":"req"},"id":{"$ref":"#/$defs/id"},"op":{"const":"control"},"run_id":{"$ref":"#/$defs/id"},"command":{"$ref":"#/$defs/control_command"}},"required":["type","id","op","run_id","command"],"additionalProperties":false},
     "control_command": {
-      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog and retries a failed progress save. engine_event delivers a transition or completion on the active engine immediately. From transition to transition_ended, the engine has no next item ready. render_lock_miss silences a pull without advancing either engine. A pull that cannot take the lock does not count as confirmation of recovery. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
+      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog and retries a failed progress save. engine_event delivers a transition or completion on the active engine immediately. From transition to transition_ended, the engine has no next item ready. render_lock_miss silences a pull without advancing either engine. A pull that cannot take the lock does not count as confirmation of recovery. labeling_mode saves the mode of the next start and needs the labeling capability. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
       "oneOf": [
         {"type":"object","properties":{"kind":{"const":"transport"},"action":{"enum":["start","stop","play","pause","resume","toggle","next","audition","audition_again","resume_autodj"]},"origin":{"enum":["app","session","notification"]}},"required":["kind","action","origin"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"switch_source"},"source":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","source"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"labeling_mode"},"enabled":{"type":"boolean"}},"required":["kind","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"advance"},"ms":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","ms"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"engine_event"},"event":{"enum":["transition","transition_ended","ended"]}},"required":["kind","event"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"audio_pull"},"frames":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["kind","frames"],"additionalProperties":false},
@@ -120,11 +123,71 @@
         "in_progress": {"type": ["array", "null"], "items": {"type": "string"}},
         "pending": {"type": "boolean"},
         "in_flight": {"type": "boolean"},
-        "save_failed": {"type": "boolean", "description": "Whether the last progress save failed. A failed progress save is retried on advance."}
+        "save_failed": {"type": "boolean", "description": "Whether the last progress save failed. A failed progress save is retried on advance."},
+        "now_playing": {
+          "description": "Required by the now_playing capability: the response of the current-track API at this moment, in the form of now-playing.schema.json. The tracks have no tags, and their item id is their filename.",
+          "type": "object"
+        },
+        "labeling": {
+          "description": "Required by the labeling capability. active is the labeling mode of the current start and null before one, next the mode of the next start. start holds what the current start gave the engine: how much of each track plays, whether the audio of earlier tracks is kept, and whether the preparation of the first track is shown.",
+          "type": "object",
+          "properties": {
+            "active": {"type": ["boolean", "null"]},
+            "next": {"type": "boolean"},
+            "start": {
+              "type": ["object", "null"],
+              "properties": {
+                "head_only_secs": {"type": ["integer", "null"], "minimum": 1},
+                "retain_history": {"type": "boolean"},
+                "first_track_preparing": {"type": "boolean"}
+              },
+              "required": ["head_only_secs", "retain_history", "first_track_preparing"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["active", "next", "start"],
+          "additionalProperties": false
+        }
       },
       "required": ["phase", "intent", "supply", "output", "audition", "resume_owed", "pause_reason", "source", "current_source", "index", "main_frames", "main_polls", "audition_frames", "plays", "finished", "silent", "render_lock_misses", "render_lock_missed_frames", "now", "in_progress", "pending", "in_flight", "save_failed"]
     },
     "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"$ref":"#/$defs/control_snapshot"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
+    "now_playing_req": {
+      "description": "One question about the current-track API, independent of every other request. metadata asks what a track shows, given the tags of its file. port gives the value of FUNKOT_CURRENT_TRACK_PORT, or null when it is not set. request gives the bytes that arrived on port before the client paused or closed.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "now_playing"},
+        "query": {
+          "oneOf": [
+            {"type":"object","properties":{"kind":{"const":"metadata"},"path":{"type":"string","minLength":1},"title":{"type":["string","null"]},"artist":{"type":["string","null"]}},"required":["kind","path","title","artist"],"additionalProperties":false},
+            {"type":"object","properties":{"kind":{"const":"port"},"setting":{"type":["string","null"]}},"required":["kind","setting"],"additionalProperties":false},
+            {"type":"object","properties":{"kind":{"const":"request"},"port":{"type":"integer","minimum":1,"maximum":65535},"bytes":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}},"required":["kind","port","bytes"],"additionalProperties":false}
+          ]
+        }
+      },
+      "required": ["type", "id", "op", "query"],
+      "additionalProperties": false
+    },
+    "now_playing_ok": {
+      "description": "metadata gives title and artist. port gives the address to listen on, or null when the API is off. request gives the HTTP status.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "result": {
+          "oneOf": [
+            {"type":"object","properties":{"title":{"type":"string"},"artist":{"type":"string"}},"required":["title","artist"],"additionalProperties":false},
+            {"type":"object","properties":{"listen":{"type":["string","null"]}},"required":["listen"],"additionalProperties":false},
+            {"type":"object","properties":{"status":{"enum":[200,400,403,404,405]}},"required":["status"],"additionalProperties":false}
+          ]
+        }
+      },
+      "required": ["type", "id", "ok", "result"],
+      "additionalProperties": false
+    },
     "tags_req": {
       "description": "One ordered step of the tags capability. The first one starts a player with no manual tags, no published index and the current year 2026.",
       "type": "object",
@@ -248,6 +311,60 @@
         "music": {"type": "object", "additionalProperties": {"type": "string"}}
       },
       "required": ["type", "id", "ok", "error", "changed", "no_op", "snapshot", "files", "music"],
+      "additionalProperties": false
+    },
+    "import_req": {
+      "description": "One ordered step of the import capability. The first one starts with an empty music folder and an empty staging directory.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "import"},
+        "command": {"$ref": "#/$defs/import_command"}
+      },
+      "required": ["type", "id", "op", "command"],
+      "additionalProperties": false
+    },
+    "import_command": {
+      "description": "seed writes a music file. stage writes <id>/<name>, stage_part writes <id>.part/<name>, stage_legacy writes a flat file. finish_part renames <id>.part to <id>. take walks staging. crash drops in-memory flags and keeps the files. fault read_dir fails the next listing, copy fails the next copy.",
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"open"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"seed"},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage"},"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","id","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage_part"},"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","id","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage_legacy"},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"finish_part"},"id":{"type":"string","minLength":1}},"required":["kind","id"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"in_flight"},"enabled":{"type":"boolean"}},"required":["kind","enabled"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"step":{"enum":["read_dir","copy",null]}},"required":["kind","step"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"take"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"crash"}},"required":["kind"],"additionalProperties":false}
+      ]
+    },
+    "import_ok": {
+      "description": "The counts of the last take, every music file as text, and every staging path relative to the staging directory.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "error": {"type": ["string", "null"]},
+        "result": {
+          "type": "object",
+          "properties": {
+            "tracks": {"type": "integer", "minimum": 0},
+            "skipped": {"type": "integer", "minimum": 0},
+            "failed": {"type": "integer", "minimum": 0},
+            "in_flight": {"type": "boolean"}
+          },
+          "required": ["tracks", "skipped", "failed", "in_flight"],
+          "additionalProperties": false
+        },
+        "music": {"type": "object", "additionalProperties": {"type": "string"}},
+        "staging": {"type": "array", "items": {"type": "string"}},
+        "in_flight": {"type": "boolean"}
+      },
+      "required": ["type", "id", "ok", "error", "result", "music", "staging", "in_flight"],
       "additionalProperties": false
     },
     "progress_input": {
@@ -512,6 +629,8 @@
         { "$ref": "#/$defs/control_ok" },
         { "$ref": "#/$defs/tags_ok" },
         { "$ref": "#/$defs/feedback_ok" },
+        { "$ref": "#/$defs/now_playing_ok" },
+        { "$ref": "#/$defs/import_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },
         { "$ref": "#/$defs/pull_ok" },

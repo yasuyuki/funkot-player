@@ -255,6 +255,28 @@ impl.Bind(ref.requirement("FP-ORCH-016")) {
     ]
 }
 
+impl.Bind(ref.requirement("FP-ORCH-017")) {
+    verified_by = [
+        impl.symbol("test_now_playing_projection", file = "tck/conformance.py")
+        impl.symbol("test_now_playing_metadata", file = "tck/conformance.py")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Compares the response with the snapshot after each step of a random run.")
+        impl.symbol("now_playing_is_empty_while_an_audition_is_prepared_or_plays")
+        impl.symbol("now_playing_never_shows_the_audition_track_between_two_states", purpose = "Observes from a second thread while auditions begin and end.")
+        impl.symbol("the_observed_track_decides_which_tags_are_read")
+    ]
+    unverified = [impl.Gap {reason = "No test reads the Android notification, which takes its track from the same observation."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-018")) {
+    verified_by = [
+        impl.symbol("test_labeling_start", file = "tck/conformance.py")
+        impl.symbol("test_labeling_change", file = "tck/conformance.py")
+        impl.symbol("labeling_mode_is_fixed_at_the_start")
+        impl.symbol("labeling_mode_stays_off_where_it_is_not_available")
+    ]
+    unverified = [impl.Gap {reason = "No test starts the app and compares player_state with the engine that it created."}]
+}
+
 impl.Bind(ref.requirement("FP-DATA-016")) {
     verified_by = [
         impl.symbol("test_history_saturation", file = "tck/conformance.py")
@@ -280,6 +302,30 @@ impl.Bind(ref.requirement("FP-DATA-018")) {
         impl.symbol("test_history_compact_unreadable", file = "tck/conformance.py")
         impl.symbol("play_log_rewrites_keep_unreadable_lines")
         impl.symbol("append_play_log_after_a_truncated_line_keeps_the_new_entry")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-021")) {
+    verified_by = [
+        impl.symbol("test_import_same_name", file = "tck/conformance.py")
+        impl.symbol("test_import_no_overwrite", file = "tck/conformance.py")
+        impl.symbol("test_import_unsupported", file = "tck/conformance.py")
+        impl.symbol("test_import_sanitize", file = "tck/conformance.py")
+        impl.symbol("classify_import_avoids_overwriting_an_existing_file", file = "player-core/src/import_core.rs")
+        impl.symbol("same_content_is_numbered_instead_of_deduplicated")
+        impl.symbol("Oracle.check", file = "tck/dst_import.py", purpose = "Checks that a random share never replaces a music file.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-022")) {
+    verified_by = [
+        impl.symbol("test_import_part_in_flight", file = "tck/conformance.py")
+        impl.symbol("test_import_part_idle", file = "tck/conformance.py")
+        impl.symbol("test_import_legacy", file = "tck/conformance.py")
+        impl.symbol("test_import_read_dir_fail", file = "tck/conformance.py")
+        impl.symbol("a_part_is_removed_only_when_no_copy_runs_after_it_was_listed", file = "player-core/src/import_core.rs")
+        impl.symbol("a_failed_directory_read_keeps_the_staged_original")
+        impl.symbol("staged_files_with_the_same_display_name_are_all_imported", file = "player-core/src/import_core.rs")
     ]
 }
 

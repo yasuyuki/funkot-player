@@ -16,7 +16,7 @@ Request `GET http://127.0.0.1:43123/now-playing` (replace the port as needed):
 {"version":1,"title":"Track title","artist":"Artist","playing":true}
 ```
 
-The [AEL spec](../.ael/current_track/current_track.k) defines each field, the refused requests, the port setting and what the endpoint does not provide.
+The [AEL spec](../.ael/contracts/external.k) defines the refused requests, the port setting and what the endpoint does not provide. [FP-ORCH-017](../.ael/contracts/orchestration.k) defines what the fields mean, and [the schema](../spec/schemas/now-playing.schema.json) their form.
 
 The port above is an example, not a fixed application port. Configure the same port in
 DJ Live Text and apply its settings. A received track is only a candidate: use its 曲紹介
