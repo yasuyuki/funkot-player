@@ -773,6 +773,62 @@ jobs:
           path: ${{ runner.temp }}\ms-playwright
           key: ${{ steps.pw-cache.outputs.cache-primary-key }}
 
+  windows-ui-contract:
+    name: Windows browser UI contract (${{ matrix.width }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [desktop, narrow]
+    defaults:
+      run:
+        working-directory: funkot-player
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: funkot-player
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        uses: ./funkot-player/.github/actions/change-scope
+      - uses: ./funkot-player/.github/actions/windows-setup
+        if: steps.scope.outputs.frontend == 'true'
+        with:
+          node: ${{ steps.scope.outputs.node }}
+          npm: ${{ steps.scope.outputs.npm }}
+      - name: Restore Playwright browser
+        id: pw-cache
+        if: steps.scope.outputs.frontend == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\ms-playwright
+          key: playwright-win-shell-${{ steps.scope.outputs.playwright }}
+      - name: Check browser UI contract and density
+        if: steps.scope.outputs.frontend == 'true'
+        shell: pwsh
+        env:
+          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}\ms-playwright
+        run: |
+          if ($env:PW_CACHE_HIT -ne 'true') {
+            npx --no-install playwright install --only-shell chromium
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          npx --no-install playwright test --config=playwright.contract.config.mjs --project=${{ matrix.width }} --workers=4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve Windows UI contract failure report
+        if: failure() && steps.scope.outputs.frontend == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-ui-contract-report-${{ matrix.width }}-${{ github.run_attempt }}
+          path: funkot-player/artifacts/ui-contract/report/
+      - name: Save Playwright browser
+        if: steps.scope.outputs.frontend == 'true' && github.ref == 'refs/heads/main' && matrix.width == 'desktop' && steps.pw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\ms-playwright
+          key: ${{ steps.pw-cache.outputs.cache-primary-key }}
+
   windows-window:
     name: Windows app window
     runs-on: windows-latest

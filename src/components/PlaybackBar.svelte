@@ -253,6 +253,9 @@
     font-weight: 500;
   }
   .pair { min-width: 0; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @container (max-width: 22rem) {
+    .pair { white-space: normal; overflow: visible; text-overflow: unset; overflow-wrap: anywhere; }
+  }
   .flag:disabled .pair { color: var(--color-disabled-text); }
   .flag:not(:disabled):hover {
     background: color-mix(in srgb, var(--color-flag-amber) 35%, var(--color-bg));

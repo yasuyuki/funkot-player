@@ -73,7 +73,7 @@
   .picker > button, .list-row > button:first-child { text-align: left; display: flex; justify-content: space-between; gap: var(--space-md); border-radius: var(--radius-field); }
   .picker > button.active, .list-row > button.active { outline: 2px solid var(--color-accent-bg); }
   .list-row { display: flex; gap: var(--space-sm); margin-bottom: var(--space-sm); }.list-row > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }.list-name { display: block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }.picker .list-row > .view { width: auto; white-space: nowrap; }
-  small { color: var(--color-text-dim); white-space: nowrap; }
+  small { color: var(--color-text-dim); white-space: normal; max-width: 100%; }
   .list-row small { white-space: normal; }
   .duration { flex: 0 0 auto; font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
   .picker form { display: flex; gap: var(--space-sm); margin: 0; } .picker form button { width: auto; flex: 0 0 auto; }

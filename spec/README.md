@@ -37,7 +37,8 @@
 | Wave 1 が依存する音声境界、薄い殻の境界、リリース不変条件 | 規範 |
 | Wave 2 の基盤: 要件 ID の領域 `UI`、データ形式、TCK の任意の capability | 1.1.0 で追加 |
 | Wave 2 の機能: タグ、制作年とその保存（FP-DATA-011 から 015） | 規範。TCK の capability は `tags` |
-| Wave 2 の機能: 再生履歴、意見の送信の拡張、外部連携、ラベリング、UI 機能の契約 | 計画。検証がそろった単位で追加する |
+| Wave 2 の機能: UI 機能の契約（FP-UI-001 から 006） | 規範。密度下限は `spec/ui-density.json` |
+| Wave 2 の機能: 再生履歴、意見の送信の拡張、外部連携、ラベリング | 計画。検証がそろった単位で追加する |
 | 音声の広範な統計と診断 | 計画。同上 |
 
 ### 要件 ID の領域
@@ -48,7 +49,7 @@
 | `FP-DATA-*` | 02 保存と世代移行 |
 | `FP-AUD-*` | 03 音声出力 |
 | `FP-PLAT-*` | 04 プラットフォーム、リリース |
-| `FP-UI-*` | 04 UI。要件はまだない |
+| `FP-UI-*` | 04 UI |
 
 ### Wave 2 のデータ形式
 
@@ -60,7 +61,7 @@
 | `history.json` | [`history.schema.json`](schemas/history.schema.json) |
 | `play-log.jsonl` の 1 行 | [`play-log.schema.json`](schemas/play-log.schema.json) |
 | `GET /now-playing` の応答 | [`now-playing.schema.json`](schemas/now-playing.schema.json) |
-| UI 密度の下限 | [`ui-density.schema.json`](schemas/ui-density.schema.json)。現行実装の値ではなく、下限を書くための形式 |
+| UI 密度の下限 | [`ui-density.json`](ui-density.json)。形式は [`ui-density.schema.json`](schemas/ui-density.schema.json)。現行実装の測定値ではなく下限 |
 
 ## 規範と参考
 

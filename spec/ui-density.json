@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "conditions": {
+    "screens": ["library", "detail", "tag_editor", "up_next"],
+    "viewports": {
+      "desktop": { "width": 1280, "height": 900, "input": "fine" },
+      "narrow": { "width": 412, "height": 915, "input": "coarse" }
+    },
+    "locales": ["en", "ja", "id"]
+  },
+  "control_min_size": {
+    "fine": { "width": 28, "height": 28 },
+    "coarse": { "width": 44, "height": 44 }
+  },
+  "reachability": {
+    "after_scrolling": "every_enabled_control",
+    "without_scrolling": ["play_pause", "next_track"]
+  },
+  "visible_rows": [
+    { "screen": "library", "viewport": "desktop", "min_rows": 8 },
+    { "screen": "library", "viewport": "narrow", "min_rows": 6 },
+    { "screen": "up_next", "viewport": "desktop", "min_rows": 4 },
+    { "screen": "up_next", "viewport": "narrow", "min_rows": 4 }
+  ],
+  "text_enlargement": { "scale_percent": 200, "clipping": "forbidden" },
+  "truncation_exceptions": [
+    {
+      "screen": "library",
+      "text": "track_title",
+      "full_text_in": "detail",
+      "reason": "Browsing rows keep one height; the detail shows the whole title."
+    },
+    {
+      "screen": "library",
+      "text": "track_artist",
+      "full_text_in": "detail",
+      "reason": "Browsing rows keep one height; the detail shows the whole artist."
+    },
+    {
+      "screen": "library",
+      "text": "row_tag_summary",
+      "full_text_in": "detail",
+      "reason": "A row may summarise tags; the detail lists them."
+    },
+    {
+      "screen": "library",
+      "text": "toolbar_destination",
+      "full_text_in": "tooltip",
+      "reason": "The compact destination may truncate; the tooltip and picker show the full name."
+    },
+    {
+      "screen": "up_next",
+      "text": "track_title",
+      "full_text_in": "accessible_name",
+      "reason": "Playing-order rows keep one height; the row control names the track."
+    },
+    {
+      "screen": "up_next",
+      "text": "track_artist",
+      "full_text_in": "accessible_name",
+      "reason": "Playing-order rows keep one height; the row control names the track."
+    },
+    {
+      "screen": "up_next",
+      "text": "toolbar_destination",
+      "full_text_in": "tooltip",
+      "reason": "The compact destination may truncate; the tooltip and picker show the full name."
+    },
+    {
+      "screen": "detail",
+      "text": "toolbar_destination",
+      "full_text_in": "tooltip",
+      "reason": "The compact destination may truncate; the tooltip and picker show the full name."
+    },
+    {
+      "screen": "tag_editor",
+      "text": "toolbar_destination",
+      "full_text_in": "tooltip",
+      "reason": "The compact destination may truncate; the tooltip and picker show the full name."
+    }
+  ]
+}

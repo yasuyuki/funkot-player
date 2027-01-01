@@ -774,6 +774,95 @@
         }
       }
     },
+    "requirement.FP-UI-001": {
+      "verifier_symbols": {
+        "tests::ui-contract::skeleton.spec::contract_screen_skeleton_keeps_navigation_work_and_playback": {
+          "file": "tests/ui-contract/skeleton.spec.mjs",
+          "body_hash": "64d2d90d64f95454c06f9deb5ffc77b61594682611123e3b03692e5e5e48956d"
+        },
+        "tests::ui-contract::skeleton.spec::contract_wide_dock_matches_up_next": {
+          "file": "tests/ui-contract/skeleton.spec.mjs",
+          "body_hash": "2e79ab9a21ff1c1a1070b8ddc4bb131c4e053fbd082bae496fc88df8879c7cdd"
+        }
+      }
+    },
+    "requirement.FP-UI-002": {
+      "verifier_symbols": {
+        "tests::ui-contract::screens.spec::contract_library_detail_editor_and_up_next_show_required_actions": {
+          "file": "tests/ui-contract/screens.spec.mjs",
+          "body_hash": "8a4438aec8bfbc436df44648e462e07e176414542b8733a5f7dc08a6401122b0"
+        }
+      }
+    },
+    "requirement.FP-UI-003": {
+      "verifier_symbols": {
+        "tests::ui-contract::density.spec::contract_control_size_follows_the_input_kind": {
+          "file": "tests/ui-contract/density.spec.mjs",
+          "body_hash": "eb63050fb32e3c11266677b2aa354d368866396266d7695f147520df61a80a4d"
+        },
+        "tests::ui::density.spec::the_control_size_override_replaces_the_pointer_default_and_persists": {
+          "file": "tests/ui/density.spec.mjs",
+          "body_hash": "534446fb753ac0ff0cfc05391b019b4cb2563d530d5b604e07fb9f05c244fbb8"
+        }
+      }
+    },
+    "requirement.FP-UI-004": {
+      "verifier_files": {
+        "src/lib/locale.test.mjs": {
+          "content_hash": "0ae3f47959dd95f119a963f38606a968dc7fe8591f669c8e6a8fadaf904fdf7e"
+        }
+      },
+      "verifier_symbols": {
+        "tests::ui-contract::locale.spec::contract_menu_language_calls_set_locale_and_applies": {
+          "file": "tests/ui-contract/locale.spec.mjs",
+          "body_hash": "03ab455c1c437914b9150338b917d393c190ed70871d30a5aa3440a578f354a8"
+        }
+      }
+    },
+    "requirement.FP-UI-005": {
+      "verifier_symbols": {
+        "tests::ui-contract::errors.spec::contract_boundary_failure_shows_alert_and_retry": {
+          "file": "tests/ui-contract/errors.spec.mjs",
+          "body_hash": "0545eafc71c7ab94f35fd9e276007fc7feb2ec439a287a781f32c5af1e0bd21e"
+        },
+        "tests::ui-contract::errors.spec::contract_failed_setting_save_keeps_the_visible_value": {
+          "file": "tests/ui-contract/errors.spec.mjs",
+          "body_hash": "39c07301e9bbc9a41a25b247bb3d10be43c56418ab5303cab477f33bd69defc8"
+        },
+        "tests::ui-contract::errors.spec::contract_scan_save_warning_keeps_readable_tracks": {
+          "file": "tests/ui-contract/errors.spec.mjs",
+          "body_hash": "3b3934c54b154eca422f132f79333affe03a1f42274015073d48a1a1af8bccbd"
+        },
+        "tests::ui::library-scan.spec::a_scan_persistence_warning_keeps_readable_tracks_visible_and_leaves_a_retry_available": {
+          "file": "tests/ui/library-scan.spec.mjs",
+          "body_hash": "1d4fe2a90ea7590f05791c9446c792e076aedc41aa3c32491765654ffbefd039"
+        }
+      }
+    },
+    "requirement.FP-UI-006": {
+      "verifier_files": {
+        "spec/ui-density.json": {
+          "content_hash": "ca4410ec0c4cd00079acca91cfde5cb7d56ec965b57fc54272b197924b91fa39"
+        },
+        "tck/test_schemas.py": {
+          "content_hash": "84d0c1e58acf2411e32f9de300c8e906f17993cdfaef06d60919123c62ba4a4a"
+        }
+      },
+      "verifier_symbols": {
+        "tests::ui-contract::density.spec::contract_density_limits_hold_on_this_viewport": {
+          "file": "tests/ui-contract/density.spec.mjs",
+          "body_hash": "6357abd580d679479ff3d0be6a1b85bcc2a63d21e4809db71c7f07aee55d5592"
+        },
+        "tests::ui-contract::enlarge.spec::contract_enlarged_text_does_not_clip_or_block_controls": {
+          "file": "tests/ui-contract/enlarge.spec.mjs",
+          "body_hash": "5e83180882ef493d5daafd4aebb9344146f7286bc1ce47c6a36f57dc5a3348ae"
+        },
+        "tests::ui-contract::safe-area.spec::contract_overlays_stay_inside_the_safe_area": {
+          "file": "tests/ui-contract/safe-area.spec.mjs",
+          "body_hash": "82cd8e10d9331a9e9bd644a8d0ac8a1d92841da6ea147f7f8f63df47d3d9907b"
+        }
+      }
+    },
     "invariant.current_track_local_only": {
       "verifier_symbols": {
         "src-tauri::src::current_track_http::tests::request_filter_allows_only_local_host_get_without_origin": {
@@ -1304,6 +1393,10 @@
         }
       },
       "verifier_symbols": {
+        "tests::ui-contract::density.spec::contract_control_size_follows_the_input_kind": {
+          "file": "tests/ui-contract/density.spec.mjs",
+          "body_hash": "eb63050fb32e3c11266677b2aa354d368866396266d7695f147520df61a80a4d"
+        },
         "tests::ui::density.spec::lists_start_near_the_top_and_controls_match_the_input_kind": {
           "file": "tests/ui/density.spec.mjs",
           "body_hash": "432f6311ece9c975adc3ec2435ac1c017fe80a2db37d53039d55693f7441bc33"
@@ -1311,6 +1404,29 @@
         "tests::ui::density.spec::the_control_size_override_replaces_the_pointer_default_and_persists": {
           "file": "tests/ui/density.spec.mjs",
           "body_hash": "534446fb753ac0ff0cfc05391b019b4cb2563d530d5b604e07fb9f05c244fbb8"
+        }
+      }
+    },
+    "operation.webview_ui::choose_locale": {
+      "signatures": {
+        "src::lib::locale::detectLocale": {
+          "file": "src/lib/locale.ts",
+          "signature_hash": "49a3ff5a03913e58911e9b150153c358dae6a48cf65487170342b7060d07c77b"
+        },
+        "src::lib::state.svelte::PlayerStore::doSetLocale": {
+          "file": "src/lib/state.svelte.ts",
+          "signature_hash": "4000289c9cf7899ecd2b1f2ae459d6f6271bd8b8cd08a43978fe1c0c8a64704d"
+        }
+      },
+      "verifier_files": {
+        "src/lib/locale.test.mjs": {
+          "content_hash": "0ae3f47959dd95f119a963f38606a968dc7fe8591f669c8e6a8fadaf904fdf7e"
+        }
+      },
+      "verifier_symbols": {
+        "tests::ui-contract::locale.spec::contract_menu_language_calls_set_locale_and_applies": {
+          "file": "tests/ui-contract/locale.spec.mjs",
+          "body_hash": "03ab455c1c437914b9150338b917d393c190ed70871d30a5aa3440a578f354a8"
         }
       }
     },

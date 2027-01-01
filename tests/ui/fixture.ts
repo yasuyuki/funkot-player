@@ -51,6 +51,7 @@ const snapshot: TrackTagsSnapshot = {
 
 const replies: Record<string, unknown> = {
   get_locale: "en",
+  set_locale: "en",
   playback_recovery_status: { kind: "ready" },
   resolve_playback_recovery: { kind: "ready" },
   app_dirs: { music_dir: "/fixture/music", cache_dir: "/fixture/cache", data_dir: "/fixture/data", music_dir_custom: "/fixture/music", music_dir_unavailable: false, music_dir_needed: false, music_dir_configurable: true },
@@ -134,6 +135,13 @@ const ipc: TauriIpc = {
         });
       }
       return structuredClone(updated) as T;
+    }
+    if (command === "set_locale") {
+      const locale = (args as { locale?: string } | undefined)?.locale;
+      if (typeof locale !== "string" || !locale) throw new Error("fixture set_locale needs a locale");
+      replies.get_locale = locale;
+      replies.set_locale = locale;
+      return locale as T;
     }
     if (command === "playlist_entries" && (args as { id?: string } | undefined)?.id === "empty") return structuredClone(replies.playlist_entries_empty ?? { id: "empty", name: "Empty list", revision: 1, run_id: 1, total: 0, ended: false, skipped: 0, rows: [] }) as T;
     if (command === "playlist_entries" && (args as { id?: string } | undefined)?.id === "favorites") return structuredClone(replies.playlist_entries_favorites ?? { id: "favorites", name: "Favorites", revision: 1, run_id: 1, total: 0, ended: false, skipped: 0, rows: [] }) as T;

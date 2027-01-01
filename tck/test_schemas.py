@@ -345,6 +345,15 @@ class SchemasTest(unittest.TestCase):
             (["truncation_exceptions"], [exception, exception]),
         ])
 
+    def test_ui_density_spec_matches_schema(self):
+        schema = Schema.load("ui-density")
+        path = Path(__file__).resolve().parents[1] / "spec" / "ui-density.json"
+        schema.validate(parse(path.read_text(encoding="utf-8")))
+        data = parse(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["conditions"]["screens"], ["library", "detail", "tag_editor", "up_next"])
+        self.assertEqual(data["conditions"]["locales"], ["en", "ja", "id"])
+        self.assertEqual(data["text_enlargement"]["scale_percent"], 200)
+
 
 if __name__ == "__main__":
     unittest.main()

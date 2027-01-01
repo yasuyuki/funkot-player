@@ -13,6 +13,7 @@ ignore = [
     "src/vite-env.d.ts",
     "vite.config.ts",
     "playwright.config.mjs",
+    "playwright.contract.config.mjs",
     "svelte.config.js",
     "src-tauri/build.rs",
     "shell/build.rs",
