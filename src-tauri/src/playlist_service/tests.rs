@@ -1410,6 +1410,30 @@ fn rejected_save_keeps_lagging_start_progress_in_memory() {
 }
 
 #[test]
+fn failed_progress_save_is_retried_until_it_succeeds() {
+    if isolated_source_fixture(
+        "playlist_service::tests::failed_progress_save_is_retried_until_it_succeeds",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    crate::playback_state::set_fail_persist_stage(2);
+    {
+        let mut owner = fixture.service.lock().unwrap();
+        owner.save_progress();
+        assert!(owner.progress_error);
+        assert_eq!(owner.store_status(), "persist_failed");
+    }
+    retry_progress(&fixture.service);
+    let owner = fixture.service.lock().unwrap();
+    assert!(!owner.progress_error);
+    assert_ne!(owner.store_status(), "persist_failed");
+    drop(owner);
+    retry_progress(&fixture.service);
+    assert!(!fixture.service.lock().unwrap().progress_error);
+}
+
+#[test]
 fn failures_require_a_reason_and_a_matching_live_run_claim() {
     if isolated_source_fixture(
         "playlist_service::tests::failures_require_a_reason_and_a_matching_live_run_claim",

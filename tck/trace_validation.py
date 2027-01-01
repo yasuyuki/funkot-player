@@ -95,10 +95,19 @@ MODELS = {
             ),
             "loss": (START, pull(), *LOSE, PAUSE, PLAY, advance(4000), *REGAIN),
             "failed_start": (fault("open"), START, TOGGLE, pull()),
+            "lock_miss_lost": (
+                START, pull(), fault("open"), advance(4000), fault("open", False), advance(4000),
+                fault("render_lock_miss"), pull(), fault("render_lock_miss", False), pull(),
+            ),
+            "lock_miss_reopening": (
+                START, pull(), audio_error("other"), advance(4000),
+                fault("render_lock_miss"), pull(), fault("render_lock_miss", False), pull(),
+            ),
         },
         faults=(
             ("toggle_ignored", "phases"), ("pause_hides_loss", "loss"),
             ("open_failure_hidden", "failed_start"),
+            ("miss_recovers", "lock_miss_lost"),
         ),
     ),
     "Audition": Model(
@@ -181,12 +190,21 @@ MODELS = {
                 START, pull(), PAUSE, pull(), SLEEP, fault("open"),
                 audio_error("stream_invalidated"),
             ),
+            "lock_miss_lost": (
+                START, pull(), fault("open"), advance(4000), fault("open", False), advance(4000),
+                fault("render_lock_miss"), pull(), fault("render_lock_miss", False), pull(),
+            ),
+            "lock_miss_reopening": (
+                START, pull(), audio_error("other"), advance(4000),
+                fault("render_lock_miss"), pull(), fault("render_lock_miss", False), pull(),
+            ),
         },
         faults=(
             ("sleep_before_fade", "sleeps"),
             ("dormant_error_waits", "error_at_sleep"),
             ("dormant_error_waits", "dormant_error"),
             ("dormant_error_waits", "dormant_error_no_device"),
+            ("miss_recovers", "lock_miss_lost"), ("miss_recovers", "lock_miss_reopening"),
         ),
     ),
     "SourceSwitch": Model(

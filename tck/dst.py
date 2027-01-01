@@ -312,7 +312,7 @@ class Oracle:
                               f"a switch that was {outcome} changed {name}")
 
     def _next_item(self, action, command, outcome, before, after, faults):
-        if action in ("start", "play", "stop", "crash_restart", "audition"):
+        if action in ("start", "play", "stop", "crash_restart", "audition", "audition_again"):
             if before["phase"] == "idle" or after["phase"] == "idle":
                 self.presses, self.changing_from = 0, None
                 return
@@ -373,7 +373,7 @@ class Oracle:
             require(action in allowed or (command.get("event") == "interruption_ended"
                                           and before["resume_owed"]),
                     "FP-ORCH-010", f"{action} started playback")
-        if outcome in ("rejected", "ignored", "discarded") and action not in ("advance", "start", "play", "audition"):
+        if outcome in ("rejected", "ignored", "discarded") and action not in ("advance", "start", "play", "audition", "audition_again"):
             for name in (*MAIN, "intent", "audition", "source"):
                 require(after[name] == before[name], "FP-ORCH-002",
                         f"{action} was {outcome} but changed {name}")
@@ -381,6 +381,9 @@ class Oracle:
             require(after["silent"], "FP-AUD-003", "a missed lock left sound in the buffer")
             require(after["render_lock_misses"] == before["render_lock_misses"] + 1,
                     "FP-AUD-003", "a missed lock was not counted")
+            for name in ("phase", "intent", "output", "supply"):
+                require(after[name] == before[name], "FP-AUD-003",
+                        f"a missed lock changed {name}")
 
     def _items(self, action, command, outcome, before, after, faults):
         self.lost_event |= "overflow" in faults

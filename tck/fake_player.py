@@ -32,6 +32,8 @@ FAULTS = {
     "sleep_shown": "a dormant output shows as disconnected",
     "miss_not_counted": "a missed render lock is not counted",
     "miss_audible": "a missed render lock leaves sound in the buffer",
+    "miss_recovers": "a missed render lock still confirms that the output recovered",
+    "no_progress_retry": "a failed progress save is not retried on advance",
     "drop_not_counted": "a lost event is not counted",
     "audition_ignores_call": "an interruption leaves an audition playing",
     "noisy_keeps_owed": "a removed output device leaves the resumption in place",
@@ -280,6 +282,8 @@ class FakePlayer:
             self.silent = self.fault != "miss_audible"
             self.misses += self.fault != "miss_not_counted"
             self.missed_frames += frames
+            if self.fault == "miss_recovers":
+                self.output = "running"
             return
         self.output = "running"
         if self.audition is not None:
@@ -366,6 +370,8 @@ class FakePlayer:
                 self._reopen()
         elif self.stream is None and self.output == "lost" and self.now_ms >= self.retry_at:
             self._reopen()
+        if self.save_failed and self.fault != "no_progress_retry":
+            self._save()
 
     # The other ports
 

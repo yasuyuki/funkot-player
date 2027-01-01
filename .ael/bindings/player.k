@@ -21,6 +21,7 @@ impl.Bind(ref.requirement("FP-AUD-003")) {
     verified_by = [
         impl.symbol("test_early_return", file = "tck/conformance.py")
         impl.symbol("test_lock_miss", file = "tck/conformance.py")
+        impl.symbol("test_lock_miss_after_reopen", file = "tck/conformance.py")
     ]
     unverified = [impl.Gap {reason = "The headless pull detects lock waits but cannot detect file I/O or logging in a device adapter."}]
 }
@@ -51,7 +52,9 @@ impl.Bind(ref.requirement("FP-DATA-001")) {
 impl.Bind(ref.requirement("FP-DATA-002")) {
     verified_by = [
         impl.symbol("test_unsaved_session", file = "tck/conformance.py")
+        impl.symbol("test_progress_save_retry", file = "tck/conformance.py")
         impl.symbol("session_retry_saves_latest_live_progress_and_stops_after_success")
+        impl.symbol("failed_progress_save_is_retried_until_it_succeeds")
     ]
 }
 

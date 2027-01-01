@@ -3167,6 +3167,7 @@ fn audio_thread(
 
         retry_session_save(control(), &data_dir);
         if let Some(service) = playlist_service::existing() {
+            playlist_service::retry_progress(&service);
             playlist_service::retry_manual_priority(&service, runtime().playback.get());
         }
 

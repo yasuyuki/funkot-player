@@ -39,6 +39,11 @@
           "file": "tck/conformance.py",
           "signature_hash": "e7674d6fe3c83af8c282edda5ee5ace7ac2cb0eaa51cc009ebd39a86e475b24a",
           "body_hash": "3688b585afbe6204c88251a4bb4aad1fc07c5825ec4e99225bf685b0207ab5ca"
+        },
+        "tck::conformance::test_lock_miss_after_reopen": {
+          "file": "tck/conformance.py",
+          "signature_hash": "cbb6a9f2066570cc14c65d118b95c2caf0a494490494413d422857959a08b8c7",
+          "body_hash": "7215dda5e2d33f2eb34e5491d524255fbf4c1129e42164064c20be70ba6d60af"
         }
       }
     },
@@ -96,6 +101,16 @@
           "file": "src-tauri/src/lib.rs",
           "signature_hash": "386954b9a3c93d78bd3147f6db5d5369d30785bcc976e2ab77a0b75b48af2632",
           "body_hash": "7b33308fffe63d34972cc4a2aa2084c09795883531d09e39001d5afd137b0af9"
+        },
+        "src-tauri::src::playlist_service::tests::failed_progress_save_is_retried_until_it_succeeds": {
+          "file": "src-tauri/src/playlist_service/tests.rs",
+          "signature_hash": "76e87c2e9af58e4c75360fdee03bc0454f679b041bc23c4240589b21d65fba78",
+          "body_hash": "25ab3aed9539aef4892e153ee9c9e52f421ebde59ee0784bcbf6ef6035074827"
+        },
+        "tck::conformance::test_progress_save_retry": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f8b43684651decbba0680530640ff9791f860c0d806e961fd1a883da81b2ce9d",
+          "body_hash": "500811008c03ad7cebed93a91693df361c555e96afc7bea61665922ecdd43356"
         },
         "tck::conformance::test_unsaved_session": {
           "file": "tck/conformance.py",
