@@ -81,3 +81,15 @@ ext.PermanentRequirement("FP-DATA-019") {
     description = """Recording a play returns one result for each side. A failure appears only in the app log, not in the player state. When neither side is saved, the revision stays.
 One history lock covers each recorded play, clear, removal and compaction from the first read to the last write. A second process that cannot take it is refused as busy and leaves both originals unchanged. The audio callback never reads or writes these files."""
 }
+
+ext.PermanentRequirement("FP-DATA-021") {
+    title = "Share import"
+    statement = "A shared audio file is copied into the music folder under a sanitized name, a colliding name is numbered (2), (3) and so on, and an existing file is never replaced."
+    description = """The accepted extensions are wav, mp3, flac, m4a and ogg, ignoring case. A name loses /, \\, a . or .. component and leading dots. An unsupported extension is skipped. Sharing the same bytes again still numbers a collision; content is not used to drop a file."""
+}
+
+ext.PermanentRequirement("FP-DATA-022") {
+    title = "Import staging"
+    statement = "Each shared file is staged in its own directory, a leftover .part is removed only when no copy is running, and a failed listing leaves the original files unchanged."
+    description = """A completed share is <id>/<name>. A copy still writing is <id>.part/<name>. A flat file left by an earlier version is imported under its own name. The in-flight count is read before the staging directory is listed, and again before a .part is removed. A listing or copy-status error keeps the .part. Counts report tracks, skipped, failed and in_flight."""
+}

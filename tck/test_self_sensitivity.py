@@ -20,6 +20,7 @@ from conformance import Case, ConformanceFailure, control_driver
 from fake_player import FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
 from fake_tags import TAG_FAULTS
+from fake_import import IMPORT_FAULTS
 from json_schema import ValidationError
 from sut import WIRE
 
@@ -85,6 +86,16 @@ TAGS_TEST_FAULTS = {
     "tags.migration": ("load_converts_file", "backup_missing", "backup_overwritten"),
     "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
 }
+IMPORT_TEST_FAULTS = {
+    "import.same_name": ("skip_collision_number", "dedup_same_content"),
+    "import.no_overwrite": ("overwrite_existing",),
+    "import.unsupported": ("import_unsupported",),
+    "import.sanitize": ("keep_malicious_name",),
+    "import.part_in_flight": ("delete_live_part",),
+    "import.part_idle": ("keep_idle_part",),
+    "import.legacy": ("ignore_legacy",),
+    "import.read_dir_fail": ("destroy_on_read_fail",),
+}
 
 
 def command_line(*arguments):
@@ -96,7 +107,7 @@ class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
         # The control, history and tags tests have their own checks below, so the others need not repeat them.
         others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | HISTORY_FAULTS.keys()]
+                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | HISTORY_FAULTS.keys() | IMPORT_TEST_FAULTS.keys()]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -257,6 +268,19 @@ class SelfSensitivityTest(unittest.TestCase):
         used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(TAG_FAULTS.keys(), used)
 
+    def test_broken_import_fails(self):
+        for test_id, faults in IMPORT_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_import_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.capability == "import"}
+        self.assertEqual(tests, IMPORT_TEST_FAULTS.keys())
+        used = {fault for faults in IMPORT_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(IMPORT_FAULTS.keys(), used)
+
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
         ledger = self.directory / "empty.json"
@@ -297,6 +321,16 @@ class SelfSensitivityTest(unittest.TestCase):
                         fault, "--dst-profile", profile, "--dst-seeds", str(seed))
                     self.assertEqual(status, 1, output)
                     self.assertIn(f"FAIL dst.{profile} seed {seed}", output)
+
+    def test_simulation_rejects_every_broken_import_rule(self):
+        fixed = [str(seed) for profile, seed in dst.fixed_seeds() if profile == "import"]
+        for fault in IMPORT_FAULTS:
+            with self.subTest(fault=fault):
+                status, output = self.simulate(
+                    fault, "--dst-profile", "import", "--dst-seeds", *fixed)
+                self.assertEqual(status, 1, output)
+                self.assertIn("FAIL dst.import", output)
+                self.assertIn("FP-DATA-02", output)
 
     def test_simulation_rejects_every_broken_tag_rule(self):
         fixed = [str(seed) for profile, seed in dst.fixed_seeds() if profile == "tags"]

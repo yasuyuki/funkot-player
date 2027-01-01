@@ -844,13 +844,9 @@ fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackR
     }
 }
 
-#[derive(serde::Serialize, Clone, Debug, Default)]
-struct ImportResult {
-    tracks: u32,
-    skipped: u32,
-    failed: u32,
-    in_flight: bool,
-}
+use funkot_player_core::import_core::{self, ImportDecision, ImportResult};
+#[cfg(any(test, target_os = "android"))]
+use funkot_player_core::ports::driven::media_files::FsMediaFiles;
 
 #[tauri::command]
 fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
@@ -870,26 +866,27 @@ fn take_pending_import(app: tauri::AppHandle) -> Result<ImportResult, String> {
 
         let failed = android_import_take_failed()?;
 
-        let mut result = ImportResult {
+        // The invariant requires has_in_flight before this listing. The core
+        // walks the same directory again after the probe.
+        match std::fs::read_dir(&staging_dir) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ImportResult {
+                    in_flight,
+                    failed,
+                    ..ImportResult::default()
+                });
+            }
+            Err(e) => return Err(format!("cannot read {}: {e}", staging_dir.display())),
+        }
+        import_core::take_pending_import(
+            &FsMediaFiles,
+            &staging_dir,
+            music_dir,
             in_flight,
             failed,
-            ..ImportResult::default()
-        };
-        let entries = match std::fs::read_dir(&staging_dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
-            Err(e) => return Err(format!("cannot read {}: {e}", staging_dir.display())),
-        };
-
-        for entry in entries.filter_map(|e| e.ok()) {
-            take_staged_import(
-                &entry.path(),
-                music_dir,
-                android_import_has_in_flight,
-                &mut result,
-            );
-        }
-        Ok(result)
+            android_import_has_in_flight,
+        )
     }
 }
 
@@ -3297,55 +3294,14 @@ fn is_supported_track(path: &std::path::Path) -> bool {
 }
 
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
-#[derive(Debug, PartialEq, Eq)]
-enum ImportDecision {
-    Skip,
-    CopyTo(PathBuf),
-}
-
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 fn classify_import(
     candidate: &Path,
     music_dir: &Path,
     exists: impl Fn(&Path) -> bool,
 ) -> ImportDecision {
-    if !is_supported_track(candidate) {
-        return ImportDecision::Skip;
-    }
-    let Some(file_name) = candidate.file_name().and_then(|n| n.to_str()) else {
-        return ImportDecision::Skip;
-    };
-    let stem = Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let ext = Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    let visible_stem = stem.trim_start_matches('.');
-    if visible_stem.is_empty() {
-        return ImportDecision::Skip;
-    }
-    let mut n: u32 = 1;
-    loop {
-        let name = if n == 1 {
-            format!("{visible_stem}.{ext}")
-        } else {
-            format!("{visible_stem} ({n}).{ext}")
-        };
-        let dest = music_dir.join(&name);
-        if !exists(&dest) {
-            return ImportDecision::CopyTo(dest);
-        }
-        n += 1;
-    }
+    import_core::classify_import(candidate, music_dir, exists)
 }
 
-/// The temp file lives in `dest`'s own parent, not the staging dir:
-/// `fs::rename` is only atomic within one filesystem, and `music_dir`
-/// (external storage) and the staging dir (`getCacheDir()`, internal
-/// storage) are different mounts on Android.
 #[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
 fn copy_atomic_with(
     src: &Path,
@@ -3354,111 +3310,18 @@ fn copy_atomic_with(
     rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     remove_tmp: impl FnOnce(&Path),
 ) -> std::io::Result<()> {
-    let Some(parent) = dest.parent() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "dest has no parent",
-        ));
-    };
-    let tmp = parent.join(".funkot-import.part");
-    let result = copy(src, &tmp).and_then(|_bytes| rename(&tmp, dest));
-    if result.is_err() {
-        remove_tmp(&tmp);
-    }
-    result
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn copy_atomic(src: &Path, dest: &Path) -> std::io::Result<()> {
-    // Wrapped in closures rather than passed as `std::fs::copy` /
-    // `std::fs::rename` directly: a bare generic fn item only monomorphizes
-    // to one concrete lifetime, which fails `copy_atomic_with`'s `for<'a>
-    // FnOnce(&'a Path, ...)` bound ("implementation of `FnOnce` is not
-    // general enough"); a closure lets inference produce the higher-ranked
-    // signature instead.
-    copy_atomic_with(
-        src,
-        dest,
-        |from, to| std::fs::copy(from, to),
-        |from, to| std::fs::rename(from, to),
-        |tmp| {
-            let _ = std::fs::remove_file(tmp);
-        },
-    )
+    import_core::copy_atomic_with(src, dest, copy, rename, remove_tmp)
 }
 
 /// Imports and removes one entry of the staging directory.
-///
-/// `Import.kt` stages each file as `<id>/<display name>`, so the ID keeps equal
-/// display names apart. A plain file is one that an app version before those
-/// directories left behind, and its own name is the display name.
 #[cfg(any(test, target_os = "android"))]
 fn take_staged_import(
     staged: &Path,
     music_dir: &Path,
-    has_in_flight: impl FnOnce() -> Result<bool, String>,
+    has_in_flight: impl FnMut() -> Result<bool, String>,
     result: &mut ImportResult,
 ) {
-    if staged.extension().and_then(|e| e.to_str()) == Some("part") {
-        // A share may have started after the caller's own check. Its copy is
-        // counted before its `.part` exists and IDs are never reused, so a
-        // zero count read here, after the `.part` was listed, means that
-        // nothing will write to it again.
-        if result.in_flight {
-            return;
-        }
-        match has_in_flight() {
-            Ok(true) => result.in_flight = true,
-            Ok(false) => remove_staged_import(staged),
-            Err(e) => log::warn!("keeping {}: {e}", staged.display()),
-        }
-        return;
-    }
-    let files = if staged.is_dir() {
-        match std::fs::read_dir(staged)
-            .and_then(|entries| entries.map(|e| e.map(|e| e.path())).collect())
-        {
-            Ok(files) => files,
-            Err(e) => {
-                result.failed += 1;
-                log::warn!("cannot read staged import {}: {e}", staged.display());
-                return;
-            }
-        }
-    } else {
-        vec![staged.to_path_buf()]
-    };
-    for file in files {
-        match classify_import(&file, music_dir, |p| p.exists()) {
-            ImportDecision::Skip => result.skipped += 1,
-            ImportDecision::CopyTo(dest) => match copy_atomic(&file, &dest) {
-                Ok(()) => result.tracks += 1,
-                Err(e) => {
-                    result.failed += 1;
-                    log::warn!(
-                        "cannot import {} to {}: {e}",
-                        file.display(),
-                        dest.display()
-                    );
-                }
-            },
-        }
-    }
-    remove_staged_import(staged);
-}
-
-#[cfg(any(test, target_os = "android"))]
-fn remove_staged_import(staged: &Path) {
-    let removed = if staged.is_dir() {
-        std::fs::remove_dir_all(staged)
-    } else {
-        std::fs::remove_file(staged)
-    };
-    if let Err(e) = removed {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            log::warn!("cannot remove staged import {}: {e}", staged.display());
-        }
-    }
+    import_core::take_staged_import(&FsMediaFiles, staged, music_dir, has_in_flight, result);
 }
 
 #[cfg(test)]

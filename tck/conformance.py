@@ -19,6 +19,10 @@ from tags import (
     BACKUP, LIMIT, OPEN, STORE, TagsDriver, clock, patch, publish, replace, track, write,
 )
 from tags import fault as tags_fault
+from import_ops import (
+    CRASH as IMPORT_CRASH, TAKE, ImportDriver, fault as import_fault, finish_part,
+    in_flight, seed, stage, stage_legacy, stage_part,
+)
 
 
 @dataclass(frozen=True)
@@ -693,6 +697,96 @@ def tags_driver(sut):
     return TagsDriver(sut)
 
 
+def import_driver(sut):
+    if "import" not in _handshake(sut)["capabilities"]:
+        raise CapabilityNotDeclared("the SUT does not declare import")
+    return ImportDriver(sut)
+
+
+def test_import_same_name(sut):
+    d = import_driver(sut)
+    d.send(stage("a", "01.mp3", "same"))
+    d.send(stage("b", "01.mp3", "same"))
+    reply = d.send(TAKE)
+    music = reply["music"]
+    if list(music.values()) != ["same", "same"] or "01.mp3" not in music or "01 (2).mp3" not in music:
+        raise ConformanceFailure(f"same-name shares were not both kept: {music}")
+    if reply["result"]["tracks"] != 2:
+        raise ConformanceFailure(f"same-name shares counted {reply['result']}")
+
+
+def test_import_no_overwrite(sut):
+    d = import_driver(sut)
+    d.send(seed("01.mp3", "original"))
+    d.send(stage("a", "01.mp3", "shared"))
+    reply = d.send(TAKE)
+    if reply["music"].get("01.mp3") != "original" or reply["music"].get("01 (2).mp3") != "shared":
+        raise ConformanceFailure(f"an existing track was replaced: {reply['music']}")
+
+
+def test_import_unsupported(sut):
+    d = import_driver(sut)
+    d.send(stage("a", "photo.jpg", "photo"))
+    reply = d.send(TAKE)
+    if reply["music"] or reply["result"]["skipped"] != 1 or reply["result"]["tracks"]:
+        raise ConformanceFailure(f"an unsupported file was not skipped: {reply}")
+
+
+def test_import_sanitize(sut):
+    d = import_driver(sut)
+    d.send(stage("a", ".hidden.mp3", "hidden"))
+    d.send(stage("b", "..dots.mp3", "dots"))
+    reply = d.send(TAKE)
+    if reply["music"].get("hidden.mp3") != "hidden" or reply["music"].get("dots.mp3") != "dots":
+        raise ConformanceFailure(f"a hostile name was kept: {reply['music']}")
+    if any(name.startswith(".") for name in reply["music"]):
+        raise ConformanceFailure(f"a leading dot remained: {reply['music']}")
+
+
+def test_import_part_in_flight(sut):
+    d = import_driver(sut)
+    d.send(in_flight(True))
+    d.send(stage_part("a", "01.mp3", "half"))
+    reply = d.send(TAKE)
+    if "a.part/01.mp3" not in reply["staging"] or reply["music"]:
+        raise ConformanceFailure(f"a live .part was collected: {reply}")
+    if not reply["result"]["in_flight"]:
+        raise ConformanceFailure("a live copy was not reported as in_flight")
+
+
+def test_import_part_idle(sut):
+    d = import_driver(sut)
+    d.send(stage_part("a", "01.mp3", "half"))
+    reply = d.send(TAKE)
+    if reply["staging"] or reply["music"] or reply["result"]["tracks"]:
+        raise ConformanceFailure(f"an idle .part was kept: {reply}")
+
+
+def test_import_legacy(sut):
+    d = import_driver(sut)
+    d.send(stage_legacy("01.mp3", "legacy"))
+    reply = d.send(TAKE)
+    if reply["music"].get("01.mp3") != "legacy" or reply["staging"]:
+        raise ConformanceFailure(f"a flat staging file was not imported: {reply}")
+
+
+def test_import_read_dir_fail(sut):
+    d = import_driver(sut)
+    d.send(seed("keep.wav", "keep"))
+    d.send(stage("a", "01.mp3", "shared"))
+    d.send(import_fault("read_dir"))
+    reply = d.send(TAKE)
+    if reply["music"].get("keep.wav") != "keep" or "01.mp3" in reply["music"]:
+        raise ConformanceFailure(f"a failed listing changed music: {reply['music']}")
+    if "a/01.mp3" not in reply["staging"]:
+        raise ConformanceFailure(f"a failed listing dropped the staged original: {reply['staging']}")
+    d.send(import_fault(None))
+    d.send(IMPORT_CRASH)
+    kept = d.send(TAKE)
+    if kept["music"].get("keep.wav") != "keep" or kept["music"].get("01.mp3") != "shared":
+        raise ConformanceFailure(f"the original was not recoverable after a crash: {kept}")
+
+
 def _shown(driver, path):
     """What the track shows: its year, and each tag name with its origin."""
     effective = driver.tracks[path]["effective"]
@@ -1197,4 +1291,12 @@ CASES = CASES + (
     Case("history.compact_unreadable", "FP-DATA-018", test_history_compact_unreadable, capability="history"),
     Case("history.partial_save", "FP-DATA-019", test_history_partial_save, capability="history"),
     Case("history.contend", "FP-DATA-019", test_history_contend, capability="history"),
+    Case("import.same_name", "FP-DATA-021", test_import_same_name, capability="import"),
+    Case("import.no_overwrite", "FP-DATA-021", test_import_no_overwrite, capability="import"),
+    Case("import.unsupported", "FP-DATA-021", test_import_unsupported, capability="import"),
+    Case("import.sanitize", "FP-DATA-021", test_import_sanitize, capability="import"),
+    Case("import.part_in_flight", "FP-DATA-022", test_import_part_in_flight, capability="import"),
+    Case("import.part_idle", "FP-DATA-022", test_import_part_idle, capability="import"),
+    Case("import.legacy", "FP-DATA-022", test_import_legacy, capability="import"),
+    Case("import.read_dir_fail", "FP-DATA-022", test_import_read_dir_fail, capability="import"),
 )

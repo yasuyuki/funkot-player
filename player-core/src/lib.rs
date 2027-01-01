@@ -4,6 +4,7 @@ pub mod audio_power;
 pub mod control_core;
 pub mod engine_observation;
 pub mod history_core;
+pub mod import_core;
 pub mod library_core;
 pub mod output_guard;
 pub mod playback_diagnostics;
@@ -64,6 +65,7 @@ pub mod wire {
         Pull(PullRequest),
         Control(ControlRequest),
         Tags(TagsRequest),
+        Import(ImportRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -276,6 +278,54 @@ pub mod wire {
         Overflow,
         Stall,
     }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ImportRequest {
+        pub id: String,
+        pub command: ImportCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum ImportCommand {
+        Open {},
+        Observe {},
+        Seed {
+            name: String,
+            text: String,
+        },
+        Stage {
+            id: String,
+            name: String,
+            text: String,
+        },
+        StagePart {
+            id: String,
+            name: String,
+            text: String,
+        },
+        StageLegacy {
+            name: String,
+            text: String,
+        },
+        FinishPart {
+            id: String,
+        },
+        InFlight {
+            enabled: bool,
+        },
+        Fault {
+            step: Option<ImportFault>,
+        },
+        Take {},
+        Crash {},
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ImportFault {
+        ReadDir,
+        Copy,
+    }
+
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct ShutdownRequest {

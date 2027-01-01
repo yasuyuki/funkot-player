@@ -214,6 +214,26 @@ class SchemasTest(unittest.TestCase):
             (["snapshot", "render_lock_misses"], REMOVED), (["dropped"], -1),
         ])
 
+    def test_import_wire_rejects_near_misses(self):
+        schema = Schema.load("tck-wire")
+        req = {"type": "req", "id": "1", "op": "import",
+               "command": {"kind": "stage", "id": "a", "name": "01.mp3", "text": "x"}}
+        schema.validate(req)
+        schema.validate({"type": "req", "id": "1", "op": "import", "command": {"kind": "take"}})
+        self.assert_near_misses(schema, req, [
+            (["command"], {"kind": "stage", "id": "a", "name": "01.mp3"}),
+            (["command", "kind"], "share"),
+            (["command", "extra"], True),
+            (["run_id"], "r"),
+        ])
+        from fake_import import FakeImport
+        reply = {"type": "res", "id": "1", "ok": True, **FakeImport("none").execute({"kind": "observe"})}
+        schema.validate(reply)
+        self.assert_near_misses(schema, reply, [
+            (["result", "tracks"], -1), (["music"], []), (["staging"], {}),
+            (["in_flight"], 1), (["error"], REMOVED),
+        ])
+
     def test_tags_wire_rejects_near_misses(self):
         schema = Schema.load("tck-wire")
         target = {"path": "a.mp3", "expected_hash": "h1"}

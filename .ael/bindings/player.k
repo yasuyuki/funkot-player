@@ -262,6 +262,30 @@ impl.Bind(ref.requirement("FP-DATA-018")) {
     ]
 }
 
+impl.Bind(ref.requirement("FP-DATA-021")) {
+    verified_by = [
+        impl.symbol("test_import_same_name", file = "tck/conformance.py")
+        impl.symbol("test_import_no_overwrite", file = "tck/conformance.py")
+        impl.symbol("test_import_unsupported", file = "tck/conformance.py")
+        impl.symbol("test_import_sanitize", file = "tck/conformance.py")
+        impl.symbol("classify_import_avoids_overwriting_an_existing_file", file = "player-core/src/import_core.rs")
+        impl.symbol("same_content_is_numbered_instead_of_deduplicated")
+        impl.symbol("Oracle.check", file = "tck/dst_import.py", purpose = "Checks that a random share never replaces a music file.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-022")) {
+    verified_by = [
+        impl.symbol("test_import_part_in_flight", file = "tck/conformance.py")
+        impl.symbol("test_import_part_idle", file = "tck/conformance.py")
+        impl.symbol("test_import_legacy", file = "tck/conformance.py")
+        impl.symbol("test_import_read_dir_fail", file = "tck/conformance.py")
+        impl.symbol("a_part_is_removed_only_when_no_copy_runs_after_it_was_listed", file = "player-core/src/import_core.rs")
+        impl.symbol("a_failed_directory_read_keeps_the_staged_original")
+        impl.symbol("staged_files_with_the_same_display_name_are_all_imported", file = "player-core/src/import_core.rs")
+    ]
+}
+
 impl.Bind(ref.requirement("FP-DATA-019")) {
     verified_by = [
         impl.symbol("test_history_partial_save", file = "tck/conformance.py")

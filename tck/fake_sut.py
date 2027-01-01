@@ -16,9 +16,10 @@ from fake_player import FakePlayer
 from fake_library import FakeLibrary
 from fake_history import FakeHistory
 from fake_tags import FakeTags
+from fake_import import FakeImport
 
 REQUIRED_CAPABILITIES = ["handshake", "audio", "persistence", "control"]
-CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags", "history"]
+CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags", "history", "import"]
 OPTIONAL_CAPABILITIES = ["tags", "history", "now_playing", "feedback", "import", "labeling"]
 HANDSHAKE_FAULTS = {
     # Not faults: no optional capability is declared, or all are.
@@ -153,6 +154,7 @@ def main():
     library = FakeLibrary(fault)
     history = FakeHistory(fault)
     tags = FakeTags(fault)
+    imports = FakeImport(fault)
     for line in sys.stdin:
         request = json.loads(line)
         if fault == "never_answers":
@@ -208,6 +210,9 @@ def main():
         elif request["op"] == "tags":
             send({"type": "res", "id": request["id"], "ok": True,
                   **tags.execute(request["command"])})
+        elif request["op"] == "import":
+            send({"type": "res", "id": request["id"], "ok": True,
+                  **imports.execute(request["command"])})
         elif request["op"] == "progress":
             vectors = json.loads(Path(__file__).with_name("persistence_progress.json").read_text(encoding="utf-8"))
             results = [v["expected"] for v in vectors]

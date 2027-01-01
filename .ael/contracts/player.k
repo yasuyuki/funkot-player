@@ -18,6 +18,7 @@ ael.Component("player_core") {
         ref.requirement("FP-DATA-007"), ref.requirement("FP-DATA-008"), ref.requirement("FP-DATA-009")
         ref.requirement("FP-DATA-010"), ref.requirement("FP-DATA-016"), ref.requirement("FP-DATA-017")
         ref.requirement("FP-DATA-018"), ref.requirement("FP-DATA-019")
+        ref.requirement("FP-DATA-021"), ref.requirement("FP-DATA-022")
         ref.requirement("FP-AUD-002"), ref.requirement("FP-AUD-003")
         ref.requirement("FP-PLAT-003")
     ]

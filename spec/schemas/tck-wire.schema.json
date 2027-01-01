@@ -28,6 +28,7 @@
         { "$ref": "#/$defs/persistence_req" },
         { "$ref": "#/$defs/control_req" },
         { "$ref": "#/$defs/tags_req" },
+        { "$ref": "#/$defs/import_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
     },
@@ -247,6 +248,60 @@
         "music": {"type": "object", "additionalProperties": {"type": "string"}}
       },
       "required": ["type", "id", "ok", "error", "changed", "no_op", "snapshot", "files", "music"],
+      "additionalProperties": false
+    },
+    "import_req": {
+      "description": "One ordered step of the import capability. The first one starts with an empty music folder and an empty staging directory.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "import"},
+        "command": {"$ref": "#/$defs/import_command"}
+      },
+      "required": ["type", "id", "op", "command"],
+      "additionalProperties": false
+    },
+    "import_command": {
+      "description": "seed writes a music file. stage writes <id>/<name>, stage_part writes <id>.part/<name>, stage_legacy writes a flat file. finish_part renames <id>.part to <id>. take walks staging. crash drops in-memory flags and keeps the files. fault read_dir fails the next listing, copy fails the next copy.",
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"open"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"seed"},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage"},"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","id","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage_part"},"id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","id","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"stage_legacy"},"name":{"type":"string","minLength":1},"text":{"type":"string"}},"required":["kind","name","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"finish_part"},"id":{"type":"string","minLength":1}},"required":["kind","id"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"in_flight"},"enabled":{"type":"boolean"}},"required":["kind","enabled"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"step":{"enum":["read_dir","copy",null]}},"required":["kind","step"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"take"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"crash"}},"required":["kind"],"additionalProperties":false}
+      ]
+    },
+    "import_ok": {
+      "description": "The counts of the last take, every music file as text, and every staging path relative to the staging directory.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "error": {"type": ["string", "null"]},
+        "result": {
+          "type": "object",
+          "properties": {
+            "tracks": {"type": "integer", "minimum": 0},
+            "skipped": {"type": "integer", "minimum": 0},
+            "failed": {"type": "integer", "minimum": 0},
+            "in_flight": {"type": "boolean"}
+          },
+          "required": ["tracks", "skipped", "failed", "in_flight"],
+          "additionalProperties": false
+        },
+        "music": {"type": "object", "additionalProperties": {"type": "string"}},
+        "staging": {"type": "array", "items": {"type": "string"}},
+        "in_flight": {"type": "boolean"}
+      },
+      "required": ["type", "id", "ok", "error", "result", "music", "staging", "in_flight"],
       "additionalProperties": false
     },
     "progress_input": {
@@ -474,6 +529,7 @@
         { "$ref": "#/$defs/persistence_ok" },
         { "$ref": "#/$defs/control_ok" },
         { "$ref": "#/$defs/tags_ok" },
+        { "$ref": "#/$defs/import_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },
         { "$ref": "#/$defs/pull_ok" },

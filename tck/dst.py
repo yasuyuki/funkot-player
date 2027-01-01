@@ -10,8 +10,9 @@ import random
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import dst_import
 import dst_tags
-from conformance import CapabilityNotDeclared, control_driver, tags_driver
+from conformance import CapabilityNotDeclared, control_driver, import_driver, tags_driver
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, advance, audio_error, engine_event, fault, focus,
     history, library, pull, switch_source, transport,
@@ -217,6 +218,7 @@ PROFILES = {
         (2, [fault("open", False)], _off("open")),
     ),
     "tags": dst_tags.CHOICES,
+    "import": dst_import.CHOICES,
 }
 
 
@@ -447,11 +449,16 @@ def simulate(sut, seed, profile="playback", steps=STEPS, known=()):
     commands = Commands(seed, profile, known)
     if profile == "tags":
         driver = tags_driver(sut)
+    elif profile == "import":
+        driver = import_driver(sut)
     else:
         driver = control_driver(sut, run_id=f"{profile}-{seed}")
     try:
         if profile == "tags":
             dst_tags.run(driver, commands, steps)
+            return driver
+        if profile == "import":
+            dst_import.run(driver, commands, steps)
             return driver
         oracle, world = Oracle(known), World()
         world.snapshot = driver.step(OBSERVE, "snapshot", phase="idle")
