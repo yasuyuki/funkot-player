@@ -3198,7 +3198,7 @@ fn is_supported_track(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+#[cfg(test)]
 fn classify_import(
     candidate: &Path,
     music_dir: &Path,
@@ -3207,7 +3207,7 @@ fn classify_import(
     import_core::classify_import(candidate, music_dir, exists)
 }
 
-#[cfg_attr(not(any(test, target_os = "android")), allow(dead_code))]
+#[cfg(test)]
 fn copy_atomic_with(
     src: &Path,
     dest: &Path,
@@ -3219,7 +3219,7 @@ fn copy_atomic_with(
 }
 
 /// Imports and removes one entry of the staging directory.
-#[cfg(any(test, target_os = "android"))]
+#[cfg(test)]
 fn take_staged_import(
     staged: &Path,
     music_dir: &Path,
