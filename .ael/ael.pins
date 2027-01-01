@@ -73,6 +73,16 @@
     },
     "requirement.FP-DATA-001": {
       "verifier_symbols": {
+        "src-tauri::src::lib::cache_state_tests::set_bars_impl_returns_error_when_library_replacement_fails": {
+          "file": "src-tauri/src/lib.rs",
+          "signature_hash": "ad1b409614915fc960dbb6b60d32f909e34bf1fd9e171b160c376881f73e675c",
+          "body_hash": "2a297dc3935523068ce090bd62d80f7b6eef5ad782f8922486d3033916917d9a"
+        },
+        "src-tauri::src::lib::cache_state_tests::set_label_impl_keeps_label_when_mirror_is_unreadable": {
+          "file": "src-tauri/src/lib.rs",
+          "signature_hash": "e19a608b2cdb7ef3a9d299813f97a799d6ff311dafd7e20786e8c0dbda20e110",
+          "body_hash": "f20c2f725b226dc298baa79f6b630f75db280bb70f27324277e143d2e368b034"
+        },
         "src-tauri::src::playlist_service::tests::source_switch_persist_failure_aborts_the_real_fence_without_retargeting_future": {
           "file": "src-tauri/src/playlist_service/tests.rs",
           "signature_hash": "08e970775e7d8180c07583200a62396ef87f58e03fe8387b268cef922293e763",
@@ -82,6 +92,11 @@
     },
     "requirement.FP-DATA-002": {
       "verifier_symbols": {
+        "src-tauri::src::lib::session_retry_saves_latest_live_progress_and_stops_after_success": {
+          "file": "src-tauri/src/lib.rs",
+          "signature_hash": "386954b9a3c93d78bd3147f6db5d5369d30785bcc976e2ab77a0b75b48af2632",
+          "body_hash": "7b33308fffe63d34972cc4a2aa2084c09795883531d09e39001d5afd137b0af9"
+        },
         "tck::conformance::test_unsaved_session": {
           "file": "tck/conformance.py",
           "signature_hash": "3f0e2436f039ccc7357bdfb2b928c455a82d91631d81f076658f16e82f4b0268",
@@ -123,6 +138,11 @@
     },
     "requirement.FP-DATA-006": {
       "verifier_symbols": {
+        "src-tauri::src::library_scan_tests::corrupt_manual_maps_leave_tracks_browsable_and_unrelated_edits_writable": {
+          "file": "src-tauri/src/library_scan_tests.rs",
+          "signature_hash": "70a72832bc34c98f123afb6b49df718d791341d28af9e2142fcd3872fc63f9e4",
+          "body_hash": "f7bb3566dfda0be7d4d2954e7ab5b187a0d20a59109941113bcf2875f04d032a"
+        },
         "tck::conformance::test_corrupt_maps": {
           "file": "tck/conformance.py",
           "signature_hash": "d350fbfa9a66b9f69898536ccdb9769fb9753cb4d4abb9252cf8e045b6664d3b",
@@ -150,6 +170,11 @@
     },
     "requirement.FP-DATA-009": {
       "verifier_symbols": {
+        "src-tauri::src::store::tests::feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources": {
+          "file": "src-tauri/src/store.rs",
+          "signature_hash": "dc5cdde21b1d3666e68f7f7f23c8ef7f542e50f6544270ef7b57bc699cfb226b",
+          "body_hash": "3715da36eddfe27fa4e5c323b6717aef4ab994929ad1d36c9bbf25a0002cd632"
+        },
         "tck::conformance::test_feedback": {
           "file": "tck/conformance.py",
           "signature_hash": "8134681d3e5c726fd18c589f6a66ac3f4c4fc88bebbcee156e026280e5835c3d",

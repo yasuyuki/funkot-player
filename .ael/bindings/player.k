@@ -43,14 +43,16 @@ impl.Bind(ref.requirement("FP-PLAT-002")) {
 impl.Bind(ref.requirement("FP-DATA-001")) {
     verified_by = [
         impl.symbol("source_switch_persist_failure_aborts_the_real_fence_without_retargeting_future")
+        impl.symbol("set_bars_impl_returns_error_when_library_replacement_fails")
+        impl.symbol("set_label_impl_keeps_label_when_mirror_is_unreadable")
     ]
 }
 
 impl.Bind(ref.requirement("FP-DATA-002")) {
     verified_by = [
         impl.symbol("test_unsaved_session", file = "tck/conformance.py")
+        impl.symbol("session_retry_saves_latest_live_progress_and_stops_after_success")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-DATA-003")) {
@@ -76,8 +78,8 @@ impl.Bind(ref.requirement("FP-DATA-005")) {
 impl.Bind(ref.requirement("FP-DATA-006")) {
     verified_by = [
         impl.symbol("test_corrupt_maps", file = "tck/conformance.py")
+        impl.symbol("corrupt_manual_maps_leave_tracks_browsable_and_unrelated_edits_writable")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-DATA-007")) {
@@ -95,8 +97,8 @@ impl.Bind(ref.requirement("FP-DATA-008")) {
 impl.Bind(ref.requirement("FP-DATA-009")) {
     verified_by = [
         impl.symbol("test_feedback", file = "tck/conformance.py")
+        impl.symbol("feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources")
     ]
-    unverified = [impl.Gap {reason = "Known failure tracked in Issue #292 and enforced by the TCK expected-failure ledger."}]
 }
 
 impl.Bind(ref.requirement("FP-DATA-010")) {

@@ -299,6 +299,7 @@ pub fn restored_folder_pos(tracks: &[PathBuf], last_reserved: Option<&Path>) -> 
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BarOverride {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intro_bars: Option<u32>,
@@ -314,24 +315,72 @@ pub fn effective_is_funkot(analysis_is_funkot: bool, override_funkot: Option<boo
 
 pub type Overrides = BTreeMap<String, BarOverride>;
 
-pub fn load_overrides(dir: &Path) -> Overrides {
-    let bytes = match FilePersistence.read_data(dir, LIBRARY_FILE) {
-        Ok(b) => b,
-        Err(_) => return Overrides::new(),
+// Only an absent file means a new map. Retain the exact input for export
+// and for restoring a user edit if its second write fails.
+fn read_map<T: serde::de::DeserializeOwned + Default>(
+    dir: &Path,
+    name: &str,
+) -> io::Result<(T, Option<Vec<u8>>)> {
+    let error =
+        |e: io::Error| io::Error::new(e.kind(), format!("{name} (supported generation 0): {e}"));
+    let Some(bytes) = FilePersistence.read_optional(dir, name).map_err(error)? else {
+        return Ok((T::default(), None));
     };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{LIBRARY_FILE} is unreadable, starting empty: {e}");
-            Overrides::new()
-        }
+    let map = serde_json::from_slice(&bytes)
+        .map_err(|e| error(io::Error::new(io::ErrorKind::InvalidData, e)))?;
+    Ok((map, Some(bytes)))
+}
+
+fn browse<T: Default>(result: io::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        log::warn!("read-only store: {error}");
+        T::default()
+    })
+}
+
+pub fn try_load_overrides(dir: &Path) -> io::Result<Overrides> {
+    read_map(dir, LIBRARY_FILE).map(|(map, _)| map)
+}
+
+pub fn load_overrides(dir: &Path) -> Overrides {
+    browse(try_load_overrides(dir))
+}
+
+// The host serializes edits under SAVE_LOCK. Validate even direct saves
+// (including clears), independently of any degraded browsing snapshot.
+fn save_map_then<T: serde::Serialize + serde::de::DeserializeOwned + Default>(
+    dir: &Path,
+    name: &str,
+    map: &T,
+    finish: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let (_, original) = read_map::<T>(dir, name)?;
+    let bytes = serde_json::to_vec_pretty(map)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    FilePersistence
+        .save_data(dir, name, &bytes)
+        .map_err(|e| io::Error::new(e.kind(), format!("{name}: {e}")))?;
+    if let Err(error) = finish() {
+        let restored = match original {
+            Some(old) => FilePersistence.save_data(dir, name, &old),
+            None => fs::remove_file(dir.join(name)),
+        };
+        restored.map_err(|e| io::Error::other(format!("{error}; cannot restore {name}: {e}")))?;
+        return Err(error);
     }
+    Ok(())
+}
+
+pub fn save_overrides_then(
+    dir: &Path,
+    overrides: &Overrides,
+    finish: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    save_map_then(dir, LIBRARY_FILE, overrides, finish)
 }
 
 pub fn save_overrides(dir: &Path, overrides: &Overrides) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(overrides)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    FilePersistence.save_data(dir, LIBRARY_FILE, &json)
+    save_overrides_then(dir, overrides, || Ok(()))
 }
 
 fn unique_tmp_beside(dest: &Path) -> PathBuf {
@@ -379,6 +428,7 @@ pub fn write_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Source of truth for the Funkot label; [`BarOverride::funkot`] mirrors this one-way.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrackLabel {
     pub verdict: bool,
     pub labeled_at_ms: u64,
@@ -386,34 +436,33 @@ pub struct TrackLabel {
 
 pub type Labels = BTreeMap<String, TrackLabel>;
 
+pub fn try_load_labels(dir: &Path) -> io::Result<Labels> {
+    read_map(dir, LABELS_FILE).map(|(map, _)| map)
+}
+
 pub fn load_labels(dir: &Path) -> Labels {
-    let bytes = match FilePersistence.read_data(dir, LABELS_FILE) {
-        Ok(b) => b,
-        Err(_) => return Labels::new(),
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(map) => map,
-        Err(e) => {
-            log::warn!("{LABELS_FILE} is unreadable, starting empty: {e}");
-            Labels::new()
-        }
-    }
+    browse(try_load_labels(dir))
 }
 
 pub fn save_labels(dir: &Path, labels: &Labels) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(labels)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    FilePersistence.save_data(dir, LABELS_FILE, &json)
+    save_map_then(dir, LABELS_FILE, labels, || Ok(()))
 }
 
-const EMPTY_JSON_OBJECT: &[u8] = b"{}";
-
-fn read_json_or_empty_object(path: &Path) -> Vec<u8> {
-    match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(_) => EMPTY_JSON_OBJECT.to_vec(),
-    }
+pub fn save_labels_and_overrides(
+    dir: &Path,
+    labels: &Labels,
+    overrides: &Overrides,
+) -> io::Result<()> {
+    save_map_then(dir, LABELS_FILE, labels, || save_overrides(dir, overrides))
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TransitionFlag {
+    pub count: u32,
+    pub last_flagged_ms: u64,
+}
+
+pub type Flags = BTreeMap<String, TransitionFlag>;
 
 fn stored_zip_options() -> zip::write::SimpleFileOptions {
     zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
@@ -444,15 +493,24 @@ pub fn write_feedback_zip_bytes(
 }
 
 pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> io::Result<()> {
-    let library = read_json_or_empty_object(&data_dir.join(LIBRARY_FILE));
-    let flags = read_json_or_empty_object(&data_dir.join(FLAGS_FILE));
+    // Validate the label source as well as its playback mirror. Labels
+    // themselves remain private and are not an archive entry.
+    try_load_labels(data_dir)?;
+    let (_, library) = read_map::<Overrides>(data_dir, LIBRARY_FILE)?;
+    let (_, flags) = read_map::<Flags>(data_dir, FLAGS_FILE)?;
     let meta_json = serde_json::to_vec_pretty(meta)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_feedback_zip_bytes(&library, &flags, &meta_json, dest)
+    write_feedback_zip_bytes(
+        library.as_deref().unwrap_or(b"{}"),
+        flags.as_deref().unwrap_or(b"{}"),
+        &meta_json,
+        dest,
+    )
 }
 
-/// Current progress-save policy. A failure is logged but no retry is scheduled.
-#[derive(Default)]
+/// A failed save leaves the live session authoritative until the next save.
+#[must_use]
+#[derive(Clone, Default)]
 pub struct ProgressSave {
     pub failure: Option<String>,
     pub retry_pending: bool,
@@ -463,7 +521,7 @@ pub fn persist_session(dir: &Path, session: &Session) -> ProgressSave {
         error.to_string()
     });
     ProgressSave {
+        retry_pending: failure.is_some(),
         failure,
-        ..ProgressSave::default()
     }
 }

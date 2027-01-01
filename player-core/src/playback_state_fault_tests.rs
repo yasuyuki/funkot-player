@@ -875,16 +875,17 @@ fn progress_save_reports_the_injected_failure_and_clears_on_success() {
     let dir = fixture.root.path();
     let store = PlaybackStore::open(dir);
     set_fail_persist_stage(3);
-    let failure = crate::store::persist_session(dir, &fixture.after.session)
-        .failure
-        .unwrap();
+    let core = crate::control_core::ControlCore::new();
+    core.record_progress_save(crate::store::persist_session(dir, &fixture.after.session));
+    assert!(core.progress_save().retry_pending);
+    let failure = core.progress_save().failure.unwrap();
     assert!(
         failure.contains("injected playback-state persist failure"),
         "{failure}"
     );
     assert_eq!(store.snapshot().unwrap().session, fixture.before.session);
-    assert!(crate::store::persist_session(dir, &fixture.after.session)
-        .failure
-        .is_none());
+    core.record_progress_save(crate::store::persist_session(dir, &fixture.after.session));
+    assert!(!core.progress_save().retry_pending);
+    assert!(core.progress_save().failure.is_none());
     assert_eq!(store.snapshot().unwrap().session, fixture.after.session);
 }

@@ -214,7 +214,9 @@ pub fn exercise(req: &PersistenceRequest) -> io::Result<Value> {
                 .map_err(|_| io::Error::other("invalid session fixture"))?
                 .session;
             session.paused = false;
-            let outcome = store::persist_session(dir, &session);
+            let core = funkot_player_core::control_core::ControlCore::new();
+            core.record_progress_save(store::persist_session(dir, &session));
+            let outcome = core.progress_save();
             json!({"failed":outcome.failure.is_some(),"retry":outcome.retry_pending})
         }
         name if name.starts_with("migration_") || name.starts_with("save_") => {
