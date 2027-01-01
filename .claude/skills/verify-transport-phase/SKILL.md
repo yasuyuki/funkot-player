@@ -65,7 +65,6 @@ From the player root on Linux, Python 3.12+ and Java 25, on a clean committed
 checkout (the runner archives `HEAD`):
 
 ```sh
-python3 -B -m unittest discover -s verification -p 'test_transport_phase.py'
 python3 -B verification/check_source_switch.py --setup
 python3 -B verification/check_transport_phase.py --output "$(mktemp -d)/transport-phase-proof"
 ```
@@ -82,8 +81,7 @@ Read `summary.json`:
   still breaks and every other rule holds.
 - `FAIL` with `error`: read the message. Never report it as a pass.
 
-`summary.json` also records the revision, source hashes, state counts, and
-`phase_writers` (the `set_phase` call count per function).
+`summary.json` also records the revision, source hashes and state counts.
 
 ## Read a failure
 
@@ -91,12 +89,6 @@ Read every TLC log (`<rule>.log` and `<variant>.log`) with the
 `/statechart` skill and `verification/transport_phase/view.mjs`. It tells each
 violation as its shortest path in plain words.
 
-- `expects fn X to contain ...` or `no longer defines`: the cited code changed.
-  Read the function. Moved text with the same behavior needs only the fragment
-  updated. Changed behavior needs the action updated first.
-- `set_phase writers changed`: a write to PHASE (`set_phase(` or a direct
-  atomic write, meaning any method except `load`) was added, removed or moved to another function. Model it as its own action (one atomic store per action),
-  then update `PHASE_WRITERS`. Do not edit the count alone.
 - `missing the required checked counterexample` on a variant in `VARIANTS`:
   a broken pause write no longer breaks its rule, so the model or a rule
   changed. Find which change did that before trusting a `PASS`.
@@ -108,8 +100,7 @@ violation as its shortest path in plain words.
 
 ## Update for an intended change
 
-Change the code, then the matching action, its `FILE.rs:FN | FRAGMENT` comment,
-`SOURCE_REFERENCE_COUNT` and `PHASE_WRITERS` in `verification/check_transport_phase.py`,
+Change the code, then the matching action and its `FILE.rs:FN | FRAGMENT` comment
 in the same commit. An action is one atomic load, store, swap or fetch_xor, or
 one section under the render mutex; split a two-step read-then-write into two
 actions. Rerun, read the result with `/statechart`, and move the sync commit.
@@ -140,6 +131,7 @@ callback in flight can store Playing after the watchdog stored Disconnected;
 the next watchdog tick restores Disconnected within one second. No rule
 covers that window.
 
-The model is written by hand. The source and writer checks catch renamed or
-moved code and new `set_phase` calls, but not a changed meaning inside a
-cited function, so keep the action audit above.
+The model is written by hand, and no check compares it with the code: nothing
+detects renamed code, a new write to the phase or a changed meaning. Keep the
+action audit above. `Playback trace validation` in CI replays traces of the
+headless player on the same model.

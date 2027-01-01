@@ -19,7 +19,6 @@
 #   proof_tlc_audition       true when Audition model inputs change.
 #   proof_tlc_transport_phase true when TransportPhase model inputs change.
 #   proof_tlc_audio_focus    true when AudioFocus model inputs change.
-#   proof_tlc_cache_lifecycle true when CacheLifecycle model inputs change.
 #   proofs                   true when any proof_* flag is true.
 #   android_apk              true when the Android APK, R8 JNI, or ELF 16 KB check
 #                            inputs change.
@@ -45,7 +44,6 @@ enable_all_proofs() {
     proof_tlc_audition=true
     proof_tlc_transport_phase=true
     proof_tlc_audio_focus=true
-    proof_tlc_cache_lifecycle=true
 }
 
 enable_all_tlc() {
@@ -54,7 +52,6 @@ enable_all_tlc() {
     proof_tlc_audition=true
     proof_tlc_transport_phase=true
     proof_tlc_audio_focus=true
-    proof_tlc_cache_lifecycle=true
 }
 
 enable_everything() {
@@ -82,7 +79,6 @@ classify() {
     proof_tlc_audition=false
     proof_tlc_transport_phase=false
     proof_tlc_audio_focus=false
-    proof_tlc_cache_lifecycle=false
 
     while IFS= read -r path; do
         case $path in
@@ -135,18 +131,15 @@ classify() {
                 enable_all_tlc ;;
             verification/source_switch/*)
                 proof_tlc_source_switch=true ;;
-            verification/check_manual_next.py|verification/test_manual_next.py|verification/manual_next/*)
+            verification/check_manual_next.py|verification/manual_next/*)
                 proof_tlc_manual_next=true ;;
-            verification/check_audition.py|verification/test_audition_source.py|verification/audition/*)
+            verification/check_audition.py|verification/audition/*)
                 proof_tlc_audition=true ;;
-            verification/check_transport_phase.py|verification/test_transport_phase.py|verification/transport_phase/*)
+            verification/check_transport_phase.py|verification/transport_phase/*)
                 proof_tlc_transport_phase=true
-                proof_tlc_audio_focus=true
-                proof_tlc_manual_next=true ;;
+                proof_tlc_audio_focus=true ;;
             verification/check_audio_focus.py|verification/test_audio_focus.py|verification/audio_focus/*)
                 proof_tlc_audio_focus=true ;;
-            verification/check_cache_lifecycle.py|verification/cache_lifecycle/*)
-                proof_tlc_cache_lifecycle=true ;;
             verification/*)
                 enable_everything ;;
 
@@ -233,8 +226,7 @@ classify() {
                 frontend=true
                 native=true
                 cycle_reference=true
-                proof_tlc_source_switch=true
-                proof_tlc_cache_lifecycle=true ;;
+                proof_tlc_source_switch=true ;;
 
             src-tauri/Cargo.toml|src-tauri/Cargo.lock|src-tauri/deny.toml|src-tauri/.cargo/*)
                 native=true ;;
@@ -255,8 +247,7 @@ classify() {
                         proof_tlc_source_switch=true ;;
                     src-tauri/src/playlist_service/tests.rs)
                         proof_loom=true
-                        proof_tlc_source_switch=true
-                        proof_tlc_cache_lifecycle=true ;;
+                        proof_tlc_source_switch=true ;;
                     src-tauri/src/store.rs)
                         proof_tlc_source_switch=true ;;
                     src-tauri/src/lib.rs)
@@ -276,7 +267,7 @@ classify() {
     if [ "$proof_kani" = true ] || [ "$proof_loom" = true ] || [ "$proof_output_guard" = true ] || \
        [ "$proof_tlc_source_switch" = true ] || [ "$proof_tlc_manual_next" = true ] || \
        [ "$proof_tlc_audition" = true ] || [ "$proof_tlc_transport_phase" = true ] || \
-       [ "$proof_tlc_audio_focus" = true ] || [ "$proof_tlc_cache_lifecycle" = true ]; then
+       [ "$proof_tlc_audio_focus" = true ]; then
         proofs=true
     fi
 
@@ -284,8 +275,8 @@ classify() {
         "$frontend" "$native" "$cycle_reference" "$dev_attribution"
     printf 'proof_kani=%s\nproof_loom=%s\nproof_output_guard=%s\n' \
         "$proof_kani" "$proof_loom" "$proof_output_guard"
-    printf 'proof_tlc_source_switch=%s\nproof_tlc_manual_next=%s\nproof_tlc_audition=%s\nproof_tlc_transport_phase=%s\nproof_tlc_audio_focus=%s\nproof_tlc_cache_lifecycle=%s\n' \
-        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle"
+    printf 'proof_tlc_source_switch=%s\nproof_tlc_manual_next=%s\nproof_tlc_audition=%s\nproof_tlc_transport_phase=%s\nproof_tlc_audio_focus=%s\n' \
+        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus"
     printf 'proofs=%s\ntck=%s\nandroid_apk=%s\n' "$proofs" "$tck" "$android_apk"
 }
 

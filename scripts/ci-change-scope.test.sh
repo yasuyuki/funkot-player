@@ -19,7 +19,6 @@ flags() {
     proof_tlc_audition=false
     proof_tlc_transport_phase=false
     proof_tlc_audio_focus=false
-    proof_tlc_cache_lifecycle=false
     proofs=false
     tck=false
     android_apk=false
@@ -30,19 +29,19 @@ flags() {
                 proof_kani=true proof_loom=true proof_output_guard=true
                 proof_tlc_source_switch=true proof_tlc_manual_next=true
                 proof_tlc_audition=true proof_tlc_transport_phase=true
-                proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true proofs=true tck=true
+                proof_tlc_audio_focus=true proofs=true tck=true
                 android_apk=true ;;
             *=*)
                 eval "$arg" ;;
         esac
     done
-    case "$proof_kani$proof_loom$proof_output_guard$proof_tlc_source_switch$proof_tlc_manual_next$proof_tlc_audition$proof_tlc_transport_phase$proof_tlc_audio_focus$proof_tlc_cache_lifecycle" in
+    case "$proof_kani$proof_loom$proof_output_guard$proof_tlc_source_switch$proof_tlc_manual_next$proof_tlc_audition$proof_tlc_transport_phase$proof_tlc_audio_focus" in
         *true*) proofs=true ;;
     esac
-    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_audio_focus=%s proof_tlc_cache_lifecycle=%s proofs=%s tck=%s android_apk=%s ' \
+    printf 'frontend=%s native=%s cycle_reference=%s dev_attribution=%s proof_kani=%s proof_loom=%s proof_output_guard=%s proof_tlc_source_switch=%s proof_tlc_manual_next=%s proof_tlc_audition=%s proof_tlc_transport_phase=%s proof_tlc_audio_focus=%s proofs=%s tck=%s android_apk=%s ' \
         "$frontend" "$native" "$cycle_reference" "$dev_attribution" \
         "$proof_kani" "$proof_loom" "$proof_output_guard" \
-        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proof_tlc_cache_lifecycle" "$proofs" "$tck" "$android_apk"
+        "$proof_tlc_source_switch" "$proof_tlc_manual_next" "$proof_tlc_audition" "$proof_tlc_transport_phase" "$proof_tlc_audio_focus" "$proofs" "$tck" "$android_apk"
 }
 
 expect() {
@@ -87,7 +86,7 @@ classified .claude/skills/verify-manual-next/SKILL.md \
     | expect "$(flags proof_tlc_manual_next=true)" 'manual next proof skill'
 
 classified .claude/skills/verify-unknown/SKILL.md \
-    | expect "$(flags proof_kani=true proof_loom=true proof_output_guard=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'unknown verify skill'
+    | expect "$(flags proof_kani=true proof_loom=true proof_output_guard=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'unknown verify skill'
 
 classified package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json \
     packaging/msix/Package.appxmanifest packaging/msix/scripts/pack-msix.ps1 packaging/msix/README.md docs/store-submission.md \
@@ -132,7 +131,7 @@ classified src-tauri/src/playlist_service.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true android_apk=true)" 'playlist service source'
 
 classified src-tauri/src/playlist_service/tests.rs \
-    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true android_apk=true)" 'playlist service tests source'
+    | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true android_apk=true)" 'playlist service tests source'
 
 classified src-tauri/src/lib.rs \
     | expect "$(flags native=true tck=true proof_output_guard=true proof_loom=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true android_apk=true)" 'lib.rs'
@@ -172,7 +171,7 @@ classified player-core/Cargo.toml player-core/src/lib.rs player-core/src/bin/tck
     | expect "$(flags native=true tck=true android_apk=true)" 'player core and headless SUT'
 
 classified funkot-core.commit \
-    | expect "$(flags frontend=true native=true tck=true cycle_reference=true proof_tlc_source_switch=true proof_tlc_cache_lifecycle=true android_apk=true)" 'core commit pin'
+    | expect "$(flags frontend=true native=true tck=true cycle_reference=true proof_tlc_source_switch=true android_apk=true)" 'core commit pin'
 
 classified src-tauri/gen/android/app/build.gradle.kts \
     | expect "$everything" 'android gradle project'
@@ -198,10 +197,10 @@ classified verification/output_guard/check.py \
     | expect "$(flags proof_output_guard=true)" 'output guard verifier'
 
 classified verification/check_source_switch.py \
-    | expect "$(flags tck=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'shared tlc runner'
+    | expect "$(flags tck=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'shared tlc runner'
 
 classified verification/check_transport_phase.py \
-    | expect "$(flags proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_manual_next=true)" 'transport phase and shared function parser'
+    | expect "$(flags proof_tlc_transport_phase=true proof_tlc_audio_focus=true)" 'transport phase and shared function parser'
 
 classified verification/check_audio_focus.py verification/audio_focus/AudioFocus.tla \
     .claude/skills/verify-audio-focus/SKILL.md .claude/skills/verify-android-app/SKILL.md \

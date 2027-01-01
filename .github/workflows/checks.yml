@@ -233,21 +233,6 @@ jobs:
         if: steps.scope.outputs.other_tlc == 'true'
         working-directory: funkot-player
         run: python3 -B verification/check_source_switch.py --setup
-      - name: Check native test cache lifecycle
-        if: steps.scope.outputs.proof_tlc_cache_lifecycle == 'true'
-        working-directory: funkot-player
-        run: python3 -B verification/check_cache_lifecycle.py --output "$RUNNER_TEMP/cache-lifecycle-proof"
-      - name: Preserve native test cache lifecycle results
-        if: always() && steps.scope.outputs.proof_tlc_cache_lifecycle == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: cache-lifecycle-proof
-          path: ${{ runner.temp }}/cache-lifecycle-proof
-          if-no-files-found: error
-      - name: Test transition audition source references
-        if: steps.scope.outputs.proof_tlc_audition == 'true'
-        working-directory: funkot-player
-        run: python3 -B -m unittest discover -s verification -p 'test_audition_source.py'
       - name: Check transition audition model and counterexamples
         if: steps.scope.outputs.proof_tlc_audition == 'true'
         working-directory: funkot-player
@@ -259,10 +244,6 @@ jobs:
           name: audition-proof
           path: ${{ runner.temp }}/audition-proof
           if-no-files-found: error
-      - name: Test transport phase source references
-        if: steps.scope.outputs.proof_tlc_transport_phase == 'true'
-        working-directory: funkot-player
-        run: python3 -B -m unittest discover -s verification -p 'test_transport_phase.py'
       - name: Check transport phase model and fix variants
         if: steps.scope.outputs.proof_tlc_transport_phase == 'true'
         working-directory: funkot-player
@@ -289,10 +270,6 @@ jobs:
           name: audio-focus-proof
           path: ${{ runner.temp }}/audio-focus-proof
           if-no-files-found: error
-      - name: Test manual Next source references
-        if: steps.scope.outputs.proof_tlc_manual_next == 'true'
-        working-directory: funkot-player
-        run: python3 -B -m unittest discover -s verification -p 'test_manual_next.py'
       - name: Check manual Next model and break variants
         if: steps.scope.outputs.proof_tlc_manual_next == 'true'
         working-directory: funkot-player

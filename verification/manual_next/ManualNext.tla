@@ -9,9 +9,8 @@
    to it through LIBRARY_ANALYSIS_BUSY, the number of files they hold.
 
    Each host action is one atomic load or store, or one section under the
-   render mutex. Each trailing comment "lib.rs:FN | FRAGMENT" binds the action
-   to text that must appear in function FN; check_manual_next.py rejects the
-   model when the fragment is missing.
+   render mutex. Each trailing comment "lib.rs:FN | FRAGMENT" names the code
+   in function FN that the action models. No check compares it with the code.
 
    The engine (funkot-core, pinned by funkot-core.commit) is abstract. One
    render may drain the navigation channel and then take one step: prepare

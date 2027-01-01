@@ -13,6 +13,10 @@
   },
   {
     "app": "github-actions",
+    "name": "Playback trace validation"
+  },
+  {
+    "app": "github-actions",
     "name": "Release-only invariants"
   },
   {

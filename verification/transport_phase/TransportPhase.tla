@@ -6,9 +6,9 @@
    record_pause_change).
 
    Each action is one atomic load, store or swap, or one section under the
-   render mutex. Each trailing comment "lib.rs:FN | FRAGMENT" binds the
-   action to text that must appear in function FN; check_transport_phase.py
-   rejects the model when the fragment is missing.
+   render mutex. Each trailing comment "lib.rs:FN | FRAGMENT" names the
+   code in function FN that the action models. No check compares it with
+   the code.
 
    Abstractions. The output device and the audio content are free choices:
    any callback may hear silence, end the engine, or find a long silence.

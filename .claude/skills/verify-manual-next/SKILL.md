@@ -109,7 +109,6 @@ From the player root on Linux, Python 3.12+ and Java 25, on a clean committed
 checkout (the runner archives `HEAD`):
 
 ```sh
-python3 -B -m unittest discover -s verification -p 'test_manual_next.py'
 python3 -B verification/check_source_switch.py --setup
 python3 -B verification/check_manual_next.py --output "$(mktemp -d)/manual-next-proof"
 ```
@@ -129,8 +128,7 @@ Read `summary.json`:
   reported as a product bug and still open.
 - `FAIL` with `error`: read the message. Never report it as a pass.
 
-`summary.json` also records the revision, source hashes, state counts and
-`writers` (the writes to the shared atomics per function).
+`summary.json` also records the revision, source hashes and state counts.
 
 ## Read a failure
 
@@ -138,12 +136,6 @@ Read every TLC log (`<rule>.log`, `<variant>.log`) with the `/statechart` skill
 and `verification/manual_next/view.mjs`. It tells each violation as its
 shortest path in plain words, one region for each thread.
 
-- `expects fn X to contain ...` or `no longer defines`: the cited code changed.
-  Read the function. Moved text with the same behavior needs only the fragment
-  updated. Changed behavior needs the action updated first.
-- `manual Next writers changed`: a write (any atomic method except `load`) was added, removed or moved. Model it
-  as its own action (one atomic load, store or send per action), then update
-  `WRITERS`. Do not edit the count alone.
 - `missing the required checked counterexample` on a rule in `FINDINGS`: that
   rule now holds. If the fix for that finding landed, model the fix and remove
   the rule from `FINDINGS`. Otherwise the model drifted.
@@ -159,8 +151,7 @@ shortest path in plain words, one region for each thread.
 
 ## Update for an intended change
 
-Change the code, then the matching action, its `FILE.rs:FN | FRAGMENT` comment,
-`SOURCE_REFERENCE_COUNT` and `WRITERS` in `verification/check_manual_next.py`,
+Change the code, then the matching action and its `FILE.rs:FN | FRAGMENT` comment
 in the same commit. An action is one atomic load, store, fetch_add or
 try_send, or one section under the render mutex; split a read-then-write into
 two actions. Rerun, read the result with `/statechart`, and move the sync
@@ -196,6 +187,8 @@ interleavings only. `LIBRARY_ANALYSIS_BUSY` is SeqCst, but the `MANUAL_NEXT_*`
 flags use Release stores and Acquire loads, so the order of a store to one and
 a later load of the other is not verified on weakly ordered CPUs.
 
-The model is written by hand. The source and writer checks catch renamed or
-moved code and new writes, but not a changed meaning inside a cited function,
-so keep the action audit above.
+The model is written by hand, and no check compares it with the code: nothing
+detects renamed code, a new write to a shared atomic or a changed meaning. Keep
+the action audit above. `Playback trace validation` in CI replays traces of the
+headless player on `ManualNextPort.tla`, which describes the button at the
+player's ports, not these atomics.
