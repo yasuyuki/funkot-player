@@ -3,6 +3,7 @@
 ## 規範
 
 本文は [`.ael/contracts/persistence.k`](../.ael/contracts/persistence.k) にある。
+タグと制作年（FP-DATA-011 から 015）の本文は [`.ael/contracts/tags.k`](../.ael/contracts/tags.k) にある。
 
 | ID | 名前 |
 |---|---|
@@ -16,6 +17,11 @@
 | FP-DATA-008 | 排他 |
 | FP-DATA-009 | 意見の送信 |
 | FP-DATA-010 | 解析のやり直し |
+| FP-DATA-011 | タグの同一性 |
+| FP-DATA-012 | 制作年の自動解決 |
+| FP-DATA-013 | 有効なタグ |
+| FP-DATA-014 | タグの編集 |
+| FP-DATA-015 | 手動タグの保全 |
 | FP-DATA-016 | 再生回数 |
 | FP-DATA-017 | 履歴の独立した消去 |
 | FP-DATA-018 | 再生ログの保持 |
@@ -31,7 +37,8 @@
 | 生成物。移行の対象外 | 意見の送信の ZIP にある `meta.json` |
 
 `playback-state.json` の形式は [`playback-state.schema.json`](schemas/playback-state.schema.json) にある。
-`track-tags.json`、`flags.json`、`dismissed.json` の要件は Wave 2 の機能とともに追加する。
+`track-tags.json` の形式は [`track-tags.schema.json`](schemas/track-tags.schema.json) にある。
+`flags.json`、`dismissed.json` の要件は Wave 2 の機能とともに追加する。
 
 ### 語彙の対応
 
@@ -46,6 +53,6 @@
 
 ## 参考
 
-- `track-tags.json`、`history.json`、`play-log.jsonl` の現行の形式は [README](README.md#wave-2-のデータ形式) にある。
+- `history.json`、`play-log.jsonl` の現行の形式は [README](README.md#wave-2-のデータ形式) にある。
 - `library.json` と `labels.json` は版の key を持たない。最初の非互換な変更で `schema_version` を付ける。
 - 現行実装は、`library.json`、`labels.json`、`flags.json` のどれかが壊れているか読めないと、意見の送信をエラーで止め、ZIP を作らない。空として扱うのは、ファイルが無い場合だけである。

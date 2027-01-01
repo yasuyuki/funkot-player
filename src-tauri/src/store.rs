@@ -140,7 +140,7 @@ pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
     write_atomic(&dir.join(WINDOW_FILE), &json)
 }
 
-pub const METADATA_VERSION: u32 = 1;
+pub use funkot_player_core::tag_core::METADATA_VERSION;
 
 #[cfg(test)]
 pub use funkot_player_core::library_core::arrivals::{

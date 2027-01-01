@@ -27,6 +27,7 @@
         { "$ref": "#/$defs/progress_req" },
         { "$ref": "#/$defs/persistence_req" },
         { "$ref": "#/$defs/control_req" },
+        { "$ref": "#/$defs/tags_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
     },
@@ -123,6 +124,131 @@
       "required": ["phase", "intent", "supply", "output", "audition", "resume_owed", "pause_reason", "source", "current_source", "index", "main_frames", "main_polls", "audition_frames", "plays", "finished", "silent", "render_lock_misses", "render_lock_missed_frames", "now", "in_progress", "pending", "in_flight", "save_failed"]
     },
     "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"$ref":"#/$defs/control_snapshot"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
+    "tags_req": {
+      "description": "One ordered step of the tags capability. The first one starts a player with no manual tags, no published index and the current year 2026.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "tags"},
+        "command": {"$ref": "#/$defs/tags_command"}
+      },
+      "required": ["type", "id", "op", "command"],
+      "additionalProperties": false
+    },
+    "tags_command": {
+      "description": "open ends the player and starts another on the same files. publish replaces the committed index, and each music file then contains its hash as text. write and replace change a file behind the back of the player, and a null text deletes it. fault makes one step of every save fail until the next fault: lock is another process that holds the manual tags, read also fails when the player starts, and backup and write stop in the middle of the file.",
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"open"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"clock"},"year":{"type":"integer","minimum":1000,"maximum":9999}},"required":["kind","year"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"publish"},"tracks":{"type":"array","items":{"$ref":"#/$defs/tags_track"}}},"required":["kind","tracks"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"write"},"file":{"enum":["track-tags.json","track-tags.v1.json"]},"text":{"type":["string","null"]}},"required":["kind","file","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"replace"},"path":{"$ref":"#/$defs/tags_path"},"text":{"type":["string","null"]}},"required":["kind","path","text"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"step":{"enum":["lock","read","backup","write","replace",null]}},"required":["kind","step"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"edit"},"targets":{"type":"array","items":{"type":"object","properties":{"path":{"$ref":"#/$defs/tags_path"},"expected_hash":{"type":"string"}},"required":["path","expected_hash"],"additionalProperties":false}},"expected_revision":{"type":"string"},"patch":{"$ref":"#/$defs/tags_patch"}},"required":["kind","targets","expected_revision","patch"],"additionalProperties":false}
+      ]
+    },
+    "tags_path": { "type": "string", "pattern": "^[a-z0-9]+\\.mp3$" },
+    "tags_track": {
+      "description": "One file of the committed index. A null hash is a file whose content is not resolved. The genres and years were read from the file: ready by the current extraction, pending by an older one, and error by one that then failed.",
+      "type": "object",
+      "properties": {
+        "path": {"$ref": "#/$defs/tags_path"},
+        "hash": {"type": ["string", "null"], "minLength": 1},
+        "metadata": {"enum": ["ready", "pending", "error"]},
+        "genres": {"type": "array", "items": {"type": "string"}},
+        "years": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "semantic": {"enum": ["recording", "generic", "release", "original"]},
+              "value": {"type": "string"}
+            },
+            "required": ["semantic", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["path", "hash", "metadata", "genres", "years"],
+      "additionalProperties": false
+    },
+    "tags_year": {
+      "oneOf": [
+        {"type":"object","properties":{"mode":{"enum":["auto","unset"]}},"required":["mode"],"additionalProperties":false},
+        {"type":"object","properties":{"mode":{"const":"set"},"value":{"type":"integer","minimum":0,"maximum":65535}},"required":["mode","value"],"additionalProperties":false}
+      ]
+    },
+    "tags_patch": {
+      "description": "An omitted member changes nothing.",
+      "type": "object",
+      "properties": {
+        "year_change": {"$ref": "#/$defs/tags_year"},
+        "add": {"type": "array", "items": {"type": "string"}},
+        "remove": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "tags_view": {
+      "description": "What the player shows for one file. effective has no fixed order. A SUT may add members.",
+      "type": "object",
+      "properties": {
+        "content_hash": {"type": ["string", "null"]},
+        "effective": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"enum": ["year", "tag"]},
+              "value": {"type": "string"},
+              "origin": {"enum": ["embedded", "manual", "both"]}
+            },
+            "required": ["kind", "value", "origin"]
+          }
+        },
+        "manual": {
+          "type": "object",
+          "properties": {
+            "year": {"$ref": "#/$defs/tags_year"},
+            "manual_additions": {"type": "array", "items": {"type": "string"}},
+            "suppressed_auto_tags": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": ["year", "manual_additions", "suppressed_auto_tags"]
+        },
+        "auto_year": {"type": ["integer", "null"]},
+        "year_status": {"enum": ["resolved", "missing", "invalid", "future", "conflict"]},
+        "metadata_status": {"enum": ["ready", "pending", "error"]}
+      },
+      "required": ["content_hash", "effective", "manual", "auto_year", "year_status", "metadata_status"]
+    },
+    "tags_ok": {
+      "description": "The result and the state after the step. Only an edit can have an error, and changed and no_op count its different content hashes. files has the text of every file in the data directory except what the SUT uses for locking, and music that of every music file.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "error": {"enum": ["invalid_input", "identity_unavailable", "identity_changed", "stale_revision", "store_read_only", "persist_failed", "busy", null]},
+        "changed": {"type": "integer", "minimum": 0},
+        "no_op": {"type": "integer", "minimum": 0},
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "revision": {"description": "Opaque. It changes whenever an edit based on the old list could surprise the user.", "type": "string"},
+            "ready": {"type": "boolean"},
+            "store_status": {"enum": ["missing", "ready", "corrupt", "unsupported_schema", "io_error"]},
+            "tracks": {"type": "object", "additionalProperties": {"$ref": "#/$defs/tags_view"}}
+          },
+          "required": ["revision", "ready", "store_status", "tracks"],
+          "additionalProperties": false
+        },
+        "files": {"type": "object", "additionalProperties": {"type": "string"}},
+        "music": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "required": ["type", "id", "ok", "error", "changed", "no_op", "snapshot", "files", "music"],
+      "additionalProperties": false
+    },
     "progress_input": {
       "description": "See tck/persistence_progress.json. Playlist identities are [playlist, run, entry], claims are [identity, index, live, cancelled], and progress is [consumed, failed]. Queue fill carries [entry, requested, usable, admitted].",
       "oneOf": [
@@ -347,6 +473,7 @@
         { "$ref": "#/$defs/progress_ok" },
         { "$ref": "#/$defs/persistence_ok" },
         { "$ref": "#/$defs/control_ok" },
+        { "$ref": "#/$defs/tags_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },
         { "$ref": "#/$defs/pull_ok" },

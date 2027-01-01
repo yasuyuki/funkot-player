@@ -15,7 +15,6 @@ mod playlist_service;
 mod store;
 mod store_cache;
 mod tag_service;
-mod track_tags;
 #[cfg(all(target_os = "windows", any(test, feature = "verified-capture")))]
 mod verified_capture_control;
 

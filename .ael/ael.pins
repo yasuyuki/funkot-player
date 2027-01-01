@@ -211,6 +211,101 @@
         }
       }
     },
+    "requirement.FP-DATA-011": {
+      "verifier_symbols": {
+        "player-core::src::tag_core::store::tests::normalization_and_validation": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "9bb22075d18cc211d496dfb795848d042b7f6944fae4f2ead563705deef0fa11",
+          "body_hash": "71ca23e21a0a182258d56267ca9303a47c91eaae5e0761135a2ea619000f9b98"
+        },
+        "tck::conformance::test_tag_identity": {
+          "file": "tck/conformance.py",
+          "signature_hash": "a7c2b2a7073aa53ec11fb9eb679d36f23a9300d4b0360833f8d5648ffbde466f",
+          "body_hash": "0c406ef505b91de912c187b82fc9cdc238e1e895741a3a3bba418cd1ba47fdd5"
+        }
+      }
+    },
+    "requirement.FP-DATA-012": {
+      "verifier_symbols": {
+        "player-core::src::tag_core::year::tests::priority_and_protections_apply_to_release_fallback": {
+          "file": "player-core/src/tag_core/year.rs",
+          "signature_hash": "5b3296280d98daece3ec0faac7ad67799627f3291818abfee3a64500f2a5ecb5",
+          "body_hash": "f06f29edecfa64b81ea4a0bb73b2f8322d91f5f58e9412bd944f2429108bbf2f"
+        },
+        "player-core::src::tag_core::year::tests::strict_year_syntax_rejects_id3_partial_dates_and_bad_calendar_dates": {
+          "file": "player-core/src/tag_core/year.rs",
+          "signature_hash": "541002a1463a7ad0a70565f40f3d7c3bac99327e716aa2394ca677b290f41849",
+          "body_hash": "5d1c89e4fbd6b12465e89ed7a38b27923afc3a5bed41cc31c236051299104a50"
+        },
+        "tck::conformance::test_automatic_year": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f5f8f946e40d96098546d4fc2c31631db8f0f1a5a17a5c0180281d7052ad58d9",
+          "body_hash": "4a77bb011dc4ed6f254937eeb1f843abb0837d1a0c88386dd47bcbc6e830ec50"
+        }
+      }
+    },
+    "requirement.FP-DATA-013": {
+      "verifier_symbols": {
+        "player-core::src::tag_core::store::tests::auto_tags_count_toward_the_effective_limit": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "a7db5901cb1f30e169ff3b9e475760eed30c55d34a91b6d73ab1b359d4ebcd16",
+          "body_hash": "361552426ff88a8e979a9c1f890b355dabbe0a614cbf962aee544dcbfbffb138"
+        },
+        "tck::conformance::test_effective_tags": {
+          "file": "tck/conformance.py",
+          "signature_hash": "91565dad9a12567b951f889ce54bbb96af7d1523b103da201c1bb83501a4a6e4",
+          "body_hash": "3ff534da2af8f5cf7d89e6070506a185e22445e79554a7f08c2bfc552c172707"
+        },
+        "tck::dst_tags::Oracle::check": {
+          "file": "tck/dst_tags.py",
+          "signature_hash": "1e16887d2d8fc05f5b67a53d93b8fa34107a3d9d24781a1c7ef307238ea4e3bf",
+          "body_hash": "a8474c4a7fcfad64635225ad22ab82f5b48ba8233dbc991bfb8340c68007f628"
+        }
+      }
+    },
+    "requirement.FP-DATA-014": {
+      "verifier_symbols": {
+        "tck::conformance::test_concurrent_tag_edits": {
+          "file": "tck/conformance.py",
+          "signature_hash": "8f12cf1408191af3373ae1e9619917cc64fd367151092fb326b4a79748aa0a24",
+          "body_hash": "c12f11b743fdabffd33a248f8eb694ad0f6f573d78fa158f80cfc1570c6f60b5"
+        },
+        "tck::conformance::test_tag_batch": {
+          "file": "tck/conformance.py",
+          "signature_hash": "c8e1038aff7239198f39da7018d6dd09afc41c60003368b5fb938f390b911c7e",
+          "body_hash": "6020a79d4a3b53b771ee6eef342e10a2cea8688470abaa0edeb1ae955695f240"
+        },
+        "tck::conformance::test_tag_save_failure": {
+          "file": "tck/conformance.py",
+          "signature_hash": "00697a5b05964ebb88c18448ac383d3cda694a98ec4db995057ab67d153c1f08",
+          "body_hash": "f767bf91d06e31695e2f60451e09892aa7f453008f2ba94481f85ecf36289ec5"
+        },
+        "tck::dst_tags::Oracle::check": {
+          "file": "tck/dst_tags.py",
+          "signature_hash": "1e16887d2d8fc05f5b67a53d93b8fa34107a3d9d24781a1c7ef307238ea4e3bf",
+          "body_hash": "a8474c4a7fcfad64635225ad22ab82f5b48ba8233dbc991bfb8340c68007f628"
+        }
+      }
+    },
+    "requirement.FP-DATA-015": {
+      "verifier_symbols": {
+        "player-core::src::tag_core::store::tests::a_failed_v1_backup_leaves_no_partial_copy_and_the_save_can_be_repeated": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "a470a6831381c3e679d99933c677febf3b81d90a0a077a93b4e80d9ec593ef88",
+          "body_hash": "9215dc084fd030a93a013ea707f4673be3eb32188440bc8d21a09b1c23b38711"
+        },
+        "tck::conformance::test_tag_migration": {
+          "file": "tck/conformance.py",
+          "signature_hash": "cd8370da26cfd74b651817247ad9b0615c87c1d50dacf6c9e2ae4e75f9e70da6",
+          "body_hash": "ca6837ef387ceeb80c224850fee0c4c1afc6e539ae9240026b15a6923929ac0f"
+        },
+        "tck::conformance::test_unreadable_tags": {
+          "file": "tck/conformance.py",
+          "signature_hash": "0e265ee83dbef352d09423923c22fdefe28ea34786f635c87deb9932c0ed34cd",
+          "body_hash": "ec981b77eaa1f04ea38343c77c4f285c0b310eec8cd5d62c1fdda7b5631f0be6"
+        }
+      }
+    },
     "requirement.FP-DATA-016": {
       "verifier_symbols": {
         "player-core::src::history_core::tests::one_sided_history_failure_keeps_the_log_and_reports_both": {
@@ -351,7 +446,7 @@
         "tck::dst::simulate": {
           "file": "tck/dst.py",
           "signature_hash": "14f7706d39c2140e35edc433c0d2f4ccbc428665101d89ab8b5879cbe43c73df",
-          "body_hash": "f1bfbbd4f72869cc2b3eeb57cdfd76dcaf21c94ade6c4681c733ef29c4f7932b"
+          "body_hash": "6c5fc612b4cdddc497865767de1a2210374b55b99f2fccee425ea0c296f665b2"
         }
       }
     },
@@ -645,18 +740,18 @@
     },
     "invariant.manual_tags_survive": {
       "verifier_symbols": {
-        "src-tauri::src::track_tags::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "0cd0c5f02cf341e0d269fff232211509144871b2be71e7f295d79e9978302f4f",
           "body_hash": "c8d74f4b2661d8fbc04af88048d0998ab1bc622c2bcad7bfd8b867642fe40fb7"
         },
-        "src-tauri::src::track_tags::acceptance_tests::unknown_schema_is_distinguished_before_decoding_its_future_shape": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::acceptance_tests::unknown_schema_is_distinguished_before_decoding_its_future_shape": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "3bb38ea4d7578f4590dae90d04153679e292b1d4650281019160d54503007c08",
           "body_hash": "8a9d862a664bb3e16022c6235982cab48e50c58c56c9804decdf3e3cd49a354b"
         },
-        "src-tauri::src::track_tags::tests::round_trip_corrupt_and_schema_are_fail_closed": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::tests::round_trip_corrupt_and_schema_are_fail_closed": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "3b7cbeffbce03b247014c8834ea5b72c6a46137b336fbee59c110f3014bd372e",
           "body_hash": "49c457c9602c25a3c8237c1e7b5695f88c2fd32ef58155baea98bf2f4242a1ef"
         }
@@ -664,15 +759,15 @@
     },
     "invariant.tag_batch_is_atomic": {
       "verifier_symbols": {
+        "player-core::src::tag_core::store::tests::apply_patch_persistence_failure_keeps_disk_snapshot_and_revision": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "8f901d5e5df3dfd6687e5d98f7e9445167fa10b53d567268c9ea892db733a92c",
+          "body_hash": "50b7d1ca9efa131ea68cf523d2a3b3b754742bf2798ea33b54729bcef5ec5366"
+        },
         "src-tauri::src::tag_service::tests::source_replacement_missing_and_wrong_identity_refuse_entire_batch": {
           "file": "src-tauri/src/tag_service.rs",
           "signature_hash": "b521c4fc41731b42068c28e6f5d218ccae9000ee0dfe5e457f8a939a626a46c6",
           "body_hash": "e23254a1efb9e5955533ca4a55106fda9738dc2a471496b6d5ae07ab0e191183"
-        },
-        "src-tauri::src::track_tags::tests::apply_patch_persistence_failure_keeps_disk_snapshot_and_revision": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "8f901d5e5df3dfd6687e5d98f7e9445167fa10b53d567268c9ea892db733a92c",
-          "body_hash": "0ccad5fd5b6d93cab674f1ecb4f5d91a1a15cd1ac7c8b63887e93cef678a6f96"
         }
       }
     },
@@ -727,6 +822,11 @@
           "signature_hash": "a2bd25a8cc7be59ab3b5d1e87117f8c787b3a5a296e248bdc3e6e2253d7f9b8d",
           "body_hash": "c6d44821111260c6165971ad6ffd91a406da1eba7087eb7329d88598bcdf329b"
         },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_tags_fail": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "88566714ca4bdcc72b384ed7932ad8247bddfd71cfbd2ad6f324d991a98d6c5f",
+          "body_hash": "e89d9383f3d15dc54e624fae782c15c34dee26f48cb1939b927364b178c4c75f"
+        },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_crash_and_silence_fail": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "a7b221c80a63fdc182feb15e7458bdf7fac0c164be66aed6d4a0a7095f84cd66",
@@ -737,10 +837,20 @@
           "signature_hash": "a83104e668400c3a95b77f129495e4cb32193b245004e9af5fdbb4fac5a79af6",
           "body_hash": "176cd5e1f8d212edd5d8194aeee775bab99081b51257101d5f30fae8dcb918ff"
         },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_every_tags_test_and_fault_is_covered": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "d70af4e978c7d64f5fcd007e0ce697bcaa5ec1bb223221dc9be3b2ffcb5b7d71",
+          "body_hash": "48667595e71c01e1ed4b8ef8abc94e58e9b1d09918d014876cb7ae4606649ffa"
+        },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_rejects_broken_players": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "02bd1e0d4d7885cf859ae7d5536387910e2721960b3717a5bb5f377b35b18900",
           "body_hash": "816d492ce295198f669b4cf7dd0338972f2f26e1acca2e9cb981838dcead7cb0"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_rejects_every_broken_tag_rule": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "555802c073a9493cc6c52c80329d8f8433d69aa05fbeeb699d0a847ec23bea32",
+          "body_hash": "b5fe87bee19e06d1ca94473e957bc80479647b371e469ed27511f167c4afd40b"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_unclean_shutdown_fails": {
           "file": "tck/test_self_sensitivity.py",
@@ -928,13 +1038,13 @@
     },
     "operation.tag_service::update_track_tags": {
       "signatures": {
-        "src-tauri::src::tag_service::store_error": {
-          "file": "src-tauri/src/tag_service.rs",
-          "signature_hash": "7120a0f6527651a89aacebbb3e431bd901bc6f13f2d40f1bef03025a9a7d45e8"
+        "player-core::src::tag_core::TagService::update": {
+          "file": "player-core/src/tag_core.rs",
+          "signature_hash": "1c123a89c028f5cca4079fb58a58233340aa1d0d88e25be3346541243dd80606"
         },
-        "src-tauri::src::tag_service::update": {
-          "file": "src-tauri/src/tag_service.rs",
-          "signature_hash": "caa37506cb8b7b30e80633249899defce87681d095a4584cacd29facf5cf72f4"
+        "player-core::src::tag_core::store_error": {
+          "file": "player-core/src/tag_core.rs",
+          "signature_hash": "7120a0f6527651a89aacebbb3e431bd901bc6f13f2d40f1bef03025a9a7d45e8"
         }
       },
       "verifier_symbols": {
@@ -946,7 +1056,7 @@
         "src-tauri::src::tag_service::tests::duplicate_paths_share_one_transaction_and_all_displays": {
           "file": "src-tauri/src/tag_service.rs",
           "signature_hash": "250089e22fff220b84eaa4e2deaa0ddee2d2e86454c008930211c17d546aebe3",
-          "body_hash": "06eccd9d74e8a65eb95ed54e39f17e922a7a293821114334ae325beca95bd812"
+          "body_hash": "07848814604834cf5816ca940605dead7e5f48a5bdcee53b4d3fe8499acbf8ea"
         },
         "src-tauri::src::tag_service::tests::source_replacement_missing_and_wrong_identity_refuse_entire_batch": {
           "file": "src-tauri/src/tag_service.rs",
@@ -962,61 +1072,66 @@
     },
     "operation.tag_store::apply_patch": {
       "signatures": {
-        "src-tauri::src::track_tags::TrackTagsStore::apply_patch_with_auto": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::TrackTagsStore::apply_patch_with_auto": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "0b8cbe51b9324433d30ab4bcbd0d7791b899b7f1f2572e6a223c0a3c54cefbb8"
         }
       },
       "verifier_symbols": {
-        "src-tauri::src::track_tags::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::acceptance_tests::a_different_v1_backup_is_never_overwritten": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "0cd0c5f02cf341e0d269fff232211509144871b2be71e7f295d79e9978302f4f",
           "body_hash": "c8d74f4b2661d8fbc04af88048d0998ab1bc622c2bcad7bfd8b867642fe40fb7"
         },
-        "src-tauri::src::track_tags::acceptance_tests::concurrent_edit_conflicts_instead_of_losing_the_first_write": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::acceptance_tests::concurrent_edit_conflicts_instead_of_losing_the_first_write": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "3ee4dc26d6399758c250aa54c0c685f0ba14856b3c833195f5961f904bb60a5a",
           "body_hash": "31e59dd9d599365b38a71103271f5f77a724f80350a7b53705d4f8503d782fe4"
         },
-        "src-tauri::src::track_tags::tests::year_and_batch_patch_are_atomic": {
-          "file": "src-tauri/src/track_tags.rs",
+        "player-core::src::tag_core::store::tests::a_leftover_lock_refuses_the_edit_as_busy_and_is_not_deleted": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "7ba8ff9541ff6eeebcf850568686800860af5d22b440a61de673fc38a748958a",
+          "body_hash": "d738613254a2b119afc355f1ec1757534734ee7084f972167297c99917d9c0a5"
+        },
+        "player-core::src::tag_core::store::tests::year_and_batch_patch_are_atomic": {
+          "file": "player-core/src/tag_core/store.rs",
           "signature_hash": "46f05c7655788601c6bf600e824207469c562eff9a849f7a36e7e6d41d36a191",
-          "body_hash": "532a5236b9cbbbee7ff609d90ef9e714d9e94edcea595d3c73f088fe7ef1a350"
+          "body_hash": "36db87e00b7f8dea5430cb9ece09442a638276e53460f3bc213b2a1b1a67a71e"
         }
       }
     },
     "operation.tag_store::load": {
       "signatures": {
-        "src-tauri::src::track_tags::TrackTagsStore::load": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "339c2ed436da177120d6ecb643c16cce69cfb4c79f81be9b84c2a3353d97a3cb"
+        "player-core::src::tag_core::store::TrackTagsStore::load_with": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "c370125a7644f84c4c1d2ab4c4fabee0dde619570b464acb8ab353c86b567962"
         }
       },
       "verifier_symbols": {
+        "player-core::src::tag_core::store::acceptance_tests::a_v1_tag_without_a_known_kind_is_corrupt": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "e508d92a7d2889d35c68e36a291b4a60707241a488c2cdf91edeeb7701dedc46",
+          "body_hash": "cd7e3b765af59bb2d9ef617eb3dcfed9746c494c69a2e6074f256369c839d47a"
+        },
+        "player-core::src::tag_core::store::acceptance_tests::read_io_error_stays_read_only": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "1689131202d180dcf6b02dc0b550b9b796fe9f010066d57da9ec5ba5bf83f4ee",
+          "body_hash": "40131ad8e8e6737f788b00678f338efe5af06310dd00fd7b74d72299131274ff"
+        },
+        "player-core::src::tag_core::store::acceptance_tests::v1_genre_and_custom_become_one_tag_and_the_original_is_kept": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "c269aaa172ef996b04140f0e8178bd4e5fedcc01333f8df4b319131a89665f26",
+          "body_hash": "00ef59cc8251b0c5091787379ba34c01000c37bd5d2e4bd7b178b1c1c71a3dba"
+        },
+        "player-core::src::tag_core::store::tests::round_trip_corrupt_and_schema_are_fail_closed": {
+          "file": "player-core/src/tag_core/store.rs",
+          "signature_hash": "3b7cbeffbce03b247014c8834ea5b72c6a46137b336fbee59c110f3014bd372e",
+          "body_hash": "49c457c9602c25a3c8237c1e7b5695f88c2fd32ef58155baea98bf2f4242a1ef"
+        },
         "src-tauri::src::tag_service::tests::damaged_store_keeps_embedded_reading_but_rejects_edit": {
           "file": "src-tauri/src/tag_service.rs",
           "signature_hash": "2cf76487b98dab10f0cd261647b34c6dacf04ec3bb823eb97227c7eeb5bbc832",
           "body_hash": "c999459c490549899824add194a24550cbba6faaabf371d52c0bd86bda00a801"
-        },
-        "src-tauri::src::track_tags::acceptance_tests::a_v1_tag_without_a_known_kind_is_corrupt": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "e508d92a7d2889d35c68e36a291b4a60707241a488c2cdf91edeeb7701dedc46",
-          "body_hash": "cd7e3b765af59bb2d9ef617eb3dcfed9746c494c69a2e6074f256369c839d47a"
-        },
-        "src-tauri::src::track_tags::acceptance_tests::read_io_error_stays_read_only": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "1689131202d180dcf6b02dc0b550b9b796fe9f010066d57da9ec5ba5bf83f4ee",
-          "body_hash": "40131ad8e8e6737f788b00678f338efe5af06310dd00fd7b74d72299131274ff"
-        },
-        "src-tauri::src::track_tags::acceptance_tests::v1_genre_and_custom_become_one_tag_and_the_original_is_kept": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "c269aaa172ef996b04140f0e8178bd4e5fedcc01333f8df4b319131a89665f26",
-          "body_hash": "00ef59cc8251b0c5091787379ba34c01000c37bd5d2e4bd7b178b1c1c71a3dba"
-        },
-        "src-tauri::src::track_tags::tests::round_trip_corrupt_and_schema_are_fail_closed": {
-          "file": "src-tauri/src/track_tags.rs",
-          "signature_hash": "3b7cbeffbce03b247014c8834ea5b72c6a46137b336fbee59c110f3014bd372e",
-          "body_hash": "49c457c9602c25a3c8237c1e7b5695f88c2fd32ef58155baea98bf2f4242a1ef"
         }
       }
     },
@@ -1070,7 +1185,7 @@
         "tck::test_self_sensitivity::SelfSensitivityTest::test_undeclared_optional_capability_skips_only_its_tests": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "8b33ddd004274bfb2a14e4699bbc7b4cbbc8bed02c696546a54a083e43a70004",
-          "body_hash": "5811feb432f247aa57c901163607c3b0d44a0ed0d72474304ef482dcb5edf949"
+          "body_hash": "edbeaf26c4f2c42d5706de1680d28b627d542766725172b31c763877932fa1d0"
         }
       }
     },

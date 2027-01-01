@@ -1281,7 +1281,6 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
- "unicode-normalization",
  "windows-sys 0.101.0",
  "zip",
 ]

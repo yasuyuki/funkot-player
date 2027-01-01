@@ -1,350 +1,63 @@
-//! Committed library/tag snapshots. Lock order: scan INDEX_LOCK -> SERVICES ->
-//! manual store. Editing only takes SERVICES -> manual store, never playback
-//! locks or INDEX_LOCK. Scans publish automatic data; they cannot save manual data.
-use crate::{audio_metadata, store, track_tags as tags};
+//! Serves the tag commands from one [`TagService`] per data directory. Lock order: scan
+//! INDEX_LOCK -> SERVICES -> manual store. Editing only takes SERVICES -> manual store, never
+//! playback locks or INDEX_LOCK. Scans publish automatic data; they cannot save manual data.
+use crate::store;
+use funkot_player_core::tag_core::{store::TrackTagsStore, CommittedIndex, TagService};
+pub use funkot_player_core::tag_core::{CommandError, Snapshot, UpdateRequest, UpdateResult};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct CommandError {
-    pub code: &'static str,
-    pub message: String,
-}
-fn error(code: &'static str) -> CommandError {
-    CommandError {
-        code,
-        message: code.into(),
-    }
-}
-fn store_error(e: tags::StoreError) -> CommandError {
-    error(match e {
-        tags::StoreError::ReadOnly(_) => "store_read_only",
-        tags::StoreError::Conflict => "stale_revision",
-        tags::StoreError::Busy => "busy",
-        tags::StoreError::InvalidPatch => "invalid_input",
-        tags::StoreError::Io(_) => "persist_failed",
-    })
-}
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct Target {
-    pub path: String,
-    pub expected_hash: String,
-}
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-pub struct Patch {
-    pub year_change: Option<tags::YearState>,
-    #[serde(default)]
-    pub add: Vec<tags::Tag>,
-    #[serde(default)]
-    pub remove: Vec<tags::Tag>,
-}
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct UpdateRequest {
-    pub targets: Vec<Target>,
-    pub expected_revision: String,
-    pub patch: Patch,
-}
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct TagView {
-    pub key: String,
-    pub kind: &'static str,
-    pub value: String,
-    pub origin: &'static str,
-}
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ManualView {
-    pub year: tags::YearState,
-    pub manual_additions: Vec<tags::Tag>,
-    pub suppressed_auto_tags: Vec<tags::Tag>,
-}
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct TrackState {
-    pub content_hash: Option<String>,
-    pub effective: Vec<TagView>,
-    pub manual: ManualView,
-    pub auto_year: Option<u16>,
-    pub year_status: &'static str,
-    pub metadata_status: &'static str,
-    pub candidates: Vec<audio_metadata::YearCandidate>,
-    pub diagnostics: Vec<String>,
-}
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Snapshot {
-    pub revision: String,
-    pub ready: bool,
-    pub store_status: &'static str,
-    pub tracks: BTreeMap<String, TrackState>,
-}
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct UpdateResult {
-    pub snapshot: Snapshot,
-    pub changed: usize,
-    pub no_op: usize,
-}
-
-struct Service {
-    manual: tags::TrackTagsStore,
-    library: BTreeMap<String, Option<store::HashIndexEntry>>,
-    ready: bool,
-    epoch: u64,
-    session: String,
-}
-fn services() -> &'static Mutex<BTreeMap<PathBuf, Service>> {
-    static SERVICES: OnceLock<Mutex<BTreeMap<PathBuf, Service>>> = OnceLock::new();
+fn services() -> &'static Mutex<BTreeMap<PathBuf, TagService>> {
+    static SERVICES: OnceLock<Mutex<BTreeMap<PathBuf, TagService>>> = OnceLock::new();
     SERVICES.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
-impl Service {
-    fn new(dir: &Path) -> Self {
-        Self {
-            manual: tags::TrackTagsStore::load(dir),
-            library: BTreeMap::new(),
-            ready: false,
-            epoch: 0,
-            session: format!(
-                "{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos()
-            ),
-        }
-    }
-    fn revision(&self, year: u16) -> String {
-        let revision = self
-            .manual
-            .snapshot()
-            .map(|s| s.revision)
-            .unwrap_or_else(|_| "read-only".into());
-        format!("{}/{}/{}/{}", self.session, self.epoch, year, revision)
-    }
-    fn publish(&mut self, library: BTreeMap<String, Option<store::HashIndexEntry>>) {
-        if !self.ready || self.library != library {
-            self.library = library;
-            self.epoch += 1;
-            self.ready = true;
-        }
-    }
-    fn snapshot(&self, year: u16) -> Snapshot {
-        let manual = self.manual.snapshot().ok();
-        let store_status = match self.manual.load_state() {
-            tags::LoadState::Missing => "missing",
-            tags::LoadState::Ready => "ready",
-            tags::LoadState::Corrupt => "corrupt",
-            tags::LoadState::UnsupportedSchema => "unsupported_schema",
-            tags::LoadState::IoError => "io_error",
-        };
-        let tracks = self
-            .library
-            .iter()
-            .map(|(path, entry)| {
-                let record = entry
-                    .as_ref()
-                    .and_then(|e| manual.as_ref()?.tracks.get(&e.hash))
-                    .cloned()
-                    .unwrap_or(tags::TrackManualState {
-                        year: tags::YearState::Auto,
-                        manual_additions: vec![],
-                        suppressed_auto_tags: vec![],
-                    });
-                (path.clone(), track_state(entry.as_ref(), record, year))
-            })
-            .collect();
-        Snapshot {
-            revision: self.revision(year),
-            ready: self.ready,
-            store_status,
-            tracks,
-        }
-    }
-    fn update(&mut self, request: UpdateRequest, year: u16) -> Result<UpdateResult, CommandError> {
-        if !self.ready {
-            return Err(error("identity_unavailable"));
-        }
-        if self.revision(year) != request.expected_revision {
-            return Err(error("stale_revision"));
-        }
-        if request.targets.is_empty() {
-            return Err(error("invalid_input"));
-        }
-        let mut hashes = Vec::new();
-        let mut auto = BTreeMap::new();
-        for target in &request.targets {
-            let entry = self
-                .library
-                .get(&target.path)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| error("identity_unavailable"))?;
-            if target.expected_hash != entry.hash || !same_content(Path::new(&target.path), entry) {
-                return Err(error("identity_changed"));
-            }
-            hashes.push(entry.hash.clone());
-        }
-        let selected: std::collections::BTreeSet<_> = hashes.iter().collect();
-        for entry in self.library.values().flatten() {
-            if selected.contains(&entry.hash) {
-                auto.entry(entry.hash.clone())
-                    .or_insert_with(Vec::new)
-                    .extend(auto_tags(entry));
-            }
-        }
-        let normalize = |values: Vec<tags::Tag>| -> Result<Vec<tags::Tag>, CommandError> {
-            values
-                .into_iter()
-                .map(|t| tags::Tag::new(t.value).map_err(|_| error("invalid_input")))
-                .collect()
-        };
-        let patch = tags::TrackTagPatch {
-            year_change: request.patch.year_change,
-            add: normalize(request.patch.add)?,
-            remove: normalize(request.patch.remove)?,
-        };
-        let revision = self.manual.snapshot().map_err(store_error)?.revision;
-        let result = self
-            .manual
-            .apply_patch_with_auto(&hashes, &revision, &patch, &auto)
-            .map_err(store_error)?;
-        Ok(UpdateResult {
-            snapshot: self.snapshot(year),
-            changed: result.changed,
-            no_op: result.no_op,
-        })
-    }
+fn open_service(dir: &Path) -> TagService {
+    let session = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    TagService::new(TrackTagsStore::load(dir), Box::new(same_content), session)
 }
 /// The fingerprint only caches the content hash. A copy or sync can change it
 /// without changing the content, so a miss rehashes instead of refusing.
-fn same_content(path: &Path, entry: &store::HashIndexEntry) -> bool {
+fn same_content(path: &str, entry: &store::HashIndexEntry) -> bool {
+    let path = Path::new(path);
     store::fingerprint_matches(path, entry)
         || funkot_core::cache::content_hash(path).is_ok_and(|hash| hash == entry.hash)
-}
-fn auto_tags(entry: &store::HashIndexEntry) -> Vec<tags::Tag> {
-    if entry.metadata_version != store::METADATA_VERSION || entry.metadata_error.is_some() {
-        return vec![];
-    }
-    entry
-        .embedded_metadata
-        .as_ref()
-        .map(|m| {
-            m.genres
-                .iter()
-                .filter_map(|v| tags::Tag::new(v).ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-fn track_state(
-    entry: Option<&store::HashIndexEntry>,
-    manual: tags::TrackManualState,
-    year: u16,
-) -> TrackState {
-    let metadata = entry.and_then(|e| e.embedded_metadata.as_ref());
-    let candidates = metadata
-        .map(|m| m.year_candidates.clone())
-        .unwrap_or_default();
-    let mut diagnostics = metadata.map(|m| m.diagnostics.clone()).unwrap_or_default();
-    let metadata_status = match entry {
-        Some(e) if e.metadata_error.is_some() => {
-            diagnostics.push(e.metadata_error.clone().unwrap());
-            "error"
-        }
-        Some(e) if e.metadata_version == store::METADATA_VERSION && metadata.is_some() => "ready",
-        _ => "pending",
-    };
-    let (auto_year, year_status) = match audio_metadata::resolve_year(&candidates, year) {
-        audio_metadata::YearResolution::Ready { year, .. } => (Some(year), "resolved"),
-        audio_metadata::YearResolution::Missing => (None, "missing"),
-        audio_metadata::YearResolution::Future { .. } => (None, "future"),
-        audio_metadata::YearResolution::Conflict { .. } => (None, "conflict"),
-        audio_metadata::YearResolution::Invalid { .. } => (None, "invalid"),
-    };
-    let auto_year = if metadata_status == "ready" {
-        auto_year
-    } else {
-        None
-    };
-    let auto = entry.map(auto_tags).unwrap_or_default();
-    let resolved = tags::effective_tags(&auto, &manual);
-    let resolved = if resolved.len() > 128 {
-        diagnostics.push("too_many_effective_tags".into());
-        tags::effective_tags(&[], &manual)
-    } else {
-        resolved
-    };
-    let mut effective: Vec<_> = resolved
-        .into_iter()
-        .map(|t| TagView {
-            key: format!("tag:{}", t.tag.key()),
-            kind: "tag",
-            value: t.tag.value,
-            origin: match t.origin {
-                tags::TagOrigin::Embedded => "embedded",
-                tags::TagOrigin::Manual => "manual",
-                tags::TagOrigin::Both => "both",
-            },
-        })
-        .collect();
-    let effective_year = match manual.year {
-        tags::YearState::Auto => auto_year,
-        tags::YearState::Set { value } => Some(value),
-        tags::YearState::Unset => None,
-    };
-    if let Some(value) = effective_year {
-        effective.insert(
-            0,
-            TagView {
-                key: format!("year:{value}"),
-                kind: "year",
-                value: value.to_string(),
-                origin: if matches!(manual.year, tags::YearState::Set { .. }) {
-                    "manual"
-                } else {
-                    "embedded"
-                },
-            },
-        );
-    }
-    TrackState {
-        content_hash: entry.map(|e| e.hash.clone()),
-        effective,
-        manual: ManualView {
-            year: manual.year,
-            manual_additions: manual.manual_additions,
-            suppressed_auto_tags: manual.suppressed_auto_tags,
-        },
-        auto_year,
-        year_status,
-        metadata_status,
-        candidates,
-        diagnostics,
-    }
 }
 fn current_year() -> u16 {
     store::utc_rfc3339_now()[..4].parse().unwrap_or(0)
 }
 
-pub fn publish(dir: &Path, library: BTreeMap<String, Option<store::HashIndexEntry>>) {
+pub fn publish(dir: &Path, library: CommittedIndex) {
     let mut all = services().lock().unwrap_or_else(|e| e.into_inner());
     all.entry(dir.into())
-        .or_insert_with(|| Service::new(dir))
+        .or_insert_with(|| open_service(dir))
         .publish(library);
 }
 pub fn list(dir: &Path) -> Snapshot {
     let mut all = services().lock().unwrap_or_else(|e| e.into_inner());
     all.entry(dir.into())
-        .or_insert_with(|| Service::new(dir))
+        .or_insert_with(|| open_service(dir))
         .snapshot(current_year())
 }
 pub fn update(dir: &Path, request: UpdateRequest) -> Result<UpdateResult, CommandError> {
     let mut all = services().lock().unwrap_or_else(|e| e.into_inner());
     all.entry(dir.into())
-        .or_insert_with(|| Service::new(dir))
+        .or_insert_with(|| open_service(dir))
         .update(request, current_year())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio_metadata;
+    use funkot_player_core::tag_core::{store as tags, Patch, Target};
     use std::fs;
     struct Fixture {
         dir: PathBuf,
@@ -383,15 +96,15 @@ mod tests {
             });
             Self { dir, path, entry }
         }
-        fn service(&self) -> Service {
-            let mut s = Service::new(&self.dir);
+        fn service(&self) -> TagService {
+            let mut s = open_service(&self.dir);
             s.publish(BTreeMap::from([(
                 self.path.clone(),
                 Some(self.entry.clone()),
             )]));
             s
         }
-        fn request(&self, s: &Service, patch: Patch) -> UpdateRequest {
+        fn request(&self, s: &TagService, patch: Patch) -> UpdateRequest {
             UpdateRequest {
                 targets: vec![Target {
                     path: self.path.clone(),
@@ -524,7 +237,7 @@ mod tests {
         store::resolve_content_hash(&duplicate, &mut index).unwrap();
         let duplicate = duplicate.to_string_lossy().into_owned();
         let mut s = f.service();
-        let mut library = s.library.clone();
+        let mut library = s.library().clone();
         library.insert(duplicate.clone(), index.remove(&duplicate));
         s.publish(library);
         let mut req = f.request(
@@ -776,7 +489,7 @@ mod tests {
             vec!["Pop"]
         );
 
-        let mut service = Service::new(&dir);
+        let mut service = open_service(&dir);
         service.publish(
             index
                 .iter()
@@ -788,12 +501,12 @@ mod tests {
         assert_eq!(initial.tracks[&b].auto_year, Some(2023));
         assert_eq!(initial.tracks[&c].auto_year, None);
 
-        let request = |service: &Service, targets: Vec<&str>, patch: Patch| UpdateRequest {
+        let request = |service: &TagService, targets: Vec<&str>, patch: Patch| UpdateRequest {
             targets: targets
                 .into_iter()
                 .map(|path| Target {
                     path: path.into(),
-                    expected_hash: service.library[path].as_ref().unwrap().hash.clone(),
+                    expected_hash: service.library()[path].as_ref().unwrap().hash.clone(),
                 })
                 .collect(),
             expected_revision: service.revision(2026),
@@ -822,7 +535,7 @@ mod tests {
             service.snapshot(2026).tracks[&a].effective[0].key,
             "year:2022"
         );
-        let mut after_set = Service::new(&dir);
+        let mut after_set = open_service(&dir);
         after_set.publish(
             index
                 .iter()
@@ -900,7 +613,7 @@ mod tests {
             .effective
             .iter()
             .all(|tag| tag.key != "tag:funkot"));
-        let mut after_suppress = Service::new(&dir);
+        let mut after_suppress = open_service(&dir);
         after_suppress.publish(
             index
                 .iter()
@@ -937,7 +650,7 @@ mod tests {
         for path in &sources {
             store::resolve_library_file(path, &mut rebuilt).unwrap();
         }
-        let mut restarted = Service::new(&dir);
+        let mut restarted = open_service(&dir);
         restarted.publish(
             rebuilt
                 .iter()

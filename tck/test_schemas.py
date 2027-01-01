@@ -10,7 +10,9 @@ sys.dont_write_bytecode = True
 
 from control import transport
 from fake_player import FakePlayer
+from fake_tags import FakeTags
 from json_schema import DRAFT, SCHEMA_DIR, Schema, SchemaError, ValidationError, parse
+from tags import patch, publish, track
 
 TRACK = {"content_hash": "h1", "preferred_path": "/music/a.mp3", "title": "A", "artist": "B"}
 ITEM = {"entry_id": "i1", "path": "/music/a.mp3", "origin": "manual"}
@@ -210,6 +212,41 @@ class SchemasTest(unittest.TestCase):
             (["snapshot", "intent"], "paused"), (["snapshot", "output"], "asleep"),
             (["snapshot", "index"], -1), (["snapshot", "resume_owed"], REMOVED),
             (["snapshot", "render_lock_misses"], REMOVED), (["dropped"], -1),
+        ])
+
+    def test_tags_wire_rejects_near_misses(self):
+        schema = Schema.load("tck-wire")
+        target = {"path": "a.mp3", "expected_hash": "h1"}
+        edit = {"type": "req", "id": "1", "op": "tags", "command": {
+            "kind": "edit", "targets": [target], "expected_revision": "r",
+            "patch": patch(2024, add=[" x "], remove=["y"])}}
+        schema.validate(edit)
+        # A SUT refuses these itself, so they must reach it.
+        for change in (patch(999), patch(add=["", "a" * 129]), patch()):
+            schema.validate(changed(edit, ["command", "patch"], change))
+        self.assert_near_misses(schema, edit, [
+            (["command", "patch", "year_change"], {"mode": "set"}),
+            (["command", "patch", "year_change"], None), (["command", "patch", "add"], None),
+            (["command", "patch", "tags"], []), (["command", "expected_revision"], REMOVED),
+            (["command", "targets", 0, "path"], "../a.mp3"), (["run_id"], "r"),
+            (["command"], {"kind": "fault", "step": "open"}),
+            (["command"], {"kind": "write", "file": "library.json", "text": ""}),
+            (["command"], publish(track("a.mp3", "", metadata="ready"))),
+            (["command"], publish(track("a.mp3", "h1", metadata="stale"))),
+            (["command"], publish(track("a.mp3", "h1", years=[("encoded", "2024")]))),
+        ])
+        player = FakeTags("none")
+        reply = {"type": "res", "id": "1", "ok": True, **player.execute(
+            publish(track("a.mp3", "h1", ["Pop"], [("recording", "2024")])))}
+        schema.validate(reply)
+        shown = ["snapshot", "tracks", "a.mp3"]
+        schema.validate(changed(reply, shown + ["candidates"], []))
+        self.assert_near_misses(schema, reply, [
+            (["error"], "conflict"), (["error"], REMOVED), (["changed"], -1),
+            (["files"], {"track-tags.json": None}), (["music"], REMOVED),
+            (["snapshot", "store_status"], "read_only"), (["snapshot", "ready"], REMOVED),
+            (shown + ["effective", 0, "origin"], "user"), (shown + ["effective", 0, "kind"], "genre"),
+            (shown + ["year_status"], "ready"), (shown + ["manual"], REMOVED),
         ])
 
     def test_trace_envelope_schema_rejects_near_misses(self):
