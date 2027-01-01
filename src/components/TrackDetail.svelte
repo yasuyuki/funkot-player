@@ -104,7 +104,7 @@
       <summary>{t.detailTech}</summary>
       <dl class="facts">
         <div><dt>{t.detailFile}</dt><dd class="file">{store.relName(row.path)}</dd></div>
-        <div><dt>{t.detailAnalysis}</dt><dd>{row.analyzed ? t.detailAnalyzed(row.is_funkot) : t.detailNotAnalyzed}</dd></div>
+        <div><dt>{t.detailAnalysis}</dt><dd>{row.analyzed ? t.detailAnalyzed(row.is_funkot) : row.analysis_failed ? t.detailAnalysisFailed : t.detailNotAnalyzed}</dd></div>
         {#if row.analyzed}<div><dt></dt><dd>{t.detailBars(row.intro_bars, row.outro_structure_bars)}</dd></div>{/if}
         {#if tagState}<div><dt>{t.tagDiagnostics}</dt><dd>{t.tagMetadataStatus(tagState.metadata_status)} · {t.tagYearStatus(tagState.year_status)}</dd></div>{/if}
       </dl>

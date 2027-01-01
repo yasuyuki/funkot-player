@@ -104,6 +104,7 @@ impl.Bind(ref.requirement("FP-DATA-009")) {
 impl.Bind(ref.requirement("FP-DATA-010")) {
     verified_by = [
         impl.symbol("reset_is_consumed_once_and_keeps_manual_edits")
+        impl.symbol("test_library_analysis", file = "tck/conformance.py")
     ]
 }
 
@@ -196,4 +197,33 @@ impl.Bind(ref.requirement("FP-ORCH-012")) {
         impl.file("verification/stream_sleep/StreamSleepPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
     ]
     unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-013")) {
+    verified_by = [
+        impl.symbol("test_library_scan", file = "tck/conformance.py")
+        impl.symbol("empty_folder_establishes_a_baseline_before_the_first_arrival")
+        impl.symbol("unresolved_file_keeps_baseline_pending_until_a_complete_retry")
+        impl.file("verification/library_list/LibraryListPortTrace.tla", purpose = "Checks scan identity and baseline observations against the port model.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-014")) {
+    verified_by = [
+        impl.symbol("test_library_edits", file = "tck/conformance.py")
+        impl.symbol("scan_revalidates_rows_when_an_edit_commits_after_hashing")
+        impl.symbol("only_successful_edits_supersede_their_own_rows")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks revisions and preserved edits after each simulated command.")
+        impl.file("verification/library_list/LibraryListPort.tla", purpose = "Checks saved edits during overlapping scans, batch updates and undo.")
+        impl.file("src/lib/library-races.test.mjs", purpose = "Delivers stale IPC replies to the real library store.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-015")) {
+    verified_by = [
+        impl.symbol("test_library_analysis", file = "tck/conformance.py")
+        impl.symbol("a_track_that_stays_unanalyzed_is_tried_once_per_rescan")
+        impl.symbol("next_waits_for_every_analysis_claim")
+        impl.file("verification/library_list/LibraryListPortTrace.tla", purpose = "Checks attempts, claims and observed failures against the port model.")
+    ]
 }

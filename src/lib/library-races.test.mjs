@@ -61,12 +61,13 @@ let copies = 0;
 async function openStore() {
   const handlers = {};
   const scans = [];
+  let scanId = 0;
   const saves = [];
   const pending = (list, args) => new Promise((resolve, reject) => list.push({ args, resolve, reject }));
   globalThis.__testIpc = {
     invoke(command, args) {
       if (command === "refresh_library") return pending(scans, args);
-      if (command === "set_label") return pending(saves, args);
+      if (["set_label", "set_folder_label", "undo_last_folder_label", "set_bars"].includes(command)) return pending(saves, args);
       if (command === "take_pending_import") {
         return Promise.resolve({ tracks: 0, skipped: 0, failed: 0, in_flight: false });
       }
@@ -89,7 +90,7 @@ async function openStore() {
       await settle();
     },
     async answerScan(...rows) {
-      scans.shift().resolve({ rows, persistence_error: null });
+      scans.shift().resolve({ rows, scanId: ++scanId, persistence_error: null });
       await settle();
     },
     async rescan() {
@@ -188,4 +189,39 @@ test("the owed reload also runs when the scan in front of it fails", async () =>
   await app.answerScan(row("old", { analyzed: true }));
   assert.equal(app.store.library.get("old").analyzed, true);
   assert.equal(app.scans.length, 0);
+});
+
+test("folder saves, bar corrections and undo survive delayed scan and analysis rows", async () => {
+  const app = await openStore();
+  await app.rescan();
+  const folder = app.store.doSetFolderLabel("old", false);
+  app.saves.shift().resolve({ count: 1, revision: 1, labels: { "hash-old": false } });
+  await folder;
+  await app.answerScan(row("old", { revision: 0 }));
+  assert.equal(app.store.library.get("old").label, false);
+  await app.rescan();
+  const bars = app.store.doSetBars("old", 32, null);
+  app.saves.shift().resolve(row("old", { revision: 2, label: false, intro_bars: 32 }));
+  await bars;
+  await app.answerScan(row("old", { revision: 1, label: false, intro_bars: 8 }));
+  assert.equal(app.store.library.get("old").intro_bars, 32);
+  await app.rescan();
+  const undo = app.store.doUndoLastFolderLabel();
+  app.saves.shift().resolve({ count: 1, revision: 3, labels: { "hash-old": null } });
+  await undo;
+  await app.answerScan(row("old", { revision: 2, label: false }));
+  await app.emit("analysis-progress", { done: 1, total: 1, name: "old", row: row("old", { revision: 1 }) });
+  await app.emit("analysis-done");
+  const shown = app.store.library.get("old");
+  assert.deepEqual([shown.label, shown.intro_bars, shown.revision], [null, 32, 3]);
+});
+
+test("an earlier scan ID cannot replace a newer list", async () => {
+  const app = await openStore();
+  await app.rescan();
+  await app.answerScan(row("old"), row("new"));
+  await app.rescan();
+  app.scans.shift().resolve({ rows: [row("old")], scanId: 1, persistence_error: null });
+  await settle();
+  assert.ok(app.store.library.has("new"));
 });

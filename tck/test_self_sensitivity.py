@@ -31,6 +31,9 @@ ENTRY = {
 ALL_CASES = runner.CASES
 # The rule that each control test must see broken. fake_player.py describes the faults.
 CONTROL_FAULTS = {
+    "control.library_scan": ("false_baseline",),
+    "control.library_edits": ("stale_row",),
+    "control.library_analysis": ("retry_loop", "purge_manual"),
     "control.phase": ("stall_hidden", "pause_hides_loss", "open_failure_hidden"),
     "control.transport": ("toggle_ignored",),
     "control.next": ("next_twice",),

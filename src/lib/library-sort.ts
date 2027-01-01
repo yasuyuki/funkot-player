@@ -56,7 +56,12 @@ export function preserveLibraryAddedOrder(
   return { ...incoming, added_order: previous.added_order };
 }
 
-/** Keep the label on screen when a row for the same content was read before it was saved. */
+/** Delayed IPC replies must not roll back a committed row. */
+export function superseded(shown: TrackRow | undefined, incoming: TrackRow): boolean {
+  return !!shown && shown.content_hash === incoming.content_hash &&
+    (shown.revision ?? 0) > (incoming.revision ?? 0);
+}
+
 export function keepShownLabel(
   shown: TrackRow | undefined,
   incoming: TrackRow,
@@ -64,6 +69,7 @@ export function keepShownLabel(
   if (
     !shown ||
     shown.content_hash !== incoming.content_hash ||
+    (incoming.revision ?? 0) > (shown.revision ?? 0) ||
     shown.label === incoming.label
   ) {
     return incoming;
@@ -81,7 +87,7 @@ export function applyAnalysisProgressBatch(
   const nextLibrary = new Map(library);
   for (const progress of batch) {
     const previous = nextLibrary.get(progress.row.path);
-    if (previous) {
+    if (previous && previous.content_hash === progress.row.content_hash && !superseded(previous, progress.row)) {
       nextLibrary.set(
         progress.row.path,
         preserveLibraryAddedOrder(previous, keepShownLabel(previous, progress.row)),

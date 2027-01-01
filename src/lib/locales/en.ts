@@ -502,6 +502,7 @@ export const en = {
   detailFile: "File",
   detailAnalysis: "Analysis",
   detailAnalyzed: (funkot: boolean) => (funkot ? "Funkot" : "Not Funkot"),
+  detailAnalysisFailed: "Analysis failed",
   detailNotAnalyzed: "Not analyzed yet",
   detailBars: (intro: number | null, outro: number | null) => `Intro ${intro ?? "-"} bars · outro ${outro ?? "-"} bars`,
   detailGone: "This track is no longer in the library.",

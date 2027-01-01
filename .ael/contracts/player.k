@@ -4,7 +4,7 @@ import ael.ref
 ael.Component("player_core") {
     title = "Player core"
     statement = "Decides playback, saves its data and renders sound without depending on an operating system or a user interface."
-    description = "Control Core handles commands, state and saving. RenderStep supplies sound to the audio callback without I/O."
+    description = "Control Core handles commands, state and saving. Library coordinates scans, corrections and background analysis. RenderStep supplies sound to the audio callback without I/O."
     implements = [ref.interface("tck_wire")]
     satisfies = [
         ref.requirement("FP-ORCH-001"), ref.requirement("FP-ORCH-002"), ref.requirement("FP-ORCH-003")

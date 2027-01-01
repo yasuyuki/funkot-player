@@ -13,7 +13,7 @@ from pathlib import Path
 from conformance import control_driver
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, advance, audio_error, engine_event, fault, focus,
-    pull, switch_source, transport,
+    library, pull, switch_source, transport,
 )
 from sut import ConformanceFailure, isolated_sut
 
@@ -125,6 +125,15 @@ _RETURN = (30, [advance(4000)], lambda w: w.snapshot["phase"] == "disconnected"
            and "open" not in w.faults and w.snapshot["output"] == "lost")
 
 PROFILES = {
+    "library_list": (
+        (3, [library("scan_begin"), library("scan_publish")], _always),
+        (1, [library("scan_partial"), library("scan_empty")], _always),
+        (3, [library(a) for a in ("label", "bars", "folder_label", "undo_label")], _always),
+        (1, [library("analysis_claim")], _always),
+        (2, [library("analysis_fail"), library("analysis_done")],
+         lambda w: w.snapshot.get("library", {}).get("busy")),
+        (1, [library("reset_analysis"), library("startup")], _always),
+    ),
     "playback": PLAYBACK,
     "transport_phase": (
         _START, _PAUSES, _RETURN,
@@ -250,6 +259,24 @@ class Oracle:
     def check(self, command, before, reply, faults):
         after, outcome = reply["snapshot"], reply["outcome"]
         action = command.get("action", command["kind"])
+        if command["kind"] == "library":
+            old, new = before.get("library"), after.get("library")
+            self._require(old and new, "FP-ORCH-013", "library observation missing")
+            self._require(new["scanId"] == old["scanId"] + int(action in (
+                "scan_begin", "scan_partial", "scan_empty")), "FP-ORCH-013", "wrong scan ID")
+            if action == "scan_partial":
+                self._require(outcome == "rejected" and old["baseline"] == new["baseline"],
+                              "FP-ORCH-013", "a failed scan established the baseline")
+            if action not in ("label", "bars", "folder_label", "undo_label") or outcome == "rejected":
+                self._require(all(old[k] == new[k] for k in ("revision", "bars", "labels")),
+                              "FP-ORCH-014", "a saved edit was reverted")
+            else:
+                for row in range(2):
+                    changed = row == 0 or action in ("folder_label", "undo_label")
+                    self._require(new["revision"][row] == (max(old["revision"]) + 1 if changed
+                                  else old["revision"][row]), "FP-ORCH-014", "wrong row revision")
+            if action == "analysis_fail" and outcome == "accepted":
+                self._require(new["failed"] and not new["busy"], "FP-ORCH-015", "failure hidden")
         for rule in (self._source, self._next_item, self._audition, self._projection, self._items):
             rule(action, command, outcome, before, after, faults)
         if action in ("start", "crash_restart") and outcome in ("accepted", "crashed"):

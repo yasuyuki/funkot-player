@@ -187,7 +187,12 @@
         "src-tauri::src::lib::cache_state_tests::reset_is_consumed_once_and_keeps_manual_edits": {
           "file": "src-tauri/src/lib.rs",
           "signature_hash": "458f84c7153cf2b8636793524e3a764d2cb9623c8dd851157a7aa69a6f3c82d0",
-          "body_hash": "72e7fadc9c34950d2301884874bc38c0af9975afa346d8a0cb3ab02e6d7196c2"
+          "body_hash": "a8554fae1060782356f74894ed810e51eedc7a306285ae4572ce7414efb081bd"
+        },
+        "tck::conformance::test_library_analysis": {
+          "file": "tck/conformance.py",
+          "signature_hash": "7021bdcba6c86eea933d2b885fd3dbffbde2901d1bcec12deccb13d2113cfa78",
+          "body_hash": "74cca722e0ad14e32763723621c03ffd02a3f62cc274221dcce0a0c604e30f5d"
         }
       }
     },
@@ -299,7 +304,7 @@
         "tck::dst::Oracle::check": {
           "file": "tck/dst.py",
           "signature_hash": "254eb20efe2588d29ea8edcac0aa269e29238e190878d568d65bb3dab1a89220",
-          "body_hash": "d4b1bd8cc850bcab9a2efe0b6c620878ef53fda802a7c6a0c1634c550c1bd0e3"
+          "body_hash": "e674c0674fdf6dbd76765c132d8a2e7d52b65aa2e34c1694157396ed3376cc8c"
         }
       }
     },
@@ -366,6 +371,86 @@
           "file": "tck/conformance.py",
           "signature_hash": "68feb00044463cd809483d2f9ed457cfb0d9895a1b8ff7739e087def6b138cdc",
           "body_hash": "0ab12c75548a8b24a37fd7b78b22901a9093a711f7fd3888389058c4612521bd"
+        }
+      }
+    },
+    "requirement.FP-ORCH-013": {
+      "verifier_files": {
+        "verification/library_list/LibraryListPortTrace.tla": {
+          "content_hash": "d5eb2200c18421ddc2f6e59bac797571d4ca0f108d86717fd9f1d38e40692d59"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::library_scan_tests::empty_folder_establishes_a_baseline_before_the_first_arrival": {
+          "file": "src-tauri/src/library_scan_tests.rs",
+          "signature_hash": "cef6560021e6e43b3b9adaffdb3be6376e91aaf4dafad691edf5e612eabc806c",
+          "body_hash": "723cea7eb17e5825ed4cf73b5a674f9efd1aa948c9adaff6ed4c59be6cafc28b"
+        },
+        "src-tauri::src::library_scan_tests::unresolved_file_keeps_baseline_pending_until_a_complete_retry": {
+          "file": "src-tauri/src/library_scan_tests.rs",
+          "signature_hash": "ef81de9794ab04351a5fb3c7e4cee8e5e1a4902cedc06540bd0ecd93ba0aee54",
+          "body_hash": "5aeebd88ef122ce69743c06f94982fde708bee51f5655ac896872dfc0260e367"
+        },
+        "tck::conformance::test_library_scan": {
+          "file": "tck/conformance.py",
+          "signature_hash": "2f46442a990f10d578979b1a5ddf7beff6814c2ddc94ba720865c3affdc57b46",
+          "body_hash": "0e8aceb5905c75e663c00bf71318c8f4249ab3198909a01cb79832fdbc4a8fa6"
+        }
+      }
+    },
+    "requirement.FP-ORCH-014": {
+      "verifier_files": {
+        "src/lib/library-races.test.mjs": {
+          "content_hash": "8a018705df9bee1fce68ee269147689f65d346ef30d3185f94eecb7df393b9b4"
+        },
+        "verification/library_list/LibraryListPort.tla": {
+          "content_hash": "9e62cff6fffecc5f9aadfce8724dbbd09f625aff5f3961fe4736b7912e336aa0"
+        }
+      },
+      "verifier_symbols": {
+        "player-core::src::library_core::tests::only_successful_edits_supersede_their_own_rows": {
+          "file": "player-core/src/library_core.rs",
+          "signature_hash": "0106a4778d97ba887fd6f8bf046573544281e303231cb4e859bc280947dfd2b5",
+          "body_hash": "7fd808852f22869f0b29d1abe7617a68e63dcc4c9b0a155c8daa2ba54ddb14a0"
+        },
+        "src-tauri::src::library_scan_tests::scan_revalidates_rows_when_an_edit_commits_after_hashing": {
+          "file": "src-tauri/src/library_scan_tests.rs",
+          "signature_hash": "cd865c92a04e5956a16a9b4a02d13d86afacb892aa7709f4d154085e67937633",
+          "body_hash": "f0bd7f09cc7a79be26dbce0012e31761b073a9be3a17e75f0c3b45ae23eb7404"
+        },
+        "tck::conformance::test_library_edits": {
+          "file": "tck/conformance.py",
+          "signature_hash": "ccebc710a5b1fb553ab9d3bd2baf4633fc413d911944dac3ba012f4fe3ef9b1d",
+          "body_hash": "4b14617b6c4b60d72bb2ee2b3334d0e319958286853757088b444c491c175ade"
+        },
+        "tck::dst::Oracle::check": {
+          "file": "tck/dst.py",
+          "signature_hash": "254eb20efe2588d29ea8edcac0aa269e29238e190878d568d65bb3dab1a89220",
+          "body_hash": "e674c0674fdf6dbd76765c132d8a2e7d52b65aa2e34c1694157396ed3376cc8c"
+        }
+      }
+    },
+    "requirement.FP-ORCH-015": {
+      "verifier_files": {
+        "verification/library_list/LibraryListPortTrace.tla": {
+          "content_hash": "d5eb2200c18421ddc2f6e59bac797571d4ca0f108d86717fd9f1d38e40692d59"
+        }
+      },
+      "verifier_symbols": {
+        "src-tauri::src::analysis_queue_tests::a_track_that_stays_unanalyzed_is_tried_once_per_rescan": {
+          "file": "src-tauri/src/analysis_queue_tests.rs",
+          "signature_hash": "332a292a6e9e94302b274e51c1158f8db6e289664d22f12ef309740fb6682649",
+          "body_hash": "9f3aac54c72bf475cbe7c214e9b2fe4d9f23db24b87deb9826e9ad811f3047e6"
+        },
+        "src-tauri::src::lib::manual_next_discard_tests::next_waits_for_every_analysis_claim": {
+          "file": "src-tauri/src/lib.rs",
+          "signature_hash": "602b061da1265c320341014180f4f0665e41660fd2969ba75e353fc7ad91d9dd",
+          "body_hash": "08aa9cb58c5ef01817de23d959d563c871dda9b19af73ca1e9fb7534f5d4431e"
+        },
+        "tck::conformance::test_library_analysis": {
+          "file": "tck/conformance.py",
+          "signature_hash": "7021bdcba6c86eea933d2b885fd3dbffbde2901d1bcec12deccb13d2113cfa78",
+          "body_hash": "74cca722e0ad14e32763723621c03ffd02a3f62cc274221dcce0a0c604e30f5d"
         }
       }
     },

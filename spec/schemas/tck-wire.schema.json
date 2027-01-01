@@ -40,13 +40,36 @@
         {"type":"object","properties":{"kind":{"const":"media_session"},"event":{"enum":["interruption_began","interruption_ended","focus_lost_permanently","output_became_noisy","observation_started","observation_delayed","observation_failed","observation_lost"]}},"required":["kind","event"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","description":"Library fixture A and B. Begin captures both rows, publish delivers the oldest reply. Label rejects A, folder_label accepts both, bars sets A to 32. Analysis steps hold and release one worker claim.","properties":{"kind":{"const":"library"},"action":{"enum":["scan_begin", "scan_publish", "scan_empty", "scan_partial", "label", "folder_label", "undo_label", "bars", "reset_analysis", "startup", "analysis_claim", "analysis_fail", "analysis_done"]}},"required":["kind","action"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"crash_restart"}},"required":["kind"],"additionalProperties":false}
       ]
+    },
+    "library_snapshot": {
+      "type":"object",
+      "description":"Rows are ordered A, B. Label codes are 0 unset, 1 rejected, 2 accepted. Zero order means absent.",
+      "properties":{
+        "published":{"type":"integer","minimum":0},
+        "scanId":{"type":"integer","minimum":0},
+        "revision":{"type":"array","items":{"type":"integer","minimum":0}},
+        "labels":{"type":"array","items":{"enum":[0,1,2]}},
+        "bars":{"type":"integer","minimum":0},
+        "baseline":{"type":"boolean"},
+        "first_seen":{"type":"boolean"},
+        "added_order":{"type":"integer","minimum":0},
+        "busy":{"type":"integer","minimum":0},
+        "failed":{"type":"boolean"},
+        "analyzed":{"type":"boolean"},
+        "attempts":{"type":"integer","minimum":0},
+        "marker":{"type":"boolean"}
+      },
+      "required":["scanId","published","revision","labels","bars","baseline","first_seen","added_order","busy","failed","analyzed","attempts","marker"],
+      "additionalProperties":false
     },
     "control_snapshot": {
       "description": "One consistent observation after the step. now and in_progress name items by opaque id. index counts the items of the current start. main_frames and main_polls count the work of the main engine. audition_frames is null without an audition. pending is a manual Next that waits, in_flight one that was sent and has not taken effect. A SUT may add members.",
       "type": "object",
       "properties": {
+        "library":{"$ref":"#/$defs/library_snapshot"},
         "phase": {"enum": ["idle", "starting", "playing", "paused", "stalled", "failed", "disconnected"]},
         "intent": {"enum": ["ended", "playing", "user_paused", "interrupted_paused"]},
         "supply": {"enum": ["idle", "starting", "ready", "stalled", "failed", "paused"]},

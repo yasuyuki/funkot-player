@@ -1,5 +1,3 @@
-import ael.impl
-import ael.ref
 import ext
 
 ext.PermanentRequirement("FP-ORCH-001") {
@@ -86,16 +84,10 @@ ext.PermanentRequirement("FP-ORCH-013") {
 ext.PermanentRequirement("FP-ORCH-014") {
     title = "Edits during a scan"
     statement = "A saved correction or label is never replaced by the result of a scan or analysis that began before it."
-    description = "This holds for a label on one song, a label on a folder and a corrected bar count."
+    description = "Each scan has an ID. A successful single label, folder label, undo or bar correction advances the affected row revisions. A delayed reply cannot replace newer revisions."
 }
 
 ext.PermanentRequirement("FP-ORCH-015") {
     title = "Analysis outcome"
     statement = "Every song ends up analyzed or visibly failed, and each new scan retries a failed song once."
 }
-
-orchestration_gaps = [impl.Bind(ref.requirement(r)) {
-    unverified = [impl.Gap {reason = "The TCK cannot yet drive library operations."}]
-} for r in [
-    "FP-ORCH-013", "FP-ORCH-014", "FP-ORCH-015"
-]]

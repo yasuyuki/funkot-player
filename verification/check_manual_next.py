@@ -19,7 +19,8 @@ CONFIG = "verification/manual_next/ManualNext.cfg"
 SOURCE = "src-tauri/src/lib.rs"
 CORE = "player-core/src/control_core.rs"
 RENDER = "player-core/src/render_step.rs"
-PLAYER_SOURCES = (SOURCE, CORE, RENDER, SPEC, CONFIG, "verification/check_manual_next.py")
+PLAYER_SOURCES = (SOURCE, CORE, RENDER, "player-core/src/library_core/analysis.rs",
+                  SPEC, CONFIG, "verification/check_manual_next.py")
 
 RULES = (
     "SentNextNotStuck",

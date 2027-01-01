@@ -133,37 +133,17 @@ pub fn save_window_frame(dir: &Path, frame: &WindowFrame) -> io::Result<()> {
 
 pub const METADATA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct HashIndexEntry {
-    #[serde(default)]
-    pub metadata_version: u32,
-    #[serde(default)]
-    pub embedded_metadata: Option<crate::audio_metadata::Metadata>,
-    #[serde(default)]
-    pub metadata_error: Option<String>,
-    pub mtime_ms: u64,
-    pub len: u64,
-    pub hash: String,
-    #[serde(default)]
-    pub tags_cached: bool,
-    #[serde(default)]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub artist: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_seen: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub added_order: Option<u64>,
-}
-
+#[cfg(test)]
+pub use funkot_player_core::library_core::arrivals::{
+    apply_baseline_markers, arrivals_commit_plan, next_added_order, stamp_missing_added_order,
+    stamp_new_paths,
+};
+pub use funkot_player_core::library_core::arrivals::{
+    arrivals_kind, ArrivalsCommitPlan, ArrivalsKind, HashIndexProvenance,
+};
+pub type HashIndexEntry =
+    funkot_player_core::library_core::arrivals::HashIndexEntry<crate::audio_metadata::Metadata>;
 pub type HashIndex = BTreeMap<String, HashIndexEntry>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HashIndexProvenance {
-    Loaded,
-    Missing,
-    Corrupt,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedHashIndex {
@@ -214,77 +194,6 @@ pub fn save_hash_index(dir: &Path, index: &HashIndex) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(index)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     write_atomic(&dir.join(HASH_INDEX_FILE), &json)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArrivalsKind {
-    Baseline,
-    Recovery,
-    Normal,
-}
-
-pub fn arrivals_kind(baseline_done: bool, provenance: HashIndexProvenance) -> ArrivalsKind {
-    if !baseline_done {
-        ArrivalsKind::Baseline
-    } else if provenance == HashIndexProvenance::Loaded {
-        ArrivalsKind::Normal
-    } else {
-        ArrivalsKind::Recovery
-    }
-}
-
-pub fn stamp_new_paths(index: &mut HashIndex, original_keys: &BTreeSet<String>, now: &str) {
-    for (key, entry) in index.iter_mut() {
-        if !original_keys.contains(key) && entry.first_seen.is_none() {
-            entry.first_seen = Some(now.to_string());
-        }
-    }
-}
-
-pub fn stamp_missing_added_order(index: &mut HashIndex, order: u64) -> Option<()> {
-    let mut has_legacy = false;
-    let mut has_recent = false;
-    for entry in index.values() {
-        if entry.added_order.is_none() {
-            if entry.first_seen.is_some() {
-                has_recent = true;
-            } else {
-                has_legacy = true;
-            }
-        }
-    }
-    let recent_order = if has_legacy && has_recent {
-        order.checked_add(1)?
-    } else {
-        order
-    };
-    for entry in index.values_mut() {
-        if entry.added_order.is_none() {
-            entry.added_order = Some(if entry.first_seen.is_some() {
-                recent_order
-            } else {
-                order
-            });
-        }
-    }
-    Some(())
-}
-
-pub fn next_added_order(index: &HashIndex) -> Option<u64> {
-    index
-        .values()
-        .filter_map(|entry| entry.added_order)
-        .max()
-        .unwrap_or(0)
-        .checked_add(1)
-}
-
-pub fn apply_baseline_markers(index: &mut HashIndex, scan_keys: &BTreeSet<String>) {
-    for key in scan_keys {
-        if let Some(entry) = index.get_mut(key) {
-            entry.first_seen = None;
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -343,34 +252,6 @@ pub fn fold_played_arrival_for_hash(index: &mut HashIndex, hash: &str) -> bool {
         }
     }
     changed
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArrivalsCommitPlan {
-    pub save_index: bool,
-    pub mark_baseline_done: bool,
-}
-
-pub fn arrivals_commit_plan(kind: ArrivalsKind, complete: bool) -> ArrivalsCommitPlan {
-    match kind {
-        ArrivalsKind::Normal => ArrivalsCommitPlan {
-            save_index: true,
-            mark_baseline_done: false,
-        },
-        ArrivalsKind::Baseline | ArrivalsKind::Recovery => {
-            if complete {
-                ArrivalsCommitPlan {
-                    save_index: true,
-                    mark_baseline_done: true,
-                }
-            } else {
-                ArrivalsCommitPlan {
-                    save_index: false,
-                    mark_baseline_done: false,
-                }
-            }
-        }
-    }
 }
 
 fn file_mtime_ms_and_len(path: &Path) -> Option<(u64, u64)> {

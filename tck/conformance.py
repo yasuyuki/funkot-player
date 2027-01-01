@@ -11,7 +11,7 @@ from typing import Callable
 
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
-    focus, pull, switch_source, transport,
+    focus, library, pull, switch_source, transport,
 )
 from json_schema import ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
@@ -566,7 +566,65 @@ def test_event_overflow_keeps_state(sut):
     _expect_state("the displayed item after a lost event", d.step(pull(), index=1), now=second)
 
 
+def _library(driver, action, outcome="accepted", **expected):
+    view = driver.step(library(action), outcome).get("library", {})
+    actual = {key: view.get(key) for key in expected}
+    if actual != expected:
+        raise ConformanceFailure(f"{action} gave {actual}, expected {expected}")
+
+
+def test_library_scan(sut):
+    d = control_driver(sut)
+    d.step(fault("media_files"))
+    _library(d, "scan_begin", "rejected", scanId=1, baseline=False, added_order=0)
+    d.step(fault("media_files", False))
+    _library(d, "scan_partial", "rejected", scanId=2, baseline=False)
+    _library(d, "scan_begin", scanId=3, baseline=True, first_seen=False, added_order=1)
+    _library(d, "scan_partial", "rejected", first_seen=False, added_order=1)
+    _library(d, "scan_empty", scanId=5, baseline=True, added_order=0)
+    _library(d, "scan_begin", scanId=6, first_seen=True, added_order=1)
+
+
+def test_library_edits(sut):
+    d = control_driver(sut)
+    for number, (edit, revision, labels, bars) in enumerate((
+        ("label", [1, 0], [1, 0], 0), ("folder_label", [2, 2], [2, 2], 0),
+        ("bars", [3, 2], [2, 2], 32), ("undo_label", [4, 4], [1, 0], 32),
+    ), 1):
+        _library(d, "scan_begin", scanId=number)
+        _library(d, edit, revision=revision, labels=labels, bars=bars)
+        _library(d, "scan_publish", revision=revision, labels=labels, bars=bars)
+    _library(d, "undo_label", "rejected", revision=[4, 4])
+
+
+def test_library_analysis(sut):
+    d = control_driver(sut)
+    _library(d, "scan_begin")
+    _library(d, "analysis_claim", busy=1, attempts=1)
+    _library(d, "analysis_fail", busy=0, failed=True, analyzed=False)
+    _library(d, "analysis_claim", "rejected", attempts=1, busy=0)
+    _library(d, "scan_begin")
+    _library(d, "analysis_claim", attempts=2)
+    _library(d, "analysis_done", analyzed=True, failed=False, busy=0)
+    _library(d, "bars")
+    _library(d, "label")
+    _library(d, "reset_analysis", marker=True, analyzed=True)
+    _library(d, "startup", marker=False, bars=32, labels=[1, 0], analyzed=False)
+    _library(d, "scan_begin")
+    _library(d, "analysis_claim", "rejected", attempts=2)
+    _library(d, "scan_begin")
+    d.play()
+    _library(d, "analysis_claim", busy=1, attempts=3)
+    d.step(transport("next"), "waiting", pending=True, in_flight=False)
+    _library(d, "analysis_done", busy=0)
+    d.step(pull())
+    d.step(pull(), index=1, pending=False, in_flight=False)
+
+
 CASES = (
+    Case("control.library_scan", "FP-ORCH-013", test_library_scan),
+    Case("control.library_edits", "FP-ORCH-014", test_library_edits),
+    Case("control.library_analysis", "FP-ORCH-015", test_library_analysis),
     Case("control.trace", "FP-ORCH-002", test_control_trace),
     Case("wire.handshake", "FP-PLAT-003", test_handshake_declares_the_edition),
     Case("wire.unsupported_version", "FP-PLAT-003", test_unsupported_wire_version_is_refused),

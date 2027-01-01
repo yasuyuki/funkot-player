@@ -875,11 +875,16 @@ static LAST_FLAG_UNDO: Mutex<Option<String>> = Mutex::new(None);
 
 static LAST_DISMISS_UNDO: Mutex<Option<String>> = Mutex::new(None);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct FolderLabelUndo {
-    hash: String,
-    label: Option<store::TrackLabel>,
-    funkot: Option<bool>,
+use funkot_player_core::{
+    library_core::{
+        analysis::{AnalysisClaim, AnalysisQueue, ANALYSIS_QUEUE},
+        FolderLabelUndo, LibraryCore,
+    },
+    ports::driving::library::Library,
+};
+static LIBRARY: Mutex<LibraryCore> = Mutex::new(LibraryCore::new());
+fn library() -> std::sync::MutexGuard<'static, LibraryCore> {
+    LIBRARY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 static LAST_FOLDER_LABEL_UNDO: Mutex<Option<Vec<FolderLabelUndo>>> = Mutex::new(None);
@@ -3478,10 +3483,7 @@ impl MediaFiles for NativeMedia {
     }
 }
 fn scan_tracks(dir: &Path) -> Result<(Vec<PathBuf>, bool), String> {
-    let listing = runtime()
-        .media
-        .list(dir)
-        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let listing = funkot_player_core::library_core::scan_tracks(&runtime().media, dir)?;
     Ok((listing.files, listing.complete))
 }
 
@@ -4911,6 +4913,8 @@ fn queue_state(
 
 #[derive(serde::Serialize, Clone)]
 struct TrackRow {
+    revision: u64,
+    analysis_failed: bool,
     content_hash: Option<String>,
     path: String,
     title: String,
@@ -4939,31 +4943,24 @@ struct LabelStats {
 }
 
 // Consume the request before queue restoration, with no playback or analysis writers.
+use funkot_player_core::ports::driven::persistence::FilePersistence;
 #[cfg(test)]
 use funkot_player_core::ports::driven::persistence::RESET_ANALYSIS;
-use funkot_player_core::ports::driven::persistence::{FilePersistence, Persistence};
-static STARTUP_RESET: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
 #[tauri::command]
 fn reset_analysis(app: tauri::AppHandle) -> Result<(), String> {
     let dirs = resolve_dirs(&app)?;
-    FilePersistence
-        .request_analysis_reset(Path::new(&dirs.data_dir))
-        .map_err(|e| e.to_string())?;
+    library().reset_analysis(&FilePersistence, Path::new(&dirs.data_dir))?;
     app.exit(0);
     Ok(())
 }
 
-fn take_analysis_reset(data: &Path, cache: &Path) -> Option<Result<(), String>> {
-    match FilePersistence.take_analysis_reset(data) {
-        Ok(true) => Some(runtime().media.purge_auto(cache).map_err(|e| e.to_string())),
-        Ok(false) => None,
-        Err(e) => Some(Err(e.to_string())),
-    }
+fn startup_analysis(core: &mut LibraryCore, data: &Path, cache: &Path) {
+    core.startup(&FilePersistence, data, || {
+        runtime().media.purge_auto(cache).map_err(|e| e.to_string())
+    });
 }
 
-static ANALYSIS_QUEUE: Mutex<AnalysisQueue> = Mutex::new(AnalysisQueue::new());
-/// Files the analysis workers hold; see [`AnalysisClaim`].
 fn analyzed_cache_entry(
     cache_dir: &std::path::Path,
     hash: &str,
@@ -5095,8 +5092,7 @@ fn apply_non_funkot_gate_from_index(
 
 fn preload_queue_tab(app: &tauri::AppHandle, data: PathBuf, cache_dir: &Path) {
     use tauri::Manager;
-    *STARTUP_RESET.lock().unwrap_or_else(|e| e.into_inner()) =
-        take_analysis_reset(&data, cache_dir);
+    startup_analysis(&mut library(), &data, cache_dir);
     let _ = runtime().data_dir.set(data.clone());
     let state = app.state::<AppState>();
     let _prestart = playlist_service::lock_prestart_queue();
@@ -5134,12 +5130,15 @@ fn track_row(
         None => cached_tags_for(path),
     };
     let (title, artist) = session_metadata_for(Some(path), &tags);
+    let hash_revision = hash.map_or(0, |h| library().revision(h));
     let label = hash.and_then(|h| labels.get(h).map(|l| l.verdict));
     let played_at_ms = hash.and_then(|h| history.get(h).map(|r| r.last_played_ms));
     match hash.and_then(|h| analyzed_cache_entry(cache_dir, h).map(|a| (h, a))) {
         Some((hash, a)) => {
             let override_funkot = overrides.get(hash).and_then(|o| o.funkot);
             TrackRow {
+                revision: hash_revision,
+                analysis_failed: false,
                 content_hash: Some(hash.to_owned()),
                 path: path.to_string_lossy().into_owned(),
                 title,
@@ -5164,6 +5163,11 @@ fn track_row(
             }
         }
         None => TrackRow {
+            revision: hash_revision,
+            analysis_failed: ANALYSIS_QUEUE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .failed(path),
             content_hash: hash.map(str::to_owned),
             path: path.to_string_lossy().into_owned(),
             title,
@@ -5258,10 +5262,14 @@ mod cache_state_tests {
         analysis.intro_bars = 16;
         store_for(&manual, &cache.0, &analysis);
         let manual_hash = funkot_core::cache::content_hash(&manual).unwrap();
-        assert!(take_analysis_reset(&data.0, &cache.0).is_none());
+        let mut core = LibraryCore::new();
+        startup_analysis(&mut core, &data.0, &cache.0);
+        assert!(core.start_analysis().unwrap());
         assert!(analyzed_cache_entry(&cache.0, &hash).is_some());
         std::fs::write(data.0.join(RESET_ANALYSIS), b"").unwrap();
-        take_analysis_reset(&data.0, &cache.0).unwrap().unwrap();
+        startup_analysis(&mut core, &data.0, &cache.0);
+        assert!(!core.start_analysis().unwrap());
+        assert!(core.start_analysis().unwrap());
         assert!(!cache.0.join(format!("{hash}.json")).exists());
         let saved: funkot_core::TrackAnalysis = serde_json::from_slice(
             &std::fs::read(cache.0.join(format!("{manual_hash}.json"))).unwrap(),
@@ -5269,7 +5277,9 @@ mod cache_state_tests {
         .unwrap();
         assert!(saved.needs_reanalysis && saved.intro_bars_manual);
         assert_eq!(saved.intro_bars, 16);
-        assert!(take_analysis_reset(&data.0, &cache.0).is_none());
+        let mut core = LibraryCore::new();
+        startup_analysis(&mut core, &data.0, &cache.0);
+        assert!(core.start_analysis().unwrap());
     }
 
     #[test]
@@ -7384,6 +7394,8 @@ fn analyze_these(app: &tauri::AppHandle, pending: Vec<PathBuf>, cache_dir: &Path
 
 #[derive(serde::Serialize, Clone)]
 struct LibraryScanProgress {
+    #[serde(rename = "scanId")]
+    scan_id: u64,
     phase: String,
     found: usize,
     done: usize,
@@ -7391,6 +7403,8 @@ struct LibraryScanProgress {
 
 #[derive(serde::Serialize)]
 struct LibraryScanResult {
+    #[serde(rename = "scanId")]
+    scan_id: u64,
     rows: Vec<TrackRow>,
     persistence_error: Option<String>,
 }
@@ -7411,6 +7425,7 @@ fn refresh_library(
     if dirs.music_dir_needed {
         tag_service::publish(Path::new(&dirs.data_dir), Default::default());
         return Ok(LibraryScanResult {
+            scan_id: library().scan().id,
             rows: Vec::new(),
             persistence_error: None,
         });
@@ -7421,16 +7436,8 @@ fn refresh_library(
     let result = scan_library_under_index_lock(&music_dir, &cache_dir, &data_dir, |progress| {
         let _ = app.emit("library-scan", progress);
     })?;
-    if kick_analysis {
-        // Leave the first scan cold. Playback analyzes on demand until a rescan.
-        match STARTUP_RESET
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            Some(reset) => reset?,
-            None => analyze_these(&app, result.pending_analysis, &cache_dir, &data_dir),
-        }
+    if kick_analysis && library().start_analysis()? {
+        analyze_these(&app, result.pending_analysis, &cache_dir, &data_dir);
     }
     Ok(result.reply)
 }
@@ -7441,16 +7448,19 @@ fn scan_library_under_index_lock(
     data_dir: &Path,
     mut progress: impl FnMut(LibraryScanProgress),
 ) -> Result<ScannedLibrary, String> {
+    let scan = library().scan();
     let baseline_done = store::load_settings(data_dir).arrivals_baseline_done;
 
     progress(LibraryScanProgress {
+        scan_id: scan.id,
         phase: "walking".into(),
         found: 0,
         done: 0,
     });
 
-    let (paths, complete) = scan_tracks(music_dir)?;
+    let listing = funkot_player_core::library_core::scan_tracks(&runtime().media, music_dir)?;
     let mut errors = Vec::new();
+    let _saving = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let overrides = store::try_load_overrides(data_dir).unwrap_or_else(|e| {
         errors.push(e.to_string());
         store::Overrides::new()
@@ -7459,101 +7469,79 @@ fn scan_library_under_index_lock(
         errors.push(e.to_string());
         store::Labels::new()
     });
+    drop(_saving);
     let history = store::load_history(data_dir);
     let loaded_index = store::load_hash_index(data_dir);
     let provenance = loaded_index.provenance;
-    let next_added_order = store::next_added_order(&loaded_index.index);
     let mut hash_index = loaded_index.index;
     let original_index =
         (provenance == store::HashIndexProvenance::Loaded).then(|| hash_index.clone());
     let scan_now = store::utc_rfc3339_now();
-    let original_keys: std::collections::BTreeSet<String> = hash_index.keys().cloned().collect();
-    let found = paths.len();
+    let found = listing.files.len();
 
     progress(LibraryScanProgress {
+        scan_id: scan.id,
         phase: "hashing".into(),
         found,
         done: 0,
     });
 
     let mut rows: Vec<TrackRow> = Vec::with_capacity(found);
-    let mut seen_paths = std::collections::BTreeSet::new();
     let mut last_progress = Instant::now();
-    for path in &paths {
-        let path_key = path.to_string_lossy().into_owned();
-        seen_paths.insert(path_key.clone());
-        let prior_hash = hash_index.get(&path_key).map(|entry| entry.hash.clone());
-        let (hash, tags) = match store::resolve_library_file(path, &mut hash_index) {
-            Ok(resolved) => {
-                let tags = CachedTags {
-                    title: resolved.title,
-                    artist: resolved.artist,
-                };
-                if hash_index.get(&path_key).is_some_and(|e| e.tags_cached) {
-                    TAG_CACHE
-                        .lock()
-                        .unwrap()
-                        .insert(path.to_path_buf(), tags.clone());
-                }
-                if prior_hash
-                    .as_ref()
-                    .is_some_and(|prior| prior != &resolved.hash)
-                {
-                    if let Some(entry) = hash_index.get_mut(&path_key) {
-                        entry.added_order = next_added_order;
-                    }
-                }
-                (Some(resolved.hash), Some(tags))
-            }
-            Err(_) => (None, None),
-        };
-        rows.push(track_row(
-            path,
-            cache_dir,
-            &overrides,
-            &labels,
-            &history,
-            hash.as_deref(),
-            tags,
-        ));
-        if rows.len() == found || last_progress.elapsed() >= Duration::from_millis(100) {
-            progress(LibraryScanProgress {
-                phase: "hashing".into(),
-                found,
-                done: rows.len(),
-            });
-            last_progress = Instant::now();
-        }
-    }
-
-    if complete {
-        hash_index.retain(|path, _| seen_paths.contains(path));
-    }
-
     let kind = store::arrivals_kind(baseline_done, provenance);
-    match kind {
-        store::ArrivalsKind::Normal => {
-            store::stamp_new_paths(&mut hash_index, &original_keys, &scan_now);
-        }
-        store::ArrivalsKind::Baseline | store::ArrivalsKind::Recovery => {
-            if matches!(kind, store::ArrivalsKind::Recovery) {
-                log::warn!(
-                    "arrivals recovery baseline (provenance={provenance:?}); \
-                     not stamping new paths"
-                );
+    let indexed = funkot_player_core::library_core::arrivals::index_listing(
+        &mut hash_index,
+        &listing,
+        kind,
+        &scan_now,
+        |path, hash_index| {
+            let (hash, tags) = match store::resolve_library_file(path, hash_index) {
+                Ok(resolved) => {
+                    let tags = CachedTags {
+                        title: resolved.title,
+                        artist: resolved.artist,
+                    };
+                    if hash_index
+                        .get(path.to_string_lossy().as_ref())
+                        .is_some_and(|e| e.tags_cached)
+                    {
+                        TAG_CACHE
+                            .lock()
+                            .unwrap()
+                            .insert(path.to_path_buf(), tags.clone());
+                    }
+                    (Some(resolved.hash), Some(tags))
+                }
+                Err(_) => (None, None),
+            };
+            rows.push(track_row(
+                path,
+                cache_dir,
+                &overrides,
+                &labels,
+                &history,
+                hash.as_deref(),
+                tags,
+            ));
+            if rows.len() == found || last_progress.elapsed() >= Duration::from_millis(100) {
+                progress(LibraryScanProgress {
+                    scan_id: scan.id,
+                    phase: "hashing".into(),
+                    found,
+                    done: rows.len(),
+                });
+                last_progress = Instant::now();
             }
-            store::apply_baseline_markers(&mut hash_index, &seen_paths);
-        }
+            hash.is_some()
+        },
+    );
+    let paths = listing.files;
+    if !indexed.complete {
+        errors.push("cannot read all library folders or tracks".to_owned());
     }
-
-    let arrivals_complete = complete && rows.iter().all(|row| row.content_hash.is_some());
-    let plan = store::arrivals_commit_plan(kind, arrivals_complete);
-    let ordering_ready = !plan.save_index
-        || next_added_order
-            .and_then(|order| store::stamp_missing_added_order(&mut hash_index, order))
-            .is_some();
+    let plan = indexed.commit;
     let mut index_saved = false;
-    let commit_result = if ordering_ready {
+    let commit_result = if indexed.ordering_ready {
         commit_arrivals_after_scan(
             data_dir,
             &hash_index,
@@ -7599,6 +7587,36 @@ fn scan_library_under_index_lock(
         });
         tag_service::publish(data_dir, committed);
     }
+    // Editors may have committed while the scanner was hashing. Rebuild only
+    // affected rows under the same lock as the durable edit and revision bump.
+    {
+        let _saving = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut latest = None;
+        for (row, path) in rows.iter_mut().zip(&paths) {
+            let Some(hash) = row.content_hash.as_deref() else {
+                continue;
+            };
+            if !library().accepts(&scan, hash) {
+                let (overrides, labels) = latest.get_or_insert_with(|| {
+                    (
+                        store::load_overrides(data_dir),
+                        store::load_labels(data_dir),
+                    )
+                });
+                let mut fresh = track_row(
+                    path,
+                    cache_dir,
+                    overrides,
+                    labels,
+                    &history,
+                    Some(hash),
+                    None,
+                );
+                fresh.added_order = row.added_order;
+                *row = fresh;
+            }
+        }
+    }
     errors.extend(commit_result.err());
     let persistence_error = (!errors.is_empty()).then(|| errors.join("; "));
     if let Some(error) = &persistence_error {
@@ -7612,6 +7630,7 @@ fn scan_library_under_index_lock(
         .collect();
     Ok(ScannedLibrary {
         reply: LibraryScanResult {
+            scan_id: scan.id,
             rows,
             persistence_error,
         },
@@ -7974,44 +7993,26 @@ fn set_bars_impl(
     let hash = funkot_core::cache::content_hash(track)
         .map_err(|e| format!("cannot hash {}: {e}", track.display()))?;
 
-    let mut overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
-    if mark_manual {
-        let entry = overrides.entry(hash.clone()).or_default();
-        if let Some(n) = intro_bars {
-            entry.intro_bars = Some(n);
-        }
-        if let Some(n) = outro_structure_bars {
-            entry.outro_structure_bars = Some(n);
-        }
-    } else if let Some(entry) = overrides.get_mut(&hash) {
-        if intro_bars.is_some() {
-            entry.intro_bars = None;
-        }
-        if outro_structure_bars.is_some() {
-            entry.outro_structure_bars = None;
-        }
-        if entry.intro_bars.is_none()
-            && entry.outro_structure_bars.is_none()
-            && entry.funkot.is_none()
-        {
-            overrides.remove(&hash);
-        }
-    }
-    store::save_overrides_then(data_dir, &overrides, || {
-        runtime()
-            .media
-            .edit_bars(
-                cache_dir,
-                &hash,
-                intro_bars,
-                outro_structure_bars,
-                mark_manual,
-            )
-            .map(|_| ())
-            .map_err(|e| std::io::Error::other(format!("cannot edit cached bars: {e}")))
-    })
-    .map_err(|e| format!("cannot persist manual bars: {e}"))?;
-
+    let overrides = library().set_bars(
+        data_dir,
+        &hash,
+        intro_bars,
+        outro_structure_bars,
+        mark_manual,
+        || {
+            runtime()
+                .media
+                .edit_bars(
+                    cache_dir,
+                    &hash,
+                    intro_bars,
+                    outro_structure_bars,
+                    mark_manual,
+                )
+                .map(|_| ())
+                .map_err(|e| std::io::Error::other(format!("cannot edit cached bars: {e}")))
+        },
+    )?;
     let labels = store::load_labels(data_dir);
     let history = store::load_history(data_dir);
     Ok(track_row(
@@ -8040,13 +8041,6 @@ fn set_label(
     set_label_impl(&cache_dir, &data_dir, Path::new(&path), verdict)
 }
 
-fn load_label_edit(data_dir: &Path) -> Result<(store::Labels, store::Overrides), String> {
-    let labels =
-        store::try_load_labels(data_dir).map_err(|e| format!("cannot persist labels: {e}"))?;
-    let overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
-    Ok((labels, overrides))
-}
-
 fn set_label_impl(
     cache_dir: &std::path::Path,
     data_dir: &std::path::Path,
@@ -8056,41 +8050,7 @@ fn set_label_impl(
     let hash = store_cache::content_hash(data_dir, track)
         .map_err(|e| format!("cannot hash {}: {e}", track.display()))?;
 
-    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
-    match verdict {
-        Some(v) => {
-            labels.insert(
-                hash.clone(),
-                store::TrackLabel {
-                    verdict: v,
-                    labeled_at_ms: now_ms(),
-                },
-            );
-        }
-        None => {
-            labels.remove(&hash);
-        }
-    }
-
-    match verdict {
-        Some(v) => {
-            overrides.entry(hash.clone()).or_default().funkot = Some(v);
-        }
-        None => {
-            if let Some(entry) = overrides.get_mut(&hash) {
-                entry.funkot = None;
-                if entry.intro_bars.is_none()
-                    && entry.outro_structure_bars.is_none()
-                    && entry.funkot.is_none()
-                {
-                    overrides.remove(&hash);
-                }
-            }
-        }
-    }
-    store::save_labels_and_overrides(data_dir, &labels, &overrides)
-        .map_err(|e| format!("cannot persist labels: {e}"))?;
-
+    let (labels, overrides) = library().label(data_dir, &hash, verdict, now_ms())?;
     let history = store::load_history(data_dir);
     Ok(track_row(
         track,
@@ -8103,18 +8063,36 @@ fn set_label_impl(
     ))
 }
 
+#[derive(serde::Serialize)]
+struct LabelBatch {
+    count: usize,
+    revision: u64,
+    labels: HashMap<String, Option<bool>>,
+}
 #[tauri::command]
-fn set_folder_label(app: tauri::AppHandle, dir: String, verdict: bool) -> Result<usize, String> {
+fn set_folder_label(
+    app: tauri::AppHandle,
+    dir: String,
+    verdict: bool,
+) -> Result<LabelBatch, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
     let _saving = SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (count, undo) = set_folder_label_impl(&data_dir, Path::new(&dir), verdict)?;
+    let labels = undo
+        .iter()
+        .map(|e| (e.hash.clone(), Some(verdict)))
+        .collect();
     *LAST_FOLDER_LABEL_UNDO
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(undo);
-    Ok(count)
+        .unwrap_or_else(|e| e.into_inner()) = Some(undo);
+    Ok(LabelBatch {
+        count,
+        revision: library().latest_revision(),
+        labels,
+    })
 }
 
 fn set_folder_label_impl(
@@ -8122,43 +8100,20 @@ fn set_folder_label_impl(
     dir: &std::path::Path,
     verdict: bool,
 ) -> Result<(usize, Vec<FolderLabelUndo>), String> {
-    let (paths, _complete) = scan_tracks(dir)?;
-    let mut index = store::load_hash_index(data_dir).index;
-    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
-    let labeled_at_ms = now_ms();
-    let mut count = 0usize;
-    let mut undo: Vec<FolderLabelUndo> = Vec::new();
-    let mut snapshotted = std::collections::HashSet::new();
-
-    for path in &paths {
-        let Ok(hash) = store::resolve_content_hash(path, &mut index) else {
-            continue;
-        };
-        if snapshotted.insert(hash.clone()) {
-            undo.push(FolderLabelUndo {
-                hash: hash.clone(),
-                label: labels.get(&hash).cloned(),
-                funkot: overrides.get(&hash).and_then(|o| o.funkot),
-            });
-        }
-        labels.insert(
-            hash.clone(),
-            store::TrackLabel {
-                verdict,
-                labeled_at_ms,
-            },
-        );
-        overrides.entry(hash).or_default().funkot = Some(verdict);
-        count += 1;
+    let (paths, complete) = scan_tracks(dir)?;
+    if !complete {
+        return Err("cannot read all tracks in folder".into());
     }
-
-    store::save_labels_and_overrides(data_dir, &labels, &overrides)
-        .map_err(|e| format!("cannot persist labels: {e}"))?;
-    Ok((count, undo))
+    let mut index = store::load_hash_index(data_dir).index;
+    let hashes = paths
+        .iter()
+        .map(|path| store::resolve_content_hash(path, &mut index).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    library().folder_label(data_dir, hashes, verdict, now_ms())
 }
 
 #[tauri::command]
-fn undo_last_folder_label(app: tauri::AppHandle) -> Result<usize, String> {
+fn undo_last_folder_label(app: tauri::AppHandle) -> Result<LabelBatch, String> {
     let dirs = resolve_dirs(&app)?;
     let data_dir = PathBuf::from(&dirs.data_dir);
 
@@ -8176,42 +8131,22 @@ fn undo_last_folder_label(app: tauri::AppHandle) -> Result<usize, String> {
     *LAST_FOLDER_LABEL_UNDO
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-    Ok(restored)
+    let labels = entries
+        .into_iter()
+        .map(|e| (e.hash, e.label.map(|l| l.verdict)))
+        .collect();
+    Ok(LabelBatch {
+        count: restored,
+        revision: library().latest_revision(),
+        labels,
+    })
 }
 
 fn undo_folder_label_impl(
     data_dir: &std::path::Path,
     entries: &[FolderLabelUndo],
 ) -> Result<usize, String> {
-    let (mut labels, mut overrides) = load_label_edit(data_dir)?;
-
-    for entry in entries {
-        match &entry.label {
-            Some(label) => {
-                labels.insert(entry.hash.clone(), label.clone());
-            }
-            None => {
-                labels.remove(&entry.hash);
-            }
-        }
-        match entry.funkot {
-            Some(v) => {
-                overrides.entry(entry.hash.clone()).or_default().funkot = Some(v);
-            }
-            None => {
-                if let Some(o) = overrides.get_mut(&entry.hash) {
-                    o.funkot = None;
-                    if o.intro_bars.is_none() && o.outro_structure_bars.is_none() {
-                        overrides.remove(&entry.hash);
-                    }
-                }
-            }
-        }
-    }
-
-    store::save_labels_and_overrides(data_dir, &labels, &overrides)
-        .map_err(|e| format!("cannot persist labels: {e}"))?;
-    Ok(entries.len())
+    library().undo_folder_label(data_dir, entries)
 }
 
 #[tauri::command]
@@ -8261,14 +8196,7 @@ fn clear_labels(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn clear_labels_impl(data_dir: &std::path::Path) -> Result<(), String> {
-    let mut overrides = store::try_load_overrides(data_dir).map_err(|e| e.to_string())?;
-    for entry in overrides.values_mut() {
-        entry.funkot = None;
-    }
-    overrides.retain(|_, entry| entry.intro_bars.is_some() || entry.outro_structure_bars.is_some());
-    store::save_labels_and_overrides(data_dir, &store::Labels::new(), &overrides)
-        .map_err(|e| format!("cannot persist labels: {e}"))?;
-    Ok(())
+    library().clear_labels(data_dir)
 }
 
 #[tauri::command]
@@ -8673,26 +8601,8 @@ fn lower_analysis_priority() {
     }
 }
 
-/// One file in the hands of an analysis worker. A manual Next is not sent
-/// while any claim exists.
-struct AnalysisClaim;
-
-impl Drop for AnalysisClaim {
-    fn drop(&mut self) {
-        control()
-            .library_analysis_busy
-            .fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// `None` while a manual Next owns the CPU.
-fn claim_analysis() -> Option<AnalysisClaim> {
-    // Claim first, look second: a press looks in the opposite order.
-    control()
-        .library_analysis_busy
-        .fetch_add(1, Ordering::SeqCst);
-    let claim = AnalysisClaim;
-    (!manual_next_waiting()).then_some(claim)
+fn claim_analysis() -> Option<AnalysisClaim<'static>> {
+    AnalysisClaim::acquire(&control().library_analysis_busy, manual_next_waiting)
 }
 
 /// Decode a file for the analysis, starting over whenever playback needed the
@@ -8700,7 +8610,7 @@ fn claim_analysis() -> Option<AnalysisClaim> {
 fn decode_for_analysis(
     path: &Path,
 ) -> (
-    AnalysisClaim,
+    AnalysisClaim<'static>,
     funkot_core::Result<funkot_core::decode::AudioBuffer>,
 ) {
     loop {
@@ -8757,7 +8667,7 @@ fn analyzed_row(path: &Path, cache_dir: &Path, data_dir: &Path, hash: Option<&st
     let _saving = SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    track_row(
+    let mut row = track_row(
         path,
         cache_dir,
         &store::load_overrides(data_dir),
@@ -8765,111 +8675,33 @@ fn analyzed_row(path: &Path, cache_dir: &Path, data_dir: &Path, hash: Option<&st
         &store::load_history(data_dir),
         hash,
         None,
-    )
+    );
+    row.analysis_failed = !row.analyzed;
+    row
 }
 
-/// The files the library analysis still has to do, shared by its workers.
-///
-/// Only a rescan adds files. One that cannot be analyzed is therefore tried
-/// once per rescan, and the workers always run out of files.
-struct AnalysisQueue {
-    waiting: VecDeque<PathBuf>,
-    in_flight: Vec<PathBuf>,
-    workers: usize,
-    done: usize,
-    total: usize,
-    started: Option<Instant>,
-}
-
-impl AnalysisQueue {
-    const fn new() -> Self {
-        Self {
-            waiting: VecDeque::new(),
-            in_flight: Vec::new(),
-            workers: 0,
-            done: 0,
-            total: 0,
-            started: None,
-        }
-    }
-
-    /// Add files, also while workers run. Returns how many workers the caller
-    /// must start; they already count as running.
-    fn add(&mut self, paths: Vec<PathBuf>, worker_limit: usize) -> usize {
-        if self.workers == 0 {
-            self.done = 0;
-            self.total = 0;
-            self.started = Some(Instant::now());
-        }
-        let waiting: std::collections::HashSet<PathBuf> = self.waiting.iter().cloned().collect();
-        let before = self.waiting.len();
-        self.waiting
-            .extend(paths.into_iter().filter(|path| !waiting.contains(path)));
-        self.total += self.waiting.len() - before;
-        let new_workers = worker_limit
-            .min(self.waiting.len() + self.in_flight.len())
-            .saturating_sub(self.workers);
-        self.workers += new_workers;
-        new_workers
-    }
-
-    /// The next file, or `None` when the calling worker must end. A file that
-    /// was added again while a worker holds it is left to that worker, which
-    /// asks once more after finishing it.
-    fn take(&mut self) -> Option<PathBuf> {
-        let next = self
-            .waiting
-            .iter()
-            .position(|path| !self.in_flight.contains(path))
-            .and_then(|index| self.waiting.remove(index));
-        match &next {
-            Some(path) => self.in_flight.push(path.clone()),
-            None => self.workers -= 1,
-        }
-        next
-    }
-
-    fn finish(&mut self, path: &Path) {
-        self.in_flight.retain(|held| held != path);
-        self.done += 1;
-    }
-}
-
-/// Analyze files until the queue is empty. The last worker reports the end.
-/// Reports happen under the queue lock so that they arrive in order.
 fn run_analysis_worker(
     queue: &Mutex<AnalysisQueue>,
     analyze: impl Fn(&Path) -> TrackRow,
     progress: impl Fn(AnalysisProgress),
     finished: impl Fn(),
 ) {
-    let lock = || queue.lock().unwrap_or_else(|error| error.into_inner());
-    loop {
-        let path = {
-            let mut queue = lock();
-            let Some(path) = queue.take() else {
-                if queue.workers == 0 {
-                    log::info!(
-                        "analyzed {} track(s) in {:.1}s",
-                        queue.total,
-                        queue.started.map_or(0.0, |at| at.elapsed().as_secs_f64())
-                    );
-                    finished();
-                }
-                return;
-            };
-            path
-        };
-        let row = analyze(&path);
-        let mut queue = lock();
-        queue.finish(&path);
-        progress(AnalysisProgress {
-            done: queue.done,
-            total: queue.total,
-            name: file_name_str(&path),
-            row,
-        });
-    }
+    funkot_player_core::library_core::analysis::run_worker(
+        queue,
+        |path| {
+            let row = analyze(path);
+            (row.analysis_failed, row)
+        },
+        |done, total, path, row| {
+            progress(AnalysisProgress {
+                done,
+                total,
+                name: file_name_str(path),
+                row,
+            })
+        },
+        finished,
+    );
 }
 
 fn spawn_analysis_workers(

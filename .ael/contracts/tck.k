@@ -53,7 +53,7 @@ impl.Bind(ref.component("tck").operation("run_suite")) {
 
 ael.Operation(ref.component("tck"), "run_dst") {
     title = "Run seeded simulations"
-    statement = "Runs random command sequences from fixed or new seeds and fails when a playback rule breaks."
+    statement = "Runs random command sequences from fixed or new seeds and fails when a playback or library rule breaks."
     description = "A failure leaves its seed, commands and trace, and the same seed and steps reproduce it."
     errors = {
         rule_broken = "A rule broke at a step of a seed."
@@ -73,7 +73,7 @@ impl.Bind(ref.component("tck").operation("run_dst")) {
 
 ael.Operation(ref.component("tck"), "validate_traces") {
     title = "Validate traces against the models"
-    statement = "Replays recorded control traces on six TLA+ models and fails unless each model accepts them and keeps its rules."
+    statement = "Replays recorded control traces on seven TLA+ models and fails unless each model accepts them and keeps its rules."
     description = "A trace that lost an event, or that contains a command outside its model, is a failure and not a pass."
     errors = {
         rejected = "A model has no behaviour for a trace, or one of its rules broke during the replay."

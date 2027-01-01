@@ -86,7 +86,7 @@ classify() {
             # Trace validation replays traces on these models. Its TLC pin must match the script's.
             verification/transport_phase/*|verification/audition/*|verification/manual_next/*|\
             verification/audio_focus/*|verification/stream_sleep/*|verification/source_switch/*|\
-            verification/check_source_switch.py)
+            verification/library_list/*|verification/check_source_switch.py)
                 tck=true ;;
         esac
         # Same inputs as the former android-dependencies.yml pull_request paths.
@@ -140,6 +140,7 @@ classify() {
                 proof_tlc_audio_focus=true ;;
             verification/check_audio_focus.py|verification/test_audio_focus.py|verification/audio_focus/*)
                 proof_tlc_audio_focus=true ;;
+            verification/library_list/*) tck=true ;;
             verification/*)
                 enable_everything ;;
 
@@ -155,6 +156,10 @@ classify() {
                 proof_tlc_transport_phase=true
                 proof_tlc_audition=true
                 proof_tlc_audio_focus=true ;;
+            player-core/src/library_core/analysis.rs)
+                native=true
+                tck=true
+                proof_tlc_manual_next=true ;;
             player-core/src/transport_fade.rs)
                 native=true
                 tck=true

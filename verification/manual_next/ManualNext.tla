@@ -574,7 +574,7 @@ Claimed == IF Break = "one_flag" THEN 1 ELSE busy + 1
 
 AnalysisClaims(w) ==
     /\ apc[w] = "set"
-    /\ busy' = Claimed                 \* lib.rs:claim_analysis | control().library_analysis_busy.fetch_add(1, Ordering::SeqCst);
+    /\ busy' = Claimed                 \* analysis.rs:acquire | busy.fetch_add(1, Ordering::SeqCst);
     /\ SetsWorker(w, "lp")
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars, pauseVars>>
@@ -594,7 +594,7 @@ AnalysisLoadsInFlight(w) ==
 \* Release, wait_out_startup, then try again.
 AnalysisYields(w) ==
     /\ apc[w] = "back"
-    /\ busy' = Released                \* lib.rs:drop | control().library_analysis_busy.fetch_sub(1, Ordering::SeqCst);
+    /\ busy' = Released                \* analysis.rs:drop | self.0.fetch_sub(1, Ordering::SeqCst);
     /\ SetsWorker(w, "set")            \* lib.rs:decode_for_analysis | let Some(claim) = claim_analysis() else { continue; };
     /\ UNCHANGED <<engineVars, prepared, pending, inflight, expected, obsCur,
                    obsFin, lock, cb, cbDone, fz, saves, slotVars, historyVars, pauseVars>>

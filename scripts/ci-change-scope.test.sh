@@ -206,6 +206,12 @@ classified verification/check_audio_focus.py verification/audio_focus/AudioFocus
     .claude/skills/verify-audio-focus/SKILL.md .claude/skills/verify-android-app/SKILL.md \
     | expect "$(flags tck=true proof_tlc_audio_focus=true)" 'audio focus model and skills'
 
+classified player-core/src/library_core/analysis.rs \
+    | expect "$(flags native=true tck=true proof_tlc_manual_next=true android_apk=true)" 'library analysis handshake'
+
+classified verification/library_list/LibraryListPortTrace.tla \
+    | expect "$(flags tck=true)" 'library trace model'
+
 classified verification/manual_next/ManualNextPortTrace.tla \
     | expect "$(flags tck=true proof_tlc_manual_next=true)" 'manual Next trace model'
 

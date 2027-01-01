@@ -492,6 +492,7 @@ export const ja: Messages = {
   detailFile: "ファイル",
   detailAnalysis: "解析",
   detailAnalyzed: (funkot) => (funkot ? "Funkot" : "Funkot ではない"),
+  detailAnalysisFailed: "解析に失敗しました",
   detailNotAnalyzed: "まだ解析していません",
   detailBars: (intro, outro) => `イントロ ${intro ?? "-"}小節・アウトロ ${outro ?? "-"}小節`,
   detailGone: "この曲はライブラリにありません。",

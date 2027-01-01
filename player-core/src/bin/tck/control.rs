@@ -35,6 +35,8 @@ use std::{
         mpsc, Mutex,
     },
 };
+#[path = "library.rs"]
+mod library;
 #[path = "virtual_ports.rs"]
 mod virtual_ports;
 use virtual_ports::{Clock, Device, Fake, Store, Stream};
@@ -128,6 +130,7 @@ impl Supervisor {
 const STATE: &str = "control.json";
 const RETRY: u64 = 1;
 struct Player<'a> {
+    library: library::Fixture<'a>,
     core: &'a ControlCore,
     main: Mutex<Fake>,
     audition: Option<Fake>,
@@ -566,6 +569,10 @@ impl Player<'_> {
                     Outcome::Discarded => "discarded",
                 })
             }
+            Command::Library { action } => {
+                self.library
+                    .step(action, &self.dir, &mut self.device, self.core)?
+            }
             Command::SwitchSource { source } => self.switch_source(source)?,
             Command::EngineEvent { event } => self.inject(event)?,
             Command::AudioPull { frames } => self.pull(frames.get())?,
@@ -624,6 +631,7 @@ impl Player<'_> {
             Command::AudioSleep {} | Command::AudioError { .. } | Command::MediaSession { .. } => {
                 "device"
             }
+            Command::Library { action } => library::actor(action),
             Command::SwitchSource { .. } => "store",
             _ => "control",
         };
@@ -639,6 +647,7 @@ impl Player<'_> {
         }
         let e = self.main.get_mut().unwrap();
         let mut snapshot = serde_json::to_value(state).unwrap();
+        snapshot["library"] = self.library.snapshot(&self.dir, self.core);
         snapshot["source"] = json!(self.source);
         snapshot["current_source"] = json!(e.source);
         snapshot["index"] = json!(e.index);
@@ -681,6 +690,7 @@ pub fn worker() -> io::Result<()> {
         .unwrap_or((0, 0, false));
     let core = ControlCore::new();
     let mut player = Player {
+        library: library::Fixture::open(&dir),
         core: &core,
         main: Mutex::new(Fake::default()),
         audition: None,

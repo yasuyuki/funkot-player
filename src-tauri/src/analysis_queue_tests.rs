@@ -115,7 +115,7 @@ fn a_file_is_never_in_two_hands_and_later_files_get_more_workers() {
     // "a" is held, so this worker ends and the holder takes it again.
     assert_eq!(queue.take(), None);
     assert_eq!(queue.workers, 3);
-    queue.finish(Path::new("a"));
+    queue.finish(Path::new("a"), false);
     assert_eq!(queue.take(), Some("a".into()));
 }
 

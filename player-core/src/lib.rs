@@ -3,6 +3,7 @@
 pub mod audio_power;
 pub mod control_core;
 pub mod engine_observation;
+pub mod library_core;
 pub mod output_guard;
 pub mod playback_diagnostics;
 pub mod playback_recovery;
@@ -111,6 +112,9 @@ pub mod wire {
     #[derive(Debug, Deserialize, Serialize)]
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
     pub enum Command {
+        Library {
+            action: LibraryAction,
+        },
         Transport {
             action: crate::ports::driving::transport::Action,
             origin: crate::ports::driving::transport::Origin,
@@ -140,6 +144,23 @@ pub mod wire {
         },
         Observe {},
         CrashRestart {},
+    }
+    #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum LibraryAction {
+        ScanBegin,
+        ScanPublish,
+        ScanEmpty,
+        ScanPartial,
+        Label,
+        FolderLabel,
+        UndoLabel,
+        Bars,
+        ResetAnalysis,
+        Startup,
+        AnalysisClaim,
+        AnalysisFail,
+        AnalysisDone,
     }
     #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
     #[serde(rename_all = "snake_case")]

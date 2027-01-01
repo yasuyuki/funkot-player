@@ -9,6 +9,10 @@ import json
 from control import HARMLESS_ERRORS
 
 FAULTS = {
+    "stale_row": "a delayed scan reverts the saved edits",
+    "false_baseline": "an unreadable folder establishes the baseline",
+    "purge_manual": "reset also deletes manual corrections",
+    "retry_loop": "failure requeues a song before a rescan",
     # Fault: the rule it breaks
     "stall_hidden": "a stall keeps the phase playing",
     "pause_hides_loss": "pausing replaces a lost output by paused",
@@ -63,6 +67,7 @@ class FakePlayer:
         self.stream = None  # None, "running" or "asleep"
         self.audition = None
         self.index = self.frames = self.polls = 0
+        self.analysis_busy = 0
         self.current_source = self.next_source = self.source
         self.item = self.in_progress = None
         self.started = self.finished = self.prepared = False
@@ -196,7 +201,7 @@ class FakePlayer:
         return "sent" if self._dispatch() else "waiting"
 
     def _dispatch(self):
-        ready = self.prepared and self.changing_to is None
+        ready = self.prepared and self.changing_to is None and (self.paused or not self.analysis_busy)
         if not self.pending or not ready or (self.paused and not self.faded):
             return False
         self.pending = False

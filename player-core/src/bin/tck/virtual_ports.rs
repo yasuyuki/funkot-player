@@ -59,6 +59,8 @@ impl Execution for Clock {
 pub struct Device {
     pub open_failed: bool,
     pub unreadable: bool,
+    pub empty: bool,
+    pub partial: bool,
     pub blocked: bool,
     pub stalled: bool,
     pub overflow: bool,
@@ -92,8 +94,12 @@ impl MediaFiles for Device {
     fn list(&self, p: &Path) -> io::Result<Listing> {
         self.is_file(p)?;
         Ok(Listing {
-            complete: true,
-            files: vec![p.join("fixture")],
+            complete: !self.partial,
+            files: if self.empty || self.partial {
+                vec![]
+            } else {
+                vec![p.join("fixture")]
+            },
         })
     }
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {

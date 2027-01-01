@@ -20,11 +20,11 @@ import dst
 from conformance import CASES, control_driver
 from control import (
     CRASH, OBSERVE, SLEEP, TRACE, advance, audio_error, engine_event, fault, focus, pull,
-    switch_source, transport,
+    library, switch_source, transport,
 )
 from json_schema import ValidationError, parse
 from runner import load_ledger
-from sut import Checkout, ConformanceFailure, IsolationFailure, SetupError, isolated_sut, split_command
+from sut import WIRE, Checkout, ConformanceFailure, IsolationFailure, SetupError, isolated_sut, split_command
 from tlc import Tlc, default_jar, setup
 
 HERE = Path(__file__).resolve().parent
@@ -57,7 +57,33 @@ _FOCUS = {
 }
 NEUTRAL = {"observe", "fault"}
 
+def library_steps(*actions):
+    return tuple(map(library, actions))
+
+
 MODELS = {
+    "LibraryListPort": Model(
+        "library_list", frozenset({
+            "scan_begin", "scan_empty", "scan_partial", "scan_publish", "label", "bars",
+            "folder_label", "undo_label", "analysis_claim", "analysis_fail", "analysis_done",
+            "reset_analysis", "startup",
+        }),
+        scenarios={
+            "baseline": (fault("media_files"), library("scan_begin"), fault("media_files", False),
+                         *library_steps("scan_partial", "scan_empty", "scan_begin", "scan_publish")),
+            "edits": library_steps("scan_begin", "label", "scan_publish", "scan_begin",
+                                   "folder_label", "scan_publish", "scan_begin", "bars",
+                                   "scan_publish", "scan_begin", "undo_label", "scan_publish"),
+            "overlap": library_steps("scan_begin", "scan_begin", "scan_publish", "scan_publish"),
+            "retry": library_steps("scan_begin", "analysis_claim", "analysis_fail",
+                                   "analysis_claim", "scan_begin", "analysis_claim", "analysis_done"),
+            "reset": library_steps("bars", "label", "reset_analysis", "startup", "scan_begin",
+                                   "analysis_claim", "scan_begin", "analysis_claim", "analysis_done"),
+        },
+        breaks=("stale_row", "false_baseline", "old_scan"),
+        faults=(("stale_row", "edits"), ("false_baseline", "baseline"),
+                ("retry_loop", "retry"), ("purge_manual", "reset")),
+    ),
     "TransportPhase": Model(
         "transport_phase", frozenset(_MAIN | {"audio_sleep", "audio_error", "ended"}),
         constants=(("MaxPresses", 1000), ("MaxLosses", 0)),
@@ -234,6 +260,17 @@ def convert(model, events):
         operation = _operation(command)
         if operation not in MODELS[model].vocabulary | NEUTRAL:
             raise Unusable(f"{model} does not describe {operation}, event {number}")
+        if model == "LibraryListPort":
+            if operation == "fault" and command.get("port") != "media_files":
+                raise Unusable("LibraryList only models MediaFiles faults")
+            try:
+                WIRE.validate(command, "control_command")
+                WIRE.validate(snapshot.get("library"), "library_snapshot")
+            except ValidationError as error:
+                raise Unusable(f"invalid library step: {error}") from error
+            records.append({"op": operation, "outcome": event["ev"], "actor": event["actor"],
+                            "enabled": command.get("enabled", False), "lib": snapshot["library"]})
+            continue
         main = [snapshot["main_frames"], snapshot["main_polls"], snapshot["index"]]
         records.append({
             "op": operation, "outcome": event["ev"],

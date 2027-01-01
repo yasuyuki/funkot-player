@@ -465,3 +465,42 @@ fn process_cut_during_baseline_commit_recovers_a_complete_snapshot_and_retries()
         assert!(store::load_settings(&fixture.data).arrivals_baseline_done);
     }
 }
+
+#[test]
+fn scan_revalidates_rows_when_an_edit_commits_after_hashing() {
+    let fixture = Fixture::new();
+    let _index = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let track = fixture.music.join("synthetic.wav");
+    let mut saved = None;
+    let reply = scan_library_under_index_lock(&fixture.music, &fixture.cache, &fixture.data, |p| {
+        if p.phase == "hashing" && p.done == 1 {
+            let _saving = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            saved = Some(
+                set_label_impl(&fixture.cache, &fixture.data, &track, Some(false))
+                    .unwrap()
+                    .revision,
+            );
+        }
+    })
+    .unwrap()
+    .reply;
+    assert_eq!(reply.rows[0].label, Some(false));
+    assert_eq!(Some(reply.rows[0].revision), saved);
+}
+
+#[test]
+fn empty_folder_establishes_a_baseline_before_the_first_arrival() {
+    let fixture = Fixture::new();
+    let track = fixture.music.join("synthetic.wav");
+    let outside = fixture.root.join("outside.wav");
+    fs::rename(&track, &outside).unwrap();
+    let empty = fixture.scan();
+    assert!(empty.rows.is_empty() && empty.persistence_error.is_none());
+    assert!(store::load_settings(&fixture.data).arrivals_baseline_done);
+    fs::rename(&outside, &track).unwrap();
+    let next = fixture.scan();
+    assert!(next.scan_id > empty.scan_id);
+    let index = store::load_hash_index(&fixture.data).index;
+    let entry = &index[&track.to_string_lossy().into_owned()];
+    assert!(entry.first_seen.is_some() && entry.added_order.is_some());
+}

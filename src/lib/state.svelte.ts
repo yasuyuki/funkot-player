@@ -74,7 +74,7 @@ import {
   nextLibraryRefreshOwed,
   type RefreshAttempt,
 } from "./arrivals";
-import { applyAnalysisProgressBatch, keepShownLabel, preserveLibraryAddedOrder } from "./library-sort";
+import { applyAnalysisProgressBatch, keepShownLabel, preserveLibraryAddedOrder, superseded } from "./library-sort";
 import { observationSchedule } from "./observation-policy";
 import { TrackTagsClient } from "./track-tags-client";
 import { canSkipNext } from "./transportMode";
@@ -193,7 +193,7 @@ class PlayerStore {
 
     try {
       await listen<LibraryScanProgress>("library-scan", (event) => {
-        this.libraryScan = event.payload;
+        if (event.payload.scanId === undefined || event.payload.scanId > this.#lastScanId) this.libraryScan = event.payload;
       });
       await listen<AnalysisProgress>("analysis-progress", (event) => {
         this.#pendingAnalysis.push(event.payload);
@@ -401,13 +401,21 @@ class PlayerStore {
     }
   }
 
-  #applyLibraryScan(rows: TrackRow[]): void {
-    this.library = new Map(
-      rows.map((row) => [
-        row.path,
-        this.#labelEdits.has(row.path) ? keepShownLabel(this.library.get(row.path), row) : row,
-      ]),
-    );
+  #lastScanId = 0;
+
+  #applyLibraryScan(rows: TrackRow[], scanId: number): void {
+    if (scanId < this.#lastScanId) return;
+    this.#lastScanId = scanId;
+    const next = new Map<string, TrackRow>();
+    for (const row of rows) {
+      const shown = this.library.get(row.path);
+      if (shown && superseded(shown, row)) {
+        next.set(row.path, shown);
+      } else {
+        next.set(row.path, this.#labelEdits.has(row.path) ? keepShownLabel(shown, row) : row);
+      }
+    }
+    this.library = next;
   }
 
   async #reloadLibraryQuiet(refreshFlaggedBars = false): Promise<void> {
@@ -420,9 +428,9 @@ class PlayerStore {
     this.libraryScan = { phase: "walking", found: 0, done: 0 };
     let applied = false;
     try {
-      const { rows, persistence_error } = await refreshLibrary(false);
+      const { rows, persistence_error, scanId } = await refreshLibrary(false);
       if (gen !== this.#refreshGen) return;
-      this.#applyLibraryScan(rows);
+      this.#applyLibraryScan(rows, scanId);
       if (refreshFlaggedBars) {
         for (const row of rows) this.#applyFlaggedBarUpdate(row);
       }
@@ -460,6 +468,7 @@ class PlayerStore {
   #replaceLibraryRow(row: TrackRow): void {
     const next = new Map(this.library);
     const previous = next.get(row.path);
+    if (superseded(previous, row)) return;
     next.set(row.path, preserveLibraryAddedOrder(previous, row));
     this.library = next;
   }
@@ -789,9 +798,10 @@ class PlayerStore {
     }
     this.library = next;
     try {
-      const count = await setFolderLabelCmd(dir, verdict);
+      const batch = await setFolderLabelCmd(dir, verdict);
+      this.#applyLabelBatch(batch, prevRows);
       this.#folderLabelUndoRows = prevRows;
-      return count;
+      return batch.count;
     } catch (e) {
       this.#folderLabelUndoRows = null;
       const error = String(e);
@@ -805,8 +815,7 @@ class PlayerStore {
     const rows = this.#folderLabelUndoRows;
     if (!rows) return false;
     try {
-      await undoLastFolderLabelCmd();
-      this.#restoreLibraryRows(rows);
+      this.#applyLabelBatch(await undoLastFolderLabelCmd(), rows);
       this.#folderLabelUndoRows = null;
       return true;
     } catch (e) {
@@ -815,11 +824,26 @@ class PlayerStore {
     }
   }
 
-  #restoreLibraryRows(rows: TrackRow[]): void {
+  #applyLabelBatch(batch: Awaited<ReturnType<typeof setFolderLabelCmd>>, before: TrackRow[]): void {
     const next = new Map(this.library);
-    for (const row of rows) {
-      next.set(row.path, row);
-      this.#labelEdits.delete(row.path);
+    const original = new Map(before.map(row => [row.path, row]));
+    for (const row of next.values()) {
+      if (!row.content_hash || (row.revision ?? 0) > batch.revision) continue;
+      const label = batch.labels[row.content_hash];
+      const old = original.get(row.path);
+      if (label === undefined) {
+        if (old?.content_hash === row.content_hash) {
+          next.set(row.path, { ...row, label: old.label, is_funkot: old.is_funkot });
+        }
+        continue;
+      }
+      // Undo changes labels only. Keep corrections saved after the batch.
+      next.set(row.path, {
+        ...row,
+        revision: batch.revision,
+        label,
+        is_funkot: label ?? old?.is_funkot ?? row.is_funkot,
+      });
     }
     this.library = next;
   }
@@ -1092,7 +1116,7 @@ class PlayerStore {
     const owedEpoch = this.#libraryRefreshOwedEpoch;
     const gen = ++this.#refreshGen;
     try {
-      const { rows, persistence_error } = await refreshLibrary();
+      const { rows, persistence_error, scanId } = await refreshLibrary();
       if (gen !== this.#refreshGen) {
         attempt = "stale";
         this.#libraryRefreshOwed = nextLibraryRefreshOwed(
@@ -1104,7 +1128,7 @@ class PlayerStore {
         );
         return { ok: false, error: "stale" };
       }
-      this.#applyLibraryScan(rows);
+      this.#applyLibraryScan(rows, scanId);
       if (persistence_error !== null) this.lastError = persistence_error;
       await this.reloadTrackTags();
       attempt = persistence_error === null ? "success" : "error";

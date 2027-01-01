@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from fake_player import FakePlayer
+from fake_library import FakeLibrary
 
 HANDSHAKE_FAULTS = {
     "wrong_wire_version": {"wire_version": 2},
@@ -141,6 +142,7 @@ def main():
         sys.exit("fake crash report")
     seq = 0
     player = FakePlayer(workdir, fault)
+    library = FakeLibrary(fault)
     for line in sys.stdin:
         request = json.loads(line)
         if fault == "never_answers":
@@ -161,11 +163,18 @@ def main():
         if request["op"] == "control":
             seq += 1
             command = request["command"]
-            outcome, error = player.execute(command)
-            snapshot = player.snapshot()
+            actor = ACTORS.get(command["kind"], "control")
+            if command["kind"] == "library":
+                action = command["action"]
+                actor = "analysis" if action.startswith("analysis_") else (
+                    "control" if action.startswith("scan_") else "store")
+                outcome, error = library.execute(action, player)
+            else:
+                outcome, error = player.execute(command)
+            snapshot = {**player.snapshot(), "library": library.view}
             dropped = player.dropped + (fault == "dropped_trace")
             trace = {"v": 1, "seq": 1 if fault == "repeat_seq" else seq,
-                     "run_id": request["run_id"], "actor": ACTORS.get(command["kind"], "control"),
+                     "run_id": request["run_id"], "actor": actor,
                      "ev": outcome, "op": command.get("action", command["kind"]),
                      "data": {"command": command, "snapshot": snapshot, "dropped": dropped,
                               "error": error}}

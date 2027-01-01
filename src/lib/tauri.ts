@@ -68,6 +68,8 @@ export interface PlayerState {
 }
 
 export interface TrackRow {
+  revision?: number;
+  analysis_failed?: boolean;
   path: string;
   content_hash: string | null;
   title: string;
@@ -203,6 +205,7 @@ export function skipNext(): Promise<void> {
 }
 
 export interface LibraryScanResult {
+  scanId: number;
   rows: TrackRow[];
   persistence_error: string | null;
 }
@@ -269,6 +272,7 @@ export interface AnalysisProgress {
 }
 
 export interface LibraryScanProgress {
+  scanId?: number;
   phase: "walking" | "hashing";
   found: number;
   done: number;
@@ -383,12 +387,18 @@ export function setLabel(path: string, verdict: boolean | null): Promise<TrackRo
   return ipc.invoke<TrackRow>("set_label", { path, verdict });
 }
 
-export function setFolderLabel(dir: string, verdict: boolean): Promise<number> {
-  return ipc.invoke<number>("set_folder_label", { dir, verdict });
+export interface LabelBatch {
+  count: number;
+  revision: number;
+  labels: Record<string, boolean | null>;
 }
 
-export function undoLastFolderLabel(): Promise<number> {
-  return ipc.invoke<number>("undo_last_folder_label");
+export function setFolderLabel(dir: string, verdict: boolean): Promise<LabelBatch> {
+  return ipc.invoke<LabelBatch>("set_folder_label", { dir, verdict });
+}
+
+export function undoLastFolderLabel(): Promise<LabelBatch> {
+  return ipc.invoke<LabelBatch>("undo_last_folder_label");
 }
 
 export function labelStats(): Promise<LabelStats> {

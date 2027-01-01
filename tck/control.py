@@ -8,6 +8,10 @@ TRACE = Schema.load("trace-envelope")
 HARMLESS_ERRORS = ("xrun", "device_changed", "realtime_denied")
 
 
+def library(action):
+    return {"kind": "library", "action": action}
+
+
 def transport(action, origin="app"):
     return {"kind": "transport", "action": action, "origin": origin}
 

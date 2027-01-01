@@ -494,6 +494,7 @@ export const id: Messages = {
   detailFile: "File",
   detailAnalysis: "Analisis",
   detailAnalyzed: (funkot) => (funkot ? "Funkot" : "Bukan Funkot"),
+  detailAnalysisFailed: "Analisis gagal",
   detailNotAnalyzed: "Belum dianalisis",
   detailBars: (intro, outro) => `Intro ${intro ?? "-"} bar · outro ${outro ?? "-"} bar`,
   detailGone: "Lagu ini sudah tidak ada di pustaka.",
