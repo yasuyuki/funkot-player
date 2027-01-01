@@ -226,3 +226,50 @@ impl.Bind(ref.requirement("FP-ORCH-015")) {
         impl.file("verification/library_list/LibraryListPortTrace.tla", purpose = "Checks attempts, claims and observed failures against the port model.")
     ]
 }
+
+impl.Bind(ref.requirement("FP-ORCH-016")) {
+    verified_by = [
+        impl.symbol("test_history_heard", file = "tck/conformance.py")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks that an audition does not record a play.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-016")) {
+    verified_by = [
+        impl.symbol("test_history_saturation", file = "tck/conformance.py")
+        impl.symbol("record_play_saturates_and_replaces_the_timestamp")
+        impl.symbol("one_sided_history_failure_keeps_the_log_and_reports_both")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-017")) {
+    verified_by = [
+        impl.symbol("test_history_remove_duplicate", file = "tck/conformance.py")
+        impl.symbol("test_history_clear_arrivals", file = "tck/conformance.py")
+        impl.symbol("clear_play_counts_folds_played_keeps_unplayed_stamp_and_keeps_play_log")
+        impl.symbol("a_failed_index_save_keeps_the_counts")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks that a clear leaves the other store as it was.")
+        impl.symbol("remove_play_log_entry_rejects_duplicate_timestamp_for_different_tracks_without_rewrite")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-018")) {
+    verified_by = [
+        impl.symbol("test_history_truncated_append", file = "tck/conformance.py")
+        impl.symbol("test_history_compact_unreadable", file = "tck/conformance.py")
+        impl.symbol("play_log_rewrites_keep_unreadable_lines")
+        impl.symbol("append_play_log_after_a_truncated_line_keeps_the_new_entry")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-019")) {
+    verified_by = [
+        impl.symbol("test_history_partial_save", file = "tck/conformance.py")
+        impl.symbol("test_history_contend", file = "tck/conformance.py")
+        impl.symbol("record_heard_advances_revision_when_only_the_log_saves")
+        impl.symbol("a_held_lock_refuses_the_write_and_keeps_originals")
+        impl.symbol("a_held_lock_refuses_every_change")
+        impl.symbol("a_play_of_another_process_cannot_slip_into_a_clear")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks revision and contention after each simulated command.")
+    ]
+}

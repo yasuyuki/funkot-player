@@ -16,6 +16,10 @@
 | FP-DATA-008 | 排他 |
 | FP-DATA-009 | 意見の送信 |
 | FP-DATA-010 | 解析のやり直し |
+| FP-DATA-016 | 再生回数 |
+| FP-DATA-017 | 履歴の独立した消去 |
+| FP-DATA-018 | 再生ログの保持 |
+| FP-DATA-019 | 履歴の片側保存 |
 
 ### 保存ファイルの区分
 
@@ -23,7 +27,7 @@
 |---|---|
 | 再生成できない本人のデータ。移行と保全の対象 | `playback-state.json`、`track-tags.json`、`library.json`、`labels.json`、`flags.json`、`dismissed.json` と、それぞれの直前の世代 |
 | 手動の情報を含むキャッシュ。全体を消さない | `funkot-cache`、`hash-index.json` |
-| ローカル状態。移行の対象外 | `history.json`、`play-log.jsonl`、`window.json` |
+| ローカル状態。移行の対象外 | `history.json`、`play-log.jsonl`、`window.json`。履歴は読めない原本を空で置き換えず、追記と置換を区別する |
 | 生成物。移行の対象外 | 意見の送信の ZIP にある `meta.json` |
 
 `playback-state.json` の形式は [`playback-state.schema.json`](schemas/playback-state.schema.json) にある。

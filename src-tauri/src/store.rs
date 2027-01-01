@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -23,12 +23,21 @@ use std::path::PathBuf;
 #[cfg(test)]
 use crate::queue::QueueItem;
 use crate::queue::QueueOrigin;
+#[cfg(test)]
+pub use funkot_player_core::history_core::PlayRecord;
+use funkot_player_core::history_core::{
+    self, clear_log, compare_tracks, log_newest_first, parse_play_log, remove_entry, TrackOrder,
+};
+#[cfg(test)]
+use funkot_player_core::history_core::{compact_log, record_play, HISTORY_FILE, PLAY_LOG_FILE};
+pub use funkot_player_core::history_core::{History, PlayLogEntry, PLAY_LOG_MAX_ENTRIES};
+#[cfg(test)]
+use funkot_player_core::ports::driven::history::with_lock;
+use funkot_player_core::ports::driven::history::{readable, FileHistoryStore, HistoryStore};
 pub use funkot_player_core::store::*;
-const HISTORY_FILE: &str = "history.json";
 #[cfg(desktop)]
 const WINDOW_FILE: &str = "window.json";
 const HASH_INDEX_FILE: &str = "hash-index.json";
-const PLAY_LOG_FILE: &str = "play-log.jsonl";
 
 pub fn utc_rfc3339_from_unix_secs(secs: u64) -> String {
     const SECONDS_PER_DAY: u64 = 86_400;
@@ -233,25 +242,7 @@ pub fn extract_new_arrivals(
 }
 
 pub fn fold_played_arrivals(index: &mut HashIndex, history: &History) -> bool {
-    let mut changed = false;
-    for entry in index.values_mut() {
-        if entry.first_seen.is_some() && history.contains_key(&entry.hash) {
-            entry.first_seen = None;
-            changed = true;
-        }
-    }
-    changed
-}
-
-pub fn fold_played_arrival_for_hash(index: &mut HashIndex, hash: &str) -> bool {
-    let mut changed = false;
-    for entry in index.values_mut() {
-        if entry.first_seen.is_some() && entry.hash == hash {
-            entry.first_seen = None;
-            changed = true;
-        }
-    }
-    changed
+    history_core::fold_played_arrivals(index, history)
 }
 
 fn file_mtime_ms_and_len(path: &Path) -> Option<(u64, u64)> {
@@ -444,147 +435,58 @@ pub fn save_flags(dir: &Path, flags: &Flags) -> io::Result<()> {
     save_map_then(dir, FLAGS_FILE, flags, || Ok(()))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PlayRecord {
-    pub count: u32,
-    pub last_played_ms: u64,
-}
-
-pub type History = BTreeMap<String, PlayRecord>;
-
 pub fn try_load_history(dir: &Path) -> io::Result<History> {
-    read_map(dir, HISTORY_FILE).map(|(map, _)| map)
+    readable(FileHistoryStore.read_history(dir))
 }
 
 pub fn load_history(dir: &Path) -> History {
     browse(try_load_history(dir))
 }
 
+#[cfg(test)]
 pub fn save_history(dir: &Path, history: &History) -> io::Result<()> {
-    save_map_then(dir, HISTORY_FILE, history, || Ok(()))
+    with_lock(&FileHistoryStore, dir, || {
+        FileHistoryStore.replace_history(dir, history).into_result()
+    })
 }
 
-pub fn record_play(history: &mut History, hash: &str, now_ms: u64) {
-    let entry = history.entry(hash.to_string()).or_insert(PlayRecord {
-        count: 0,
-        last_played_ms: 0,
-    });
-    entry.count = entry.count.saturating_add(1);
-    entry.last_played_ms = now_ms;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PlayLogEntry {
-    pub at_ms: u64,
-    pub hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<QueueOrigin>,
-}
-
-pub const PLAY_LOG_MAX_ENTRIES: usize = 5_000;
-
-pub const PLAY_LOG_COMPACT_BYTES: u64 = 1_000_000;
-
+#[cfg(test)]
 pub fn append_play_log(dir: &Path, entry: &PlayLogEntry) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(dir.join(PLAY_LOG_FILE))?;
-    let mut line = Vec::new();
-    // An interrupted append leaves a line without its newline. End it here, or
-    // this entry would become part of the broken line.
-    if file.seek(SeekFrom::End(0))? > 0 {
-        file.seek(SeekFrom::End(-1))?;
-        let mut last = [0];
-        file.read_exact(&mut last)?;
-        if last != *b"\n" {
-            line.push(b'\n');
-        }
-    }
-    serde_json::to_writer(&mut line, entry)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    line.push(b'\n');
-    file.write_all(&line)
-}
-
-fn read_play_log(dir: &Path) -> io::Result<Vec<u8>> {
-    match fs::read(dir.join(PLAY_LOG_FILE)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        result => result,
-    }
+    with_lock(&FileHistoryStore, dir, || {
+        FileHistoryStore.append_log(dir, entry).into_result()
+    })
 }
 
 pub fn try_load_play_log(dir: &Path) -> io::Result<Vec<PlayLogEntry>> {
-    read_play_log(dir).map(|bytes| parse_play_log(&bytes))
+    readable(FileHistoryStore.read_log(dir)).map(|bytes| parse_play_log(&bytes))
 }
 
-pub fn parse_play_log(bytes: &[u8]) -> Vec<PlayLogEntry> {
-    let mut out = Vec::new();
-    for (n, line) in bytes.split(|b| *b == b'\n').enumerate() {
-        if line.iter().all(|b| b.is_ascii_whitespace()) {
-            continue;
-        }
-        match serde_json::from_slice::<PlayLogEntry>(line) {
-            Ok(entry) => out.push(entry),
-            Err(e) => log::warn!("{PLAY_LOG_FILE} line {}: {e}", n + 1),
-        }
-    }
-    out
-}
-
-pub fn play_log_needs_compaction(dir: &Path, max_bytes: u64) -> bool {
-    fs::metadata(dir.join(PLAY_LOG_FILE))
-        .map(|m| m.len() > max_bytes)
-        .unwrap_or(false)
-}
-
-/// Drops everything older than the newest `keep` entries. Lines are copied as
-/// they are, so unreadable lines among the kept entries survive.
-pub fn compact_play_log(dir: &Path, keep: usize) -> io::Result<()> {
-    let bytes = read_play_log(dir)?;
-    let mut start = bytes.len();
-    let mut kept = 0;
-    for line in bytes.split_inclusive(|b| *b == b'\n').rev() {
-        if kept == keep {
-            break;
-        }
-        start -= line.len();
-        if serde_json::from_slice::<PlayLogEntry>(line).is_ok() {
-            kept += 1;
-        }
-    }
-    if start == 0 {
-        return Ok(());
-    }
-    write_atomic(&dir.join(PLAY_LOG_FILE), &bytes[start..])
+#[cfg(test)]
+fn compact_play_log(dir: &Path, keep: usize) -> io::Result<()> {
+    compact_log(&FileHistoryStore, dir, keep)
 }
 
 pub fn clear_play_log(dir: &Path) -> io::Result<()> {
-    match fs::remove_file(dir.join(PLAY_LOG_FILE)) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
+    clear_log(&FileHistoryStore, dir)
+}
+
+/// Clears every count, or only the count of `hash`. Returns whether the history was saved.
+pub fn clear_play_counts(
+    dir: &Path,
+    hash: Option<&str>,
+    save_index: impl FnOnce(&Path, &HashIndex) -> io::Result<()>,
+) -> io::Result<bool> {
+    history_core::clear_counts(
+        &FileHistoryStore,
+        dir,
+        hash,
+        || load_hash_index(dir).index,
+        |index| save_index(dir, index),
+    )
 }
 
 pub fn remove_play_log_entry(dir: &Path, at_ms: u64) -> io::Result<bool> {
-    let bytes = read_play_log(dir)?;
-    let (matching, remaining): (Vec<&[u8]>, Vec<&[u8]>) =
-        bytes.split_inclusive(|b| *b == b'\n').partition(|line| {
-            serde_json::from_slice::<PlayLogEntry>(line).is_ok_and(|entry| entry.at_ms == at_ms)
-        });
-    if matching.is_empty() {
-        return Ok(false);
-    }
-    if matching.len() > 1 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("multiple {PLAY_LOG_FILE} entries have at_ms {at_ms}"),
-        ));
-    }
-    write_atomic(&dir.join(PLAY_LOG_FILE), &remaining.concat())?;
-    Ok(true)
+    remove_entry(&FileHistoryStore, dir, at_ms)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -654,6 +556,14 @@ fn names_by_hash(index: &HashIndex) -> BTreeMap<String, HashName> {
     out
 }
 
+fn track_order(row: &PlayedTrackRow) -> TrackOrder<'_> {
+    TrackOrder {
+        last_played_ms: row.last_played_ms,
+        title: &row.title,
+        hash: &row.track_hash,
+    }
+}
+
 pub fn build_play_history(
     log: &[PlayLogEntry],
     history: &History,
@@ -663,10 +573,8 @@ pub fn build_play_history(
     let names = names_by_hash(index);
     let log_total = log.len() as u32;
 
-    let rows = log
-        .iter()
-        .rev()
-        .take(limit)
+    let rows = log_newest_first(log, limit)
+        .into_iter()
         .map(|entry| {
             let name = names.get(&entry.hash);
             PlayLogRow {
@@ -696,12 +604,7 @@ pub fn build_play_history(
             }
         })
         .collect();
-    tracks.sort_by(|a, b| {
-        b.last_played_ms
-            .cmp(&a.last_played_ms)
-            .then_with(|| a.title.cmp(&b.title))
-            .then_with(|| a.track_hash.cmp(&b.track_hash))
-    });
+    tracks.sort_by(|a, b| compare_tracks(track_order(a), track_order(b)));
 
     PlayHistory {
         log: rows,
@@ -943,6 +846,7 @@ pub fn aggregate_flags(
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+    use std::io::Write;
 
     fn qi(path: &str) -> QueueItem {
         QueueItem::manual(PathBuf::from(path))
@@ -2035,15 +1939,6 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             format!("broken\n{three}broken\n")
         );
-    }
-
-    #[test]
-    fn compaction_triggers_only_past_the_size() {
-        let dir = TempDir::new("play-log-trigger");
-        assert!(!play_log_needs_compaction(&dir.0, 10));
-        append_play_log(&dir.0, &play(1, "a", None)).unwrap();
-        assert!(play_log_needs_compaction(&dir.0, 10));
-        assert!(!play_log_needs_compaction(&dir.0, 1_000_000));
     }
 
     #[test]
@@ -3595,21 +3490,6 @@ mod tests {
         );
         assert!(index["/c"].first_seen.is_none());
         assert!(!fold_played_arrivals(&mut index, &history));
-    }
-
-    #[test]
-    fn fold_played_arrival_for_hash_clears_only_matching_hash() {
-        let mut index = HashIndex::new();
-        index.insert("/a".into(), entry("ha", Some("2026-01-01T00:00:00Z")));
-        index.insert("/b".into(), entry("hb", Some("2026-01-02T00:00:00Z")));
-
-        assert!(fold_played_arrival_for_hash(&mut index, "ha"));
-        assert!(index["/a"].first_seen.is_none());
-        assert_eq!(
-            index["/b"].first_seen.as_deref(),
-            Some("2026-01-02T00:00:00Z")
-        );
-        assert!(!fold_played_arrival_for_hash(&mut index, "ha"));
     }
 
     #[test]

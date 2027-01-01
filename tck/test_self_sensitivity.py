@@ -58,6 +58,19 @@ CONTROL_FAULTS = {
     "control.dormant_error": ("dormant_error_waits",),
     "control.overflow_state": ("overflow_stale",),
 }
+HISTORY_FAULTS = {
+    "history.heard": ("heard_on_audition", "heard_names_previous_item"),
+    "history.saturation": ("saturation_overflows",),
+    "history.remove_duplicate": ("duplicate_remove_rewrites",),
+    "history.clear_arrivals": ("arrivals_resurrect", "clear_log_clears_counts",
+                               "clear_counts_clears_log"),
+    "history.truncated_append": ("truncated_append_corrupts",),
+    "history.compact_unreadable": ("compact_drops_unreadable",),
+    "history.partial_save": ("revision_stuck_on_partial",),
+    "history.contend": ("busy_destroys_original", "unlocked_clear_log", "unlocked_clear_counts",
+                        "unlocked_clear_track", "unlocked_remove", "unlocked_compact",
+                        "unlocked_heard"),
+}
 
 
 def command_line(*arguments):
@@ -134,16 +147,21 @@ class SelfSensitivityTest(unittest.TestCase):
         # The body makes its own handshake, as the tests of a required capability do.
         cases = tuple(Case(f"optional.{name}", "FP-UI-001", control_driver, capability=name)
                       for name in OPTIONAL_CAPABILITIES)
+        from fake_sut import CAPABILITIES
         for behavior, outcome in (("none", "SKIP"), ("declares_optional", "PASS")):
             with self.subTest(behavior=behavior), \
                     mock.patch.object(runner, "CASES", (*runner.CASES, *cases)):
                 status, output = self.run_fake(behavior)
                 self.assertEqual(status, 0, output)
+                skipped = 0
                 for case in cases:
-                    self.assertIn(f"{outcome} {case.test_id} [FP-UI-001]", output)
+                    declared = behavior == "declares_optional" or case.capability in CAPABILITIES
+                    expected = "PASS" if declared else "SKIP"
+                    self.assertIn(f"{expected} {case.test_id} [FP-UI-001]", output)
                     reason = f"the SUT does not declare {case.capability}"
-                    self.assertEqual(reason in output, outcome == "SKIP", output)
-                self.assertEqual(output.count("SKIP "), len(cases) * (outcome == "SKIP"), output)
+                    self.assertEqual(reason in output, expected == "SKIP", output)
+                    skipped += expected == "SKIP"
+                self.assertEqual(output.count("SKIP "), skipped, output)
 
     def test_capability_gate_hides_no_failure(self):
         def fail(sut):
@@ -200,7 +218,19 @@ class SelfSensitivityTest(unittest.TestCase):
         tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("control.")}
         self.assertEqual(tests - {"control.trace"}, CONTROL_FAULTS.keys())
         used = {fault for faults in CONTROL_FAULTS.values() for fault in faults}
-        self.assertEqual(FAULTS.keys(), used)
+        history = {fault for faults in HISTORY_FAULTS.values() for fault in faults}
+        self.assertEqual(FAULTS.keys(), used | history)
+
+    def test_broken_history_fails(self):
+        for test_id, faults in HISTORY_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_history_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("history.")}
+        self.assertEqual(tests, HISTORY_FAULTS.keys())
 
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
@@ -230,6 +260,9 @@ class SelfSensitivityTest(unittest.TestCase):
             ("playback", 37): ("open_failure_hidden",),
             ("audition", 4): ("resume_keeps_pause", "main_not_frozen"),
             ("stream_sleep", 113): ("sleep_shown",),
+            ("history", 3): ("clear_counts_clears_log",),
+            ("history", 7): ("revision_stuck_on_partial", "heard_on_audition",
+                             "clear_log_clears_counts", "busy_destroys_original"),
         }
         self.assertLessEqual(found.keys(), set(dst.fixed_seeds()))
         for (profile, seed), faults in found.items():

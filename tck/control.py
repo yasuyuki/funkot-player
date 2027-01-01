@@ -12,6 +12,10 @@ def library(action):
     return {"kind": "library", "action": action}
 
 
+def history(action, **fields):
+    return {"kind": "history", "action": action, **fields}
+
+
 def transport(action, origin="app"):
     return {"kind": "transport", "action": action, "origin": origin}
 

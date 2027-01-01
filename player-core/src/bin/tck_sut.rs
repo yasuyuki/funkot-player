@@ -112,7 +112,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         wire_version: WIRE_VERSION,
                         spec_edition: SPEC_EDITION,
                         sut_name: env!("CARGO_BIN_NAME"),
-                        capabilities: &["handshake", "audio", "persistence", "control"],
+                        capabilities: &["handshake", "audio", "persistence", "control", "history"],
                     },
                 )?;
             }
@@ -196,6 +196,11 @@ fn main() -> io::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--control-worker") {
         return control::worker();
     }
+    if std::env::args().nth(1).as_deref() == Some("--hold-history-lock") {
+        let dir = std::env::args().nth(2).ok_or(io::ErrorKind::NotFound)?;
+        control::hold_history_lock(dir.into());
+        return Ok(());
+    }
     if let Some(scenario) = std::env::args()
         .nth(1)
         .filter(|arg| arg == "--crash-at")
@@ -246,7 +251,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","history"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

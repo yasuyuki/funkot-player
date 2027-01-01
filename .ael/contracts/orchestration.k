@@ -93,3 +93,10 @@ ext.PermanentRequirement("FP-ORCH-015") {
     title = "Analysis outcome"
     statement = "Every song ends up analyzed or visibly failed, and each new scan retries a failed song once."
 }
+
+ext.PermanentRequirement("FP-ORCH-016") {
+    title = "Heard plays"
+    statement = "A play is recorded only when Control Core reports that the main playback heard a track."
+    description = """An audition never records a play. A duplicate end records nothing. Elapsed time and completion ratio are not used.
+A transition keeps the correction that names the track that became audible."""
+}

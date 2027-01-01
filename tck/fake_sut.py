@@ -14,12 +14,13 @@ from pathlib import Path
 
 from fake_player import FakePlayer
 from fake_library import FakeLibrary
+from fake_history import FakeHistory
 
-CAPABILITIES = ["handshake", "audio", "persistence", "control"]
+CAPABILITIES = ["handshake", "audio", "persistence", "control", "history"]
 OPTIONAL_CAPABILITIES = ["tags", "history", "now_playing", "feedback", "import", "labeling"]
 HANDSHAKE_FAULTS = {
     # Not a fault: the optional capabilities are declared, but no op serves them.
-    "declares_optional": {"capabilities": CAPABILITIES + OPTIONAL_CAPABILITIES},
+    "declares_optional": {"capabilities": list(dict.fromkeys(CAPABILITIES + OPTIONAL_CAPABILITIES))},
     "wrong_wire_version": {"wire_version": 2},
     "boolean_wire_version": {"wire_version": True},
     "wrong_edition": {"spec_edition": "2.0.0"},
@@ -147,6 +148,7 @@ def main():
     seq = 0
     player = FakePlayer(workdir, fault)
     library = FakeLibrary(fault)
+    history = FakeHistory(fault)
     for line in sys.stdin:
         request = json.loads(line)
         if fault == "never_answers":
@@ -168,14 +170,25 @@ def main():
             seq += 1
             command = request["command"]
             actor = ACTORS.get(command["kind"], "control")
+            before_plays = player.plays
+            before_item = player.item
+            auditioning = player.audition is not None
             if command["kind"] == "library":
                 action = command["action"]
                 actor = "analysis" if action.startswith("analysis_") else (
                     "control" if action.startswith("scan_") else "store")
                 outcome, error = library.execute(action, player)
+            elif command["kind"] == "history":
+                actor = "store"
+                outcome, error = history.execute(command, player)
             else:
                 outcome, error = player.execute(command)
-            snapshot = {**player.snapshot(), "library": library.view}
+            if player.plays > before_plays:
+                history.heard(player.item if not auditioning else before_item, auditioning, player.now_ms)
+                player.now_ms += 1
+            elif auditioning and command.get("kind") == "audio_pull":
+                history.heard(player.snapshot()["now"], True, player.now_ms)
+            snapshot = {**player.snapshot(), "library": library.view, "history": history.snapshot()}
             dropped = player.dropped + (fault == "dropped_trace")
             trace = {"v": 1, "seq": 1 if fault == "repeat_seq" else seq,
                      "run_id": request["run_id"], "actor": actor,

@@ -11,7 +11,7 @@ from typing import Callable, Optional
 
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
-    focus, library, pull, switch_source, transport,
+    focus, history, library, pull, switch_source, transport,
 )
 from json_schema import ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
@@ -722,4 +722,165 @@ CASES = (
     Case("control.noisy_interruption", "FP-ORCH-010", test_removed_output_cancels_resume),
     Case("control.dormant_error", "FP-ORCH-012", test_dormant_error_recovers),
     Case("control.overflow_state", "FP-ORCH-003", test_event_overflow_keeps_state),
+)
+
+
+def _history(driver, action="observe", outcome=None, **fields):
+    if outcome is None:
+        outcome = "snapshot" if action == "observe" else "accepted"
+    view = driver.step(history(action, **fields), outcome).get("history")
+    if not view:
+        raise ConformanceFailure("history observation missing")
+    return view
+
+
+def _heard(view):
+    return [row["hash"] for row in view["log"]]
+
+
+def test_history_heard(sut):
+    d = control_driver(sut)
+    first = d.play()["now"]
+    view = _history(d)
+    if (_heard(view) != [first] or [row["hash"] for row in view["tracks"]] != [first]
+            or view["revision"] < 1):
+        raise ConformanceFailure(f"start did not record heard: {view}")
+    d.step(engine_event("transition"))
+    second = d.step(engine_event("transition_ended"))["now"]
+    after = _history(d)
+    if first == second or _heard(after) != [second, first]:
+        raise ConformanceFailure(f"transition did not record heard: {after}")
+    d.step(engine_event("transition_ended"), "rejected")
+    if _history(d)["log_total"] != 2:
+        raise ConformanceFailure("a duplicate end recorded another play")
+    before = _history(d)["log_total"]
+    d.step(transport("audition"))
+    d.step(pull(32))
+    if _history(d)["log_total"] != before:
+        raise ConformanceFailure("an audition recorded a play")
+
+
+def test_history_saturation(sut):
+    d = control_driver(sut)
+    d.play()
+    current = d.snapshot["now"]
+    _history(d, "saturate", hash=current)
+    d.step(advance(1))
+    d.step(transport("stop"))
+    d.play()
+    track = next(row for row in _history(d)["tracks"] if row["hash"] == current)
+    if track["count"] != 4294967295:
+        raise ConformanceFailure(f"count overflowed: {track}")
+
+
+def test_history_remove_duplicate(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":7,"hash":"a"}\n{"at_ms":7,"hash":"b"}\n')
+    before = _history(d)
+    reply = d.send(history("remove", at_ms=7))
+    if reply["outcome"] == "accepted":
+        raise ConformanceFailure("duplicate at_ms was removed")
+    after = _history(d)
+    if after["log_total"] != before["log_total"]:
+        raise ConformanceFailure("duplicate removal changed the log")
+
+
+def test_history_clear_arrivals(sut):
+    d = control_driver(sut)
+    current = d.play()["now"]
+    played = _history(d)
+    cleared = _history(d, "clear_log")
+    if cleared["log_total"] != 0 or cleared["tracks"] != played["tracks"]:
+        raise ConformanceFailure(f"clearing the log left entries or changed the counts: {cleared}")
+    d.step(transport("stop"))
+    d.play()
+    _history(d, "mark_arrival", hash=current)
+    _history(d, "clear_counts")
+    view = _history(d)
+    if view["tracks"] or view["arrivals"]:
+        raise ConformanceFailure(f"cleared counts resurrected arrivals: {view}")
+    if view["log_total"] < 1:
+        raise ConformanceFailure("clearing counts also cleared the log")
+
+
+def test_history_truncated_append(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":1,"hash":"a"}\n{"at_ms":2,"ha')
+    played = d.play()["now"]
+    view = _history(d)
+    if _heard(view) != [played, "a"] or view["log_total"] != 2 or view["partial"]:
+        raise ConformanceFailure(f"append after a truncated tail failed: {view}")
+
+
+def test_history_compact_unreadable(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='broken\n{"at_ms":1,"hash":"keep"}\n')
+    _history(d, "compact")
+    kept = _history(d)
+    raw = kept.get("originals", {}).get("log")
+    raw_text = bytes(raw).decode("utf-8", "replace") if isinstance(raw, list) else str(raw or "")
+    if kept["log_total"] != 1 or kept["log"][0]["hash"] != "keep" or "broken" not in raw_text:
+        raise ConformanceFailure(f"compact dropped an unreadable line: {kept}")
+    _history(d, "fault", port="log_read", enabled=True)
+    reply = d.send(history("compact"))
+    _history(d, "fault", port="log_read", enabled=False)
+    view = _history(d)
+    if reply["outcome"] == "accepted" or view["log_total"] != 1 or view["log"][0]["hash"] != "keep":
+        raise ConformanceFailure(f"compact after a read failure changed the log: {view}")
+
+
+def test_history_partial_save(sut):
+    d = control_driver(sut)
+    _history(d, "fault", port="history_save", enabled=True)
+    before = _history(d)["revision"]
+    phase = d.play()["phase"]
+    view = _history(d)
+    if phase != "playing" or view["log_total"] < 1 or view["revision"] <= before:
+        raise ConformanceFailure(f"partial save hid the successful log: {view}")
+    if not view.get("counts_error"):
+        raise ConformanceFailure("partial save did not report the failed counts")
+
+
+def _require_kept(before, after, change):
+    if any(after[name] != before[name] for name in ("originals", "revision", "log", "tracks")):
+        raise ConformanceFailure(f"{change} changed the history of another process: {after}")
+
+
+def test_history_contend(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":1,"hash":"orig"}\n')
+    _history(d, "seed_history", bytes='{"orig":{"count":1,"last_played_ms":1}}')
+    before = _history(d)
+    reply = d.send(history("contend"))
+    after = _history(d)
+    if reply["outcome"] == "accepted" or after["log"] != before["log"] or after["tracks"] != before["tracks"]:
+        raise ConformanceFailure(f"contention changed the originals: {after}")
+    _history(d, "fault", port="lock", enabled=True)
+    changes = (history("clear_log"), history("clear_counts"), history("clear_track", hash="orig"),
+               history("remove", at_ms=1), history("compact"))
+    for change in changes:
+        reply = d.send(change)
+        if reply["outcome"] == "accepted" or reply["error"] != "busy":
+            raise ConformanceFailure(f"{change} was not refused as busy: {reply['error']}")
+        _require_kept(before, reply["snapshot"]["history"], change)
+    d.play()
+    view = _history(d)
+    _require_kept(before, view, "a play")
+    if view["log_error"] != "busy" or view["counts_error"] != "busy":
+        raise ConformanceFailure(f"a refused play was not reported: {view}")
+    # The lock was the only reason: the same changes work once it is free.
+    _history(d, "fault", port="lock", enabled=False)
+    for change in changes[2:] + changes[:2]:
+        d.step(change)
+
+
+CASES = CASES + (
+    Case("history.heard", "FP-ORCH-016", test_history_heard, capability="history"),
+    Case("history.saturation", "FP-DATA-016", test_history_saturation, capability="history"),
+    Case("history.remove_duplicate", "FP-DATA-017", test_history_remove_duplicate, capability="history"),
+    Case("history.clear_arrivals", "FP-DATA-017", test_history_clear_arrivals, capability="history"),
+    Case("history.truncated_append", "FP-DATA-018", test_history_truncated_append, capability="history"),
+    Case("history.compact_unreadable", "FP-DATA-018", test_history_compact_unreadable, capability="history"),
+    Case("history.partial_save", "FP-DATA-019", test_history_partial_save, capability="history"),
+    Case("history.contend", "FP-DATA-019", test_history_contend, capability="history"),
 )

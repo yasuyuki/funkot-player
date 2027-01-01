@@ -45,6 +45,7 @@
         {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
         {"type":"object","description":"Library fixture A and B. Begin captures both rows, publish delivers the oldest reply. Label rejects A, folder_label accepts both, bars sets A to 32. Analysis steps hold and release one worker claim.","properties":{"kind":{"const":"library"},"action":{"enum":["scan_begin", "scan_publish", "scan_empty", "scan_partial", "label", "folder_label", "undo_label", "bars", "reset_analysis", "startup", "analysis_claim", "analysis_fail", "analysis_done"]}},"required":["kind","action"],"additionalProperties":false},
+        {"type":"object","description":"Play history. heard from ControlCore records a play. Clear, remove, compact and seed act on the isolated store. Fault injects one failed side. Contend holds the process lock.","properties":{"kind":{"const":"history"},"action":{"enum":["observe","clear_log","clear_counts","clear_track","remove","compact","fault","seed_log","seed_history","contend","saturate","mark_arrival"]},"hash":{"type":"string"},"at_ms":{"type":"integer","minimum":0},"port":{"enum":["log_append","history_save","log_read","history_read","lock"]},"enabled":{"type":"boolean"},"bytes":{"type":"string"}},"required":["kind","action"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"crash_restart"}},"required":["kind"],"additionalProperties":false}
       ]
     },
@@ -69,11 +70,32 @@
       "required":["scanId","published","revision","labels","bars","baseline","first_seen","added_order","busy","failed","analyzed","attempts","marker"],
       "additionalProperties":false
     },
+    "history_snapshot": {
+      "type":"object",
+      "description":"Play log newest first, counts by last play, and whether each store is readable. revision advances when either store changes.",
+      "properties":{
+        "revision":{"type":"integer","minimum":0},
+        "log_ok":{"type":"boolean"},
+        "counts_ok":{"type":"boolean"},
+        "partial":{"type":"boolean"},
+        "log_error":{"type":["string","null"]},
+        "counts_error":{"type":["string","null"]},
+        "log":{"type":"array"},
+        "log_total":{"type":"integer","minimum":0},
+        "tracks":{"type":"array"},
+        "arrivals":{"type":"array","items":{"type":"string"}},
+        "needs_compaction":{"type":"boolean"},
+        "originals":{"type":"object"}
+      },
+      "required":["revision","log_ok","counts_ok","partial","log","log_total","tracks","arrivals"],
+      "additionalProperties":false
+    },
     "control_snapshot": {
       "description": "One consistent observation after the step. now and in_progress name items by opaque id. index counts the items of the current start. main_frames and main_polls count the work of the main engine. audition_frames is null without an audition. pending is a manual Next that waits, in_flight one that was sent and has not taken effect. A SUT may add members.",
       "type": "object",
       "properties": {
         "library":{"$ref":"#/$defs/library_snapshot"},
+        "history":{"$ref":"#/$defs/history_snapshot"},
         "phase": {"enum": ["idle", "starting", "playing", "paused", "stalled", "failed", "disconnected"]},
         "intent": {"enum": ["ended", "playing", "user_paused", "interrupted_paused"]},
         "supply": {"enum": ["idle", "starting", "ready", "stalled", "failed", "paused"]},
