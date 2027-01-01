@@ -43,7 +43,7 @@
 | Wave 2 の機能: ラベリングモード（FP-ORCH-018） | 規範。TCK の capability は `labeling` |
 | Wave 2 の機能: Android の共有取り込み（FP-DATA-021 と 022） | 規範。TCK の capability は `import` |
 | Wave 2 の機能: UI 機能の契約（FP-UI-001 から 006） | 規範。密度下限は `spec/ui-density.json` |
-| 音声の広範な統計と診断 | 計画。同上 |
+| 音声の広範な統計と診断 | 規範外。診断と調査のハーネス専用で、Issue #53 と #44 で独立に管理する |
 
 ### 要件 ID の領域
 

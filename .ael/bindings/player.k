@@ -80,8 +80,9 @@ impl.Bind(ref.requirement("FP-DATA-004")) {
 impl.Bind(ref.requirement("FP-DATA-005")) {
     verified_by = [
         impl.symbol("test_corruption", file = "tck/conformance.py")
+        impl.file("src/components/PlaybackRecovery.svelte", purpose = "Displays blocked recovery reason, affected store and supported generations.")
+        impl.file("tests/ui/playback-recovery.spec.mjs", purpose = "Verifies blocked recovery UI displays affected store and supported generations.")
     ]
-    unverified = [impl.Gap {reason = "The app UI receives the recovery reason but does not yet display the affected file and supported generations from load_report."}]
 }
 
 impl.Bind(ref.requirement("FP-DATA-006")) {
@@ -273,8 +274,8 @@ impl.Bind(ref.requirement("FP-ORCH-018")) {
         impl.symbol("test_labeling_change", file = "tck/conformance.py")
         impl.symbol("labeling_mode_is_fixed_at_the_start")
         impl.symbol("labeling_mode_stays_off_where_it_is_not_available")
+        impl.symbol("player_state_shows_the_labeling_mode_of_the_created_engine", purpose = "Restores the saved setting, creates an engine as the app does, without an output device, and compares how much of a track it plays.")
     ]
-    unverified = [impl.Gap {reason = "No test starts the app and compares player_state with the engine that it created."}]
 }
 
 impl.Bind(ref.requirement("FP-DATA-016")) {

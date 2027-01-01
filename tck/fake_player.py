@@ -152,7 +152,8 @@ class FakePlayer:
             "pending": self.pending, "in_flight": self.in_flight, "save_failed": self.save_failed,
             "now_playing": project(
                 self.fault, self.item if self.audition is None else self.audition["item"],
-                self.in_progress and self.in_progress[1], self.phase(), self.audition is not None),
+                self.in_progress and self.in_progress[1], self.phase(),
+                self.audition is not None or self.audition_preparing),
             "labeling": self._labeling_view(),
         }
 

@@ -301,7 +301,9 @@ fn legacy_component_corruption_preserves_every_original() {
         assert_eq!(
             store.recovery_status(),
             PlaybackRecoveryStatus::Blocked {
-                reason: LoadState::Corrupt
+                reason: LoadState::Corrupt,
+                scope: corrupt_name,
+                supported: ("legacy", PLAYBACK_STATE_SCHEMA_VERSION),
             }
         );
         assert!(store.snapshot().is_err());

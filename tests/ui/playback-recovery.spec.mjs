@@ -68,6 +68,30 @@ test("legacy queue recovery requires an explicit choice and refreshes playback s
   await capture(page, testInfo, "resolved");
 });
 
+test("blocked playback recovery reports the affected file, supported generations, and preserved original", async ({ page }, testInfo) => {
+  await page.goto("/tests/ui/");
+  await expect(page.locator("section.library li.row")).toHaveCount(6);
+  await page.evaluate(async (status) => {
+    const { store } = await import("/src/lib/state.svelte.ts");
+    store.playbackRecovery = status;
+  }, {
+    kind: "blocked",
+    reason: "unsupported_schema",
+    scope: "playback-state.json",
+    supported: ["legacy", 1],
+  });
+
+  const recovery = page.getByRole("alert", { name: "Saved playback state cannot be read" });
+  await expect(recovery).toBeVisible();
+  await expect(recovery).toContainText("The saved file uses a format this player cannot read.");
+  await expect(recovery).toContainText("playback-state.json");
+  await expect(recovery).toContainText("legacy");
+  await expect(recovery).toContainText("1");
+  await expect(recovery).toContainText("The original file is preserved unchanged.");
+  await expect(page.getByRole("button", { name: "Start", exact: true })).toBeDisabled();
+  await capture(page, testInfo, "blocked-card");
+});
+
 test("transition audition waits for playback recovery", async ({ page }) => {
   await page.goto("/tests/ui/");
   await expect(page.locator("section.library li.row")).toHaveCount(6);

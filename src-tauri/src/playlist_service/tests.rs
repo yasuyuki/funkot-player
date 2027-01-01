@@ -6163,3 +6163,74 @@ fn supply_pop_preserves_unstarted_occurrence_across_restart() {
     );
     assert!(restored.catalog.current.is_none());
 }
+
+#[test]
+fn player_state_shows_the_labeling_mode_of_the_created_engine() {
+    use funkot_core::engine::Engine;
+    const RATE: u32 = 48_000;
+    if isolated_source_fixture(
+        "playlist_service::tests::player_state_shows_the_labeling_mode_of_the_created_engine",
+    ) {
+        return;
+    }
+    let labeling = || {
+        let state = crate::runtime().player_state(|_| None);
+        (state.active_labeling_mode, state.next_labeling_mode)
+    };
+    // Labeling repeats the first 20 seconds. A normal start also begins with a short preview, so
+    // only playing past that length tells the two apart.
+    let plays_only_the_head = |engine: &mut Engine| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut played = 0;
+        while played < 25 * RATE as usize {
+            let written = engine.render(&mut [0.; 2048]);
+            if engine.frames_until_transition().is_some() {
+                played += written;
+            } else {
+                assert!(std::time::Instant::now() < deadline, "no track started");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        engine.frames_until_transition().expect("a track plays") <= 20 * u64::from(RATE)
+    };
+    assert_eq!(labeling(), (None, false));
+    for mode in [true, false] {
+        let fixture = Fixture::new();
+        let settings = store::Settings {
+            labeling_mode: mode,
+            ..Default::default()
+        };
+        store::save_settings(fixture.data.path(), &settings).unwrap();
+        fixture
+            .service
+            .lock()
+            .unwrap()
+            .restore_saved_queue()
+            .unwrap();
+        assert_eq!(labeling().1, mode);
+
+        // The same steps as `start_impl` and `audio_thread`, without an output device.
+        let start = crate::control().start_labeling_mode();
+        let options =
+            crate::playback_options(start, RATE, fixture.cache.path().to_path_buf(), false);
+        // Labeling repeats a track only while another one follows.
+        let track = fixture.beat_wav("long.wav", 120);
+        let mut items = (0..).map(move |index| (index, track.clone(), None));
+        let source = EngineSource(
+            funkot_player_core::supply_queue::SupplyQueue::start(move || items.next()).unwrap(),
+        );
+        let mut engine = crate::create_playback_engine(start, options, Box::new(source)).unwrap();
+        assert_eq!(plays_only_the_head(&mut engine), mode);
+        assert_eq!(labeling(), (Some(mode), mode));
+
+        // A change waits for the next start, so the state still describes this engine.
+        crate::with_settings_rmw_then(
+            fixture.data.path(),
+            |settings| settings.labeling_mode = !mode,
+            crate::publish_labeling_setting,
+        )
+        .unwrap();
+        assert_eq!(labeling(), (Some(mode), !mode));
+        engine.stop();
+    }
+}

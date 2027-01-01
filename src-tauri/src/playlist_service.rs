@@ -1743,6 +1743,7 @@ fn command_with(
             crate::playback_state::PlaybackRecoveryStatus::Ready => {}
             crate::playback_state::PlaybackRecoveryStatus::Blocked {
                 reason: LoadState::Stale,
+                ..
             } => {
                 return Err(error("stale"));
             }

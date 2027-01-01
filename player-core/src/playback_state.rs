@@ -82,7 +82,21 @@ pub enum PlaybackRecoveryStatus {
     },
     Blocked {
         reason: LoadState,
+        /// The affected file.
+        scope: &'static str,
+        /// The supported generations: the unversioned files and this schema version.
+        supported: (&'static str, u32),
     },
+}
+
+impl From<PlaybackLoadReport> for PlaybackRecoveryStatus {
+    fn from(report: PlaybackLoadReport) -> Self {
+        Self::Blocked {
+            reason: report.reason,
+            scope: report.scope,
+            supported: report.supported,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -421,9 +435,7 @@ impl PlaybackStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if snapshot_bytes_changed(&self.dir, &state, self.persistence.as_ref()) {
-            return PlaybackRecoveryStatus::Blocked {
-                reason: LoadState::Stale,
-            };
+            return PlaybackLoadReport::from(LoadState::Stale).into();
         }
         match &*state {
             StoreState::Ready { .. } => PlaybackRecoveryStatus::Ready,
@@ -434,9 +446,7 @@ impl PlaybackStore {
                     catalog_normal_items: conflict.catalog_snapshot.queue.len(),
                 }
             }
-            StoreState::ReadOnly(report) => PlaybackRecoveryStatus::Blocked {
-                reason: report.reason.clone(),
-            },
+            StoreState::ReadOnly(report) => report.clone().into(),
         }
     }
 
