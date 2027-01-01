@@ -835,7 +835,11 @@ fn share_feedback(app: tauri::AppHandle, title: String) -> Result<ShareFeedbackR
     }
 }
 
-use funkot_player_core::import_core::{self, ImportDecision, ImportResult};
+#[cfg(any(test, target_os = "android"))]
+use funkot_player_core::import_core;
+#[cfg(test)]
+use funkot_player_core::import_core::ImportDecision;
+use funkot_player_core::import_core::ImportResult;
 #[cfg(any(test, target_os = "android"))]
 use funkot_player_core::ports::driven::media_files::FsMediaFiles;
 
