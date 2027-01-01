@@ -42,6 +42,23 @@ FAULTS = {
     "sleep_during_audition": "the output sleeps during an audition",
     "sleep_during_prepare": "the output sleeps while an audition is preparing",
     "resume_stays_asleep": "a failed stream resume leaves the output suspended",
+    "heard_on_audition": "an audition records a play",
+    "saturation_overflows": "a saturated count wraps to zero",
+    "duplicate_remove_rewrites": "a duplicate timestamp is deleted",
+    "arrivals_resurrect": "cleared counts restore new arrivals",
+    "truncated_append_corrupts": "an append joins a truncated tail, and the new play is lost",
+    "heard_names_previous_item": "a transition records the item that ended",
+    "clear_log_clears_counts": "clearing the log also clears the counts",
+    "clear_counts_clears_log": "clearing the counts also clears the log",
+    "unlocked_clear_log": "clearing the log ignores the process lock",
+    "unlocked_clear_counts": "clearing every count ignores the process lock",
+    "unlocked_clear_track": "clearing the count of a track ignores the process lock",
+    "unlocked_remove": "removing a log row ignores the process lock",
+    "unlocked_compact": "compaction ignores the process lock",
+    "unlocked_heard": "recording a play ignores the process lock",
+    "compact_drops_unreadable": "compaction rewrites unreadable lines",
+    "revision_stuck_on_partial": "a one-sided save leaves the revision unchanged",
+    "busy_destroys_original": "a busy writer still changes the originals",
 }
 REOPEN_COOLDOWN_MS = 2000
 STUCK_MS = 3000

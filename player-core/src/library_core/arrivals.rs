@@ -101,6 +101,17 @@ pub fn apply_baseline_markers<M>(index: &mut HashIndex<M>, scan_keys: &BTreeSet<
     }
 }
 
+pub fn fold_played_arrivals<M>(index: &mut HashIndex<M>, played: impl Fn(&str) -> bool) -> bool {
+    let mut changed = false;
+    for entry in index.values_mut() {
+        if entry.first_seen.is_some() && played(&entry.hash) {
+            entry.first_seen = None;
+            changed = true;
+        }
+    }
+    changed
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArrivalsCommitPlan {
     pub save_index: bool,

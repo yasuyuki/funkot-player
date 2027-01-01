@@ -65,3 +65,28 @@ ext.PermanentRequirement("FP-DATA-010") {
     title = "Analysis reset"
     statement = "Resetting the analysis removes automatic results only, and keeps manual corrections and the record of new arrivals."
 }
+
+ext.PermanentRequirement("FP-DATA-016") {
+    title = "Play counts"
+    statement = "Each heard play adds one to the count of that track, stops at the maximum, and replaces the last play time."
+    description = "history.json and play-log.jsonl are local state. They are not migrated. An unreadable store stays unchanged and refuses writes."
+}
+
+ext.PermanentRequirement("FP-DATA-017") {
+    title = "Independent history clears"
+    statement = "Clearing the play log, every count, or one track's count leaves the other history store as it was, and a cleared play does not become a new arrival again."
+    description = "Removing a log row whose time appears twice changes nothing. A clear saves the record of new arrivals before the counts, so a failed save keeps the counts. The log is shown newest first, at most 5,000 rows. Counts are shown by last play, then title, then hash."
+}
+
+ext.PermanentRequirement("FP-DATA-018") {
+    title = "Play log retention"
+    statement = "When the play log exceeds 1,000,000 bytes, the newest 5,000 readable rows are kept by copying the original bytes, including unreadable lines among them."
+    description = "A truncated last line is closed with a newline before the next append. An unreadable line is skipped with a warning in the app log. A failed read never rewrites the log."
+}
+
+ext.PermanentRequirement("FP-DATA-019") {
+    title = "Partial history save"
+    statement = "When only the log or only the counts can be saved, playback continues, the successful side is kept, the failure is written to the app log, and the history revision advances."
+    description = """Recording a play returns one result for each side. A failure appears only in the app log, not in the player state. When neither side is saved, the revision stays.
+One history lock covers each recorded play, clear, removal and compaction from the first read to the last write. A second process that cannot take it is refused as busy and leaves both originals unchanged. The audio callback never reads or writes these files."""
+}

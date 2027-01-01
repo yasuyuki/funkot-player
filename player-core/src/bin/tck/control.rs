@@ -35,10 +35,13 @@ use std::{
         mpsc, Mutex,
     },
 };
+#[path = "history.rs"]
+mod history;
 #[path = "library.rs"]
 mod library;
 #[path = "virtual_ports.rs"]
 mod virtual_ports;
+pub use history::hold_history_lock;
 use virtual_ports::{Clock, Device, Fake, Store, Stream};
 
 struct Worker {
@@ -130,6 +133,7 @@ impl Supervisor {
 const STATE: &str = "control.json";
 const RETRY: u64 = 1;
 struct Player<'a> {
+    history: history::Fixture,
     library: library::Fixture<'a>,
     core: &'a ControlCore,
     main: Mutex<Fake>,
@@ -380,13 +384,13 @@ impl Player<'_> {
         let mut overflow = Overflow::<_, 1>::default();
         overflow.record(&tx, &self.core.events_dropped, change, |_| Some(0));
         for change in rx.try_iter().chain(overflow.drain()) {
-            if self
-                .core
-                .apply_event(audition, change)
-                .is_some_and(|e| e.heard.is_some())
-            {
-                self.plays += 1;
-                self.persist();
+            if let Some(effect) = self.core.apply_event(audition, change) {
+                if let Some(path) = effect.heard {
+                    self.plays += 1;
+                    self.persist();
+                    self.clock.now = self.clock.now.saturating_add(1);
+                    self.history.record_heard(&self.dir, &self.clock, &path);
+                }
             }
         }
     }
@@ -607,6 +611,7 @@ impl Player<'_> {
                 self.library
                     .step(action, &self.dir, &mut self.device, self.core)?
             }
+            Command::History(command) => return self.history.step(command, &self.dir, &self.clock),
             Command::SwitchSource { source } => self.switch_source(source)?,
             Command::EngineEvent { event } => self.inject(event)?,
             Command::AudioPull { frames } => self.pull(frames.get())?,
@@ -684,6 +689,7 @@ impl Player<'_> {
                 "device"
             }
             Command::Library { action } => library::actor(action),
+            Command::History(_) => "store",
             Command::SwitchSource { .. } => "store",
             _ => "control",
         };
@@ -700,6 +706,7 @@ impl Player<'_> {
         let e = self.main.get_mut().unwrap();
         let mut snapshot = serde_json::to_value(state).unwrap();
         snapshot["library"] = self.library.snapshot(&self.dir, self.core);
+        snapshot["history"] = self.history.snapshot(&self.dir);
         snapshot["source"] = json!(self.source);
         snapshot["current_source"] = json!(e.source);
         snapshot["index"] = json!(e.index);
@@ -742,6 +749,7 @@ pub fn worker() -> io::Result<()> {
         .unwrap_or((0, 0, false));
     let core = ControlCore::new();
     let mut player = Player {
+        history: history::Fixture::default(),
         library: library::Fixture::open(&dir),
         core: &core,
         main: Mutex::new(Fake::default()),
