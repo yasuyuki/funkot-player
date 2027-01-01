@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from fake_player import FakePlayer
+
 HANDSHAKE_FAULTS = {
     "wrong_wire_version": {"wire_version": 2},
     "boolean_wire_version": {"wire_version": True},
@@ -28,6 +30,13 @@ CHECKOUT_FAULTS = {
     "changes_dirty_file": ("dirty.txt", []),
     "stages_file": ("dirty.txt", [["add", "dirty.txt"]]),
     "commits_file": ("dirty.txt", [["add", "dirty.txt"], ["commit", "-qm", "stray"]]),
+}
+
+
+ACTORS = {
+    "audio_pull": "audio", "engine_event": "audio", "audio_sleep": "device",
+    "audio_error": "device", "media_session": "device", "switch_source": "store",
+    "crash_restart": "process",
 }
 
 
@@ -131,7 +140,7 @@ def main():
     if fault == "crashes":
         sys.exit("fake crash report")
     seq = 0
-    state = {"phase": "idle"}
+    player = FakePlayer(workdir, fault)
     for line in sys.stdin:
         request = json.loads(line)
         if fault == "never_answers":
@@ -152,45 +161,20 @@ def main():
         if request["op"] == "control":
             seq += 1
             command = request["command"]
-            op = command.get("action", command["kind"])
-            outcome = "accepted"
-            if op == "observe":
-                outcome = "snapshot"
-            elif op == "start":
-                state.update(phase="starting")
-            elif op == "audio_pull":
-                if state.get("audition") == "auditioning":
-                    state.update(audition_frames=command["frames"])
-                    if fault == "main_not_frozen":
-                        state["main_polls"] += 1
-                else:
-                    state.update(phase="playing", main_frames=command["frames"], main_polls=1, plays=1)
-            elif op == "pause":
-                state.update(phase="paused")
-            elif op == "audition":
-                state.update(audition="auditioning")
-            elif op == "resume_autodj":
-                state.update(phase="playing", audition="idle")
-            elif op == "media_session":
-                state.update(resume_owed=command["event"] == "interruption_began")
-            elif op == "switch_source":
-                if command["source"] == 8:
-                    outcome = "rejected"
-                else:
-                    state.update(source=command["source"])
-            elif op == "crash_restart":
-                outcome = "crashed"
-                state.update(phase="idle")
-            dropped = int(fault == "dropped_trace")
+            outcome, error = player.execute(command)
+            snapshot = player.snapshot()
+            dropped = player.dropped + (fault == "dropped_trace")
             trace = {"v": 1, "seq": 1 if fault == "repeat_seq" else seq,
-                     "run_id": request["run_id"], "actor": "control", "ev": outcome, "op": op,
-                     "data": {"command": command, "snapshot": state, "dropped": dropped}}
+                     "run_id": request["run_id"], "actor": ACTORS.get(command["kind"], "control"),
+                     "ev": outcome, "op": command.get("action", command["kind"]),
+                     "data": {"command": command, "snapshot": snapshot, "dropped": dropped,
+                              "error": error}}
             if fault == "invalid_trace":
                 trace["actor"] = "unknown"
             if fault != "missing_trace":
                 send({"type": "event", "ev": "trace", "data": trace})
-            send({"type": "res", "id": request["id"], "ok": True, "snapshot": state,
-                  "outcome": outcome, "dropped": dropped, "error": None})
+            send({"type": "res", "id": request["id"], "ok": True, "snapshot": snapshot,
+                  "outcome": outcome, "dropped": dropped, "error": error})
         elif request["op"] == "progress":
             vectors = json.loads(Path(__file__).with_name("persistence_progress.json").read_text(encoding="utf-8"))
             results = [v["expected"] for v in vectors]

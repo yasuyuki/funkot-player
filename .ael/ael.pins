@@ -34,6 +34,11 @@
           "file": "tck/conformance.py",
           "signature_hash": "65291274fd83090f87af415a41d669161c494e657503561d96b4d64c78b3e115",
           "body_hash": "6d8863850cbc4dc321c8175b38902135329ddffff73028a67a41cc98db482c88"
+        },
+        "tck::conformance::test_lock_miss": {
+          "file": "tck/conformance.py",
+          "signature_hash": "e7674d6fe3c83af8c282edda5ee5ace7ac2cb0eaa51cc009ebd39a86e475b24a",
+          "body_hash": "3688b585afbe6204c88251a4bb4aad1fc07c5825ec4e99225bf685b0207ab5ca"
         }
       }
     },
@@ -53,6 +58,16 @@
           "file": "player-core/src/render_step.rs",
           "signature_hash": "663ad1da3eac2b08551b6ad18061700896e4b3d34ee60bb5c825d8f761e4879d",
           "body_hash": "b0953e9e96bf6ceb73d33fdcc3f33ce70d99532a4ad63dec55e987f945c413cd"
+        },
+        "tck::conformance::test_event_overflow_is_reported": {
+          "file": "tck/conformance.py",
+          "signature_hash": "1bef293c2825aa809f26abc00ed0c71fa60eb1d03ccfe3b23e782120a59e60a3",
+          "body_hash": "74721d4da93b61042a77137df04db7060ead3b165a7d344f77fdb051f56e1be7"
+        },
+        "tck::conformance::test_stream_sleep": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f9c1ff4ae266cd1aac628c8b20bed7b71e1caf6a1176e6c9616813fb4fc2d858",
+          "body_hash": "d3f198ba61beeb06070bb43c19edd7c060bca23406a533856926e0a6df68de1d"
         }
       }
     },
@@ -151,12 +166,115 @@
         }
       }
     },
+    "requirement.FP-ORCH-001": {
+      "verifier_files": {
+        "verification/transport_phase/TransportPhaseTrace.tla": {
+          "content_hash": "0c65a69cbb0a1b85f57f9a255bcf97a2db8f7acffa0aa4599965a9a437126d1f"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_phase": {
+          "file": "tck/conformance.py",
+          "signature_hash": "d21b8e884da5c3d56c15df68e7a90b17d15437f086d85f5f44388997bcee8011",
+          "body_hash": "943d9e9c711bdcfa4f1a3b1198a188e8443e1c6fe3665d89157485a011e49c70"
+        }
+      }
+    },
     "requirement.FP-ORCH-002": {
       "verifier_symbols": {
         "tck::conformance::test_control_trace": {
           "file": "tck/conformance.py",
           "signature_hash": "b5adad654106adcd6d8d8b2c5d9ef436da68c5aa4ac70cc4a26ac621adc6b9b1",
-          "body_hash": "15c9b4afd0a72d1c34f3dc0857767b02d70ff3d013d60f1522ed99594fbe2020"
+          "body_hash": "4508a600464ed24df660f2c1f694ec068a6d1683eb896d9bb68efb306e26e876"
+        },
+        "tck::dst::simulate": {
+          "file": "tck/dst.py",
+          "signature_hash": "14f7706d39c2140e35edc433c0d2f4ccbc428665101d89ab8b5879cbe43c73df",
+          "body_hash": "f1bfbbd4f72869cc2b3eeb57cdfd76dcaf21c94ade6c4681c733ef29c4f7932b"
+        }
+      }
+    },
+    "requirement.FP-ORCH-003": {
+      "verifier_symbols": {
+        "tck::conformance::test_event_overflow_keeps_state": {
+          "file": "tck/conformance.py",
+          "signature_hash": "27cf253684578d2e8994db378e4af81b95d8e3463f8b4ad0975da9dea673ecc1",
+          "body_hash": "6b7066f87ead9927544f1e18ad130579dcceb52fb77af7fe0121f616f586fb38"
+        }
+      }
+    },
+    "requirement.FP-ORCH-004": {
+      "verifier_symbols": {
+        "tck::conformance::test_transport": {
+          "file": "tck/conformance.py",
+          "signature_hash": "c1ba656e2b4204d794210b2d5a3cd47e885161a45c0cd3594c8a22ddf7dfef1e",
+          "body_hash": "1fe21e6477346583ad421e06c85d962cfb22c97a80d63d1d0faa19f18d29505f"
+        }
+      }
+    },
+    "requirement.FP-ORCH-005": {
+      "verifier_files": {
+        "verification/manual_next/ManualNextPortTrace.tla": {
+          "content_hash": "a578d7a5a24fd58fd0344c6a149d7991446c19031e2a65bbbad08964855e2df0"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_manual_next": {
+          "file": "tck/conformance.py",
+          "signature_hash": "1698696c268f09bbc7c1be03d22439b2429ecf024f293bbab13c5c2455585e06",
+          "body_hash": "68cb3cca67768356e0e3be1ef650ce579caa9b1cc623a5fbdb331b5bb85ce681"
+        },
+        "tck::conformance::test_manual_next_while_paused": {
+          "file": "tck/conformance.py",
+          "signature_hash": "02c62c8199d1c76602aee937772a66112a0e6d76e683c93ddc2f2d8860539bbc",
+          "body_hash": "268244845c5962c329a763cf948d3b4231a6d74c457d21ff9c3538affa2f8e3f"
+        },
+        "tck::conformance::test_manual_next_without_output": {
+          "file": "tck/conformance.py",
+          "signature_hash": "9c78da25b3c865efe2bb69d6af67e0fc1a8259918714378fd836e57ab3cab3c4",
+          "body_hash": "aa4f389e3f1353c37f219a05d93ffb45c9029ee4dbe1308d7332f80d879dc9f8"
+        }
+      }
+    },
+    "requirement.FP-ORCH-006": {
+      "verifier_files": {
+        "verification/audition/AuditionTrace.tla": {
+          "content_hash": "08836b67bde36781722f65429301c8b011c623b467bdbaff3a2ba37fb2be337c"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_audition": {
+          "file": "tck/conformance.py",
+          "signature_hash": "25dc08c59fb6897b96d19c6cddd169bf23ac42d605e21b62145482416e91195e",
+          "body_hash": "e50740ce0662b4f0c6189903286149c0d6fb04d80ecc337b1a33d6c10b084fc7"
+        }
+      }
+    },
+    "requirement.FP-ORCH-007": {
+      "verifier_symbols": {
+        "tck::conformance::test_return_from_audition": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f01190f9936923f47d00b49e6270a3c8817d48e5693fb7d028fb15e1e4fcdb5b",
+          "body_hash": "1abab00853457172294a7744e867e75cfb63b895fb6fb19618f917d5fa387953"
+        }
+      }
+    },
+    "requirement.FP-ORCH-008": {
+      "verifier_files": {
+        "verification/source_switch/SourceSwitchTrace.tla": {
+          "content_hash": "98bdabab32a0ced8ad1c7d7ddac080650c01013040f66a594478e98a51d5b16f"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_source_switch": {
+          "file": "tck/conformance.py",
+          "signature_hash": "36d58bd51eab45206b9538622f23802c2c9b4821e285934d63c65f639d4d387e",
+          "body_hash": "3c5c418ef0ce11c1440960518a0313fbf806fa35d30bdb68604198661ed4db81"
+        },
+        "tck::dst::Oracle::check": {
+          "file": "tck/dst.py",
+          "signature_hash": "254eb20efe2588d29ea8edcac0aa269e29238e190878d568d65bb3dab1a89220",
+          "body_hash": "d4b1bd8cc850bcab9a2efe0b6c620878ef53fda802a7c6a0c1634c550c1bd0e3"
         }
       }
     },
@@ -176,6 +294,53 @@
           "file": "tck/conformance.py",
           "signature_hash": "ed4bb340c6459269d8cf38707b51bb4114820c7e30bcc7abecc7446e9d650070",
           "body_hash": "300c833e771b0697feb402af9f40f4d34832db73cb4d5e4afab4ac3df051dbe9"
+        }
+      }
+    },
+    "requirement.FP-ORCH-010": {
+      "verifier_files": {
+        "verification/audio_focus/AudioFocusPortTrace.tla": {
+          "content_hash": "315825eac06c145826069881f609edba78316fc025fca30a6192eddaa1a27299"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_interruption_resume": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f51dd1d21b11051c75618dbfed9fec62e13d47e31e176fc7ac87b901c546cf9e",
+          "body_hash": "080426503d753bb9f16fd4aef8f6a612223ab0b93dfa23c18af76a48315a185c"
+        },
+        "tck::conformance::test_removed_output_cancels_resume": {
+          "file": "tck/conformance.py",
+          "signature_hash": "19b02d19d3c75dd23df3197b89e604fea5419f64e132c462d8701d86651d007c",
+          "body_hash": "ee9b2e844b6830de44ec33882f5d30cbeddc6436c0ef16c950230799dd652b11"
+        }
+      }
+    },
+    "requirement.FP-ORCH-011": {
+      "verifier_symbols": {
+        "tck::conformance::test_interruption_stops_audition": {
+          "file": "tck/conformance.py",
+          "signature_hash": "1f941d4613fe2de52c47c603d7259fe1b735c8129b93322e56944d44133dcc41",
+          "body_hash": "3284769bee12006d23f1312bdfdd89b7cf58cd0505c612de73efb66ef6e766b8"
+        }
+      }
+    },
+    "requirement.FP-ORCH-012": {
+      "verifier_files": {
+        "verification/stream_sleep/StreamSleepPortTrace.tla": {
+          "content_hash": "ebf8548b4aca12d0dbcc923f26e50e90a34ce131f7b8969b15e5d7094bbee078"
+        }
+      },
+      "verifier_symbols": {
+        "tck::conformance::test_dormant_error_recovers": {
+          "file": "tck/conformance.py",
+          "signature_hash": "feeef04cff43e82c2e82a8772274cf3d066c11d3aec67dadb6eaa73351f1aaa3",
+          "body_hash": "a2e62d31c41136140f39fc94d98c6de48fa951e5843c3a3ce43d6bb331e6345f"
+        },
+        "tck::conformance::test_output_recovery": {
+          "file": "tck/conformance.py",
+          "signature_hash": "68feb00044463cd809483d2f9ed457cfb0d9895a1b8ff7739e087def6b138cdc",
+          "body_hash": "0ab12c75548a8b24a37fd7b78b22901a9093a711f7fd3888389058c4612521bd"
         }
       }
     },
@@ -272,6 +437,11 @@
           "signature_hash": "55fc983821fa768971e4c91cc11e36a7966cec9b97bcb799f5704347ed54160d",
           "body_hash": "9ac44287bad60e6c8e049222e73663c6d9cadc3f30002a3b1c014eb57b933e1d"
         },
+        "tck::test_schemas::SchemasTest::test_control_snapshot_rejects_near_misses": {
+          "file": "tck/test_schemas.py",
+          "signature_hash": "c6c56e5e4cc6ea6c64e46ac5582d1fcdff783e32ef2bd21022764a386ba618bd",
+          "body_hash": "4b7bb4f71b65ed2fa6b0fa099eea720896acdaec45590b0812aeb61c82bbc1cd"
+        },
         "tck::test_schemas::SchemasTest::test_every_schema_uses_supported_keywords": {
           "file": "tck/test_schemas.py",
           "signature_hash": "182adbcefcf3bd75c87a2f6a2d874296137586f4188e32a66d2193a29cadc5b8",
@@ -281,6 +451,16 @@
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "1853f284b05374e4f8d4a9e322d9e47e995a04d34b360f22983e849d3e5a689d",
           "body_hash": "83dddac24a844535dff51bd387a32f355eecbbb805d60c9d86a6a9e3ef7b902c"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_control_fails": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "f8fa2ec312f0a412d594f1c5916c7d28f2eb0d4d4eb0a4948e4cfb70fcebd1e1",
+          "body_hash": "f18f05e6d537f24fef5dbd9ea302b32facad0e08ee772992f519202daccd964e"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_control_trace_fails": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "63bce32c15d5d97a1a452bc423b0b84f762f4088bee69a02833e5c27a14ea0d9",
+          "body_hash": "8c2f4a52771ccdd7a2d67203b84e94e975fbbdbdaa0b4d0b6247080864af15f8"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_broken_handshake_fails": {
           "file": "tck/test_self_sensitivity.py",
@@ -296,6 +476,21 @@
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "a7b221c80a63fdc182feb15e7458bdf7fac0c164be66aed6d4a0a7095f84cd66",
           "body_hash": "acc140025653f1d1a11155fddc68f2f73124876c58571f9c8498b1a74198d3de"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_every_control_test_and_fault_is_covered": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "a83104e668400c3a95b77f129495e4cb32193b245004e9af5fdbb4fac5a79af6",
+          "body_hash": "b5aab8a5bd90e43a3d8a0c1ea57859f4b61cb3f37f7366781cd4bded807aa605"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_known_control_defects_match_the_ledger": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "ef8b39a0351543888ac6f65fd89c58ce9db91acd318cdabec0b02af1e5891fc3",
+          "body_hash": "fcc616f0af37302e03c427a080259e24e71933b3d4d043510f84de142bd54ad4"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_rejects_broken_players": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "02bd1e0d4d7885cf859ae7d5536387910e2721960b3717a5bb5f377b35b18900",
+          "body_hash": "3366cbd856f988278840d87d4bd31a6b75306ee0b99cdeb0d41e863196495bea"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_unclean_shutdown_fails": {
           "file": "tck/test_self_sensitivity.py",
@@ -575,6 +770,30 @@
         }
       }
     },
+    "operation.tck::run_dst": {
+      "signatures": {
+        "tck::dst::simulate": {
+          "file": "tck/dst.py",
+          "signature_hash": "14f7706d39c2140e35edc433c0d2f4ccbc428665101d89ab8b5879cbe43c73df"
+        },
+        "tck::runner::run_dst": {
+          "file": "tck/runner.py",
+          "signature_hash": "484f0282c03134229324189303fd0ae6103478b28282dfc1e75f15dd9ad97dc5"
+        }
+      },
+      "verifier_symbols": {
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_accepts_a_conforming_player": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "a790b0d53e1871e0d5a34b62455d9260330b4e1181ee028796723da2769a8166",
+          "body_hash": "d414a01e5644dbb294af56827105313f743695589d3900dc7474fd7cc30f8509"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_simulation_failure_can_be_reproduced": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "a0af7855cd3ab2051b07a7cd3f2280b4215a3a5c3cf496e9055965255457cb73",
+          "body_hash": "db966d26f827143fbbdf255f35bff45653effcf3b76faf0dbb64cfe5bdeac7fc"
+        }
+      }
+    },
     "operation.tck::run_suite": {
       "signatures": {
         "tck::runner::run_suite": {
@@ -586,12 +805,51 @@
         "tck::test_self_sensitivity::SelfSensitivityTest::test_conforming_sut_passes": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "4b73d1ccce7d6f083bfafccb25e747149074f08812f763ba58a31ba75e3911d4",
-          "body_hash": "24ccb1e87c476fcbed0ecee60c7387934b9574a5ebdde4434438cc3fe4f0e9b4"
+          "body_hash": "69864f0f4c3b19137d7f080d7a3a3cfe750c107282a88f7607f68c0cdd0edc5f"
         },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_missing_program_stops_the_run": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "b073cc7a71989fabe5591cf3102f25d69052970001ada79e23cbfdbce644622f",
           "body_hash": "b0f2ab6c7dcc75e364f23d8f69bd9e2c0653be8a537b0651526436c0d5ac29fd"
+        }
+      }
+    },
+    "operation.tck::validate_traces": {
+      "signatures": {
+        "tck::tlc::Tlc::check": {
+          "file": "tck/tlc.py",
+          "signature_hash": "fc1b48fcab731d56bead907a7e03112153a88af6e4d0bed2b9eda17e35549e94"
+        },
+        "tck::trace_validation::validate": {
+          "file": "tck/trace_validation.py",
+          "signature_hash": "6be710152022f1b2fc39d5427dd560cbaf1f62830b3aefc07dc3c242f24aa7c5"
+        }
+      },
+      "verifier_symbols": {
+        "tck::test_trace_validation::TraceValidationTest::test_both_tlc_pins_agree": {
+          "file": "tck/test_trace_validation.py",
+          "signature_hash": "48ebfd601669ad1b438c3b85568ce376330bf4ade27e5f662e2294ca1349be53",
+          "body_hash": "84d45b4095ff0f67b9ce6d625d4bef8ffaabb8a4b7b7c7ed9ce202a691488096"
+        },
+        "tck::test_trace_validation::TraceValidationTest::test_every_event_is_converted": {
+          "file": "tck/test_trace_validation.py",
+          "signature_hash": "86d0e9faf600889bc165e4a6789f5f89e954ad730e854aa861b5e7cba0085638",
+          "body_hash": "cff674796261195d7e7a75720a8b4848746466c7e68d085865857e3ea029d18c"
+        },
+        "tck::test_trace_validation::TraceValidationTest::test_models_match_their_profiles_and_tests": {
+          "file": "tck/test_trace_validation.py",
+          "signature_hash": "376a9a7b7a62b10b3df53ba819ce9df07bd2f8265bb60f093afd247c9cee2c29",
+          "body_hash": "2edbbe30c85b501c98b831ec5ccf70b87a1e2429fa5cfbe719376c63171a5583"
+        },
+        "tck::test_trace_validation::TraceValidationTest::test_unusable_traces_are_refused": {
+          "file": "tck/test_trace_validation.py",
+          "signature_hash": "4e32ca6504c4ea06adf805ecc4bb46b634abaa7a58af6905728db03b0348c8d1",
+          "body_hash": "711591ff4aa7192df315c13b68d5505af3a67f37c7458bb19c903937d05c9746"
+        },
+        "tck::trace_validation::self_check": {
+          "file": "tck/trace_validation.py",
+          "signature_hash": "d1cd6abd0a25263e8f3685e050e7dc6f2edaaf0e3be93857864b87147f4db557",
+          "body_hash": "bff4de0e147305c88a7a21cd47f108a83a5f2c6dddb40e514438f2dd3a892780"
         }
       }
     },

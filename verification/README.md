@@ -330,6 +330,14 @@ release invariant checks in place. A model counterexample is a product bug only
 after replay through actual Rust; wrong normalization, stale caller assumptions
 or identity mapping are verification drift and must be corrected before PASS.
 
+## Trace validation
+
+The `*Trace.tla` modules replay control traces of a running player on
+`TransportPhase`, `Audition`, `SourceSwitch` and the three `*Port` models, which
+describe the player at its ports instead of its code.
+[`tck/trace_validation.py`](../tck/trace_validation.py) runs them, and
+[`TraceSteps.tla`](../tck/TraceSteps.tla) explains how a trace is accepted.
+
 ## Library list, audio focus and stream sleep
 
 Three hand-written TLA+ models with their statecharts. CI checks `audio_focus`

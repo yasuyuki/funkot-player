@@ -10,10 +10,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 
+import dst
 import runner
+from fake_player import FAULTS
 
 FAKE_SUT = Path(__file__).with_name("fake_sut.py")
 ENTRY = {
@@ -25,6 +28,32 @@ ENTRY = {
 }
 
 
+ALL_CASES = runner.CASES
+# The rule that each control test must see broken. fake_player.py describes the faults.
+CONTROL_FAULTS = {
+    "control.phase": ("stall_hidden", "pause_hides_loss", "open_failure_hidden"),
+    "control.transport": ("toggle_ignored",),
+    "control.next": ("next_twice",),
+    "control.next_paused": ("next_resumes",),
+    "control.next_without_output": ("open_failure_hidden",),
+    "control.audition": ("main_not_frozen",),
+    "control.resume_autodj": ("resume_keeps_pause",),
+    "control.source_switch": ("switch_on_failure", "switch_unsaved", "stale_prepared"),
+    "control.interruption": ("user_pause_keeps_owed", "lost_keeps_owed"),
+    "control.output_recovery": ("never_reopens",),
+    "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
+    "control.lock_miss": ("miss_not_counted", "miss_audible"),
+    "control.overflow": ("drop_not_counted",),
+}
+# The tests of known defects must fail in the way that the ledger allows.
+DEFECT_FAULTS = {
+    "control.audition_interruption": "audition_ignores_call",
+    "control.noisy_interruption": "noisy_keeps_owed",
+    "control.dormant_error": "dormant_error_waits",
+    "control.overflow_state": "overflow_stale",
+}
+
+
 def command_line(*arguments):
     quote = (lambda text: f'"{text}"') if os.name == "nt" else shlex.quote
     return " ".join(quote(str(argument)) for argument in arguments)
@@ -32,6 +61,12 @@ def command_line(*arguments):
 
 class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
+        # The control tests have their own checks below, so the other checks need not repeat them.
+        others = [case for case in ALL_CASES
+                  if case.test_id not in CONTROL_FAULTS.keys() | DEFECT_FAULTS.keys()]
+        cases = mock.patch.object(runner, "CASES", others)
+        cases.start()
+        self.addCleanup(cases.stop)
         # The space proves that --sut keeps a quoted path together.
         directory = tempfile.TemporaryDirectory(prefix="tck self check ")
         self.addCleanup(directory.cleanup)
@@ -81,8 +116,8 @@ class SelfSensitivityTest(unittest.TestCase):
                 self.assertIn(text, output)
 
     def test_conforming_sut_passes(self):
-        for behavior in ("none", "sends_event"):
-            with self.subTest(behavior=behavior):
+        for behavior, cases in (("none", ALL_CASES), ("sends_event", runner.CASES)):
+            with self.subTest(behavior=behavior), mock.patch.object(runner, "CASES", cases):
                 status, output = self.run_fake(behavior)
                 self.assertEqual(status, 0, output)
                 self.assertEqual(output.count("PASS "), len(runner.CASES), output)
@@ -109,6 +144,84 @@ class SelfSensitivityTest(unittest.TestCase):
     def test_broken_control_trace_fails(self):
         for fault in ("main_not_frozen", "repeat_seq", "missing_trace", "dropped_trace", "invalid_trace"):
             self.assert_rejected(fault, "FAIL control.trace")
+
+    def run_case(self, test_id, fault, expected=None):
+        case = next(case for case in ALL_CASES if case.test_id == test_id)
+        argv = [sys.executable, "-B", str(FAKE_SUT.resolve()), fault]
+        return runner.run_case(case, argv, runner.Checkout(self.checkout), 30, expected)
+
+    def test_broken_control_fails(self):
+        for test_id, faults in CONTROL_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_known_control_defects_match_the_ledger(self):
+        for test_id, fault in DEFECT_FAULTS.items():
+            with self.subTest(test_id=test_id):
+                self.assertEqual(self.run_case(test_id, fault, ENTRY)[:2], (True, "XFAIL"))
+                self.assertEqual(self.run_case(test_id, "none", ENTRY)[:2], (False, "XPASS"))
+
+    def test_every_control_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("control.")}
+        self.assertEqual(tests - {"control.trace"}, CONTROL_FAULTS.keys() | DEFECT_FAULTS.keys())
+        used = {fault for faults in CONTROL_FAULTS.values() for fault in faults}
+        self.assertEqual(FAULTS.keys(), used | set(DEFECT_FAULTS.values()))
+
+    def simulate(self, fault, *arguments):
+        command = command_line(sys.executable, "-B", FAKE_SUT, fault)
+        ledger = self.directory / "empty.json"
+        ledger.write_text('{"entries": []}', encoding="utf-8")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = runner.main([
+                "--sut", command, "--xfail", str(ledger), "--repo-root", str(self.checkout),
+                "--dst-artifacts", str(self.directory / "artifacts"), *arguments,
+            ])
+        return status, output.getvalue()
+
+    def test_simulation_accepts_a_conforming_player(self):
+        status, output = self.simulate("none", "--dst-seeds")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(output.count("PASS "), len(dst.fixed_seeds()), output)
+        status, output = self.simulate("none", "--dst-explore", "6")
+        self.assertEqual((status, output.count("PASS ")), (0, 6), output)
+
+    def test_simulation_rejects_broken_players(self):
+        found = {
+            ("playback", 1): ("next_twice", "stale_prepared"),
+            ("playback", 8): ("main_not_frozen", "next_resumes", "switch_on_failure",
+                              "switch_unsaved", "sleep_shown"),
+            ("playback", 11): ("miss_not_counted", "miss_audible"),
+            ("playback", 26): ("sleep_before_fade",),
+            ("playback", 37): ("open_failure_hidden",),
+            ("audition", 4): ("resume_keeps_pause",),
+        }
+        self.assertLessEqual(found.keys(), set(dst.fixed_seeds()))
+        for (profile, seed), faults in found.items():
+            for fault in faults:
+                with self.subTest(fault=fault):
+                    status, output = self.simulate(
+                        fault, "--dst-profile", profile, "--dst-seeds", str(seed))
+                    self.assertEqual(status, 1, output)
+                    self.assertIn(f"FAIL dst.{profile} seed {seed}", output)
+
+    def test_simulation_failure_can_be_reproduced(self):
+        arguments = ("--dst-profile", "playback", "--dst-seeds", "1")
+        target = self.directory / "artifacts" / "playback-1"
+        names = ("failure.json", "commands.ndjson", "trace.ndjson")
+        runs = []
+        for _ in range(2):
+            self.simulate("stale_prepared", *arguments)
+            runs.append([(target / name).read_text(encoding="utf-8") for name in names])
+        self.assertEqual(runs[0], runs[1])
+        failure = json.loads(runs[0][0])
+        self.assertEqual((failure["seed"], failure["profile"]), (1, "playback"))
+        self.assertIn("FP-ORCH-008", failure["error"])
+        commands = [json.loads(line) for line in runs[0][1].splitlines()]
+        traces = [json.loads(line) for line in runs[0][2].splitlines()]
+        self.assertEqual([trace["data"]["command"] for trace in traces], commands)
 
     def test_broken_audio_fails(self):
         self.assert_rejected("no_seal", "FAIL audio.seal")

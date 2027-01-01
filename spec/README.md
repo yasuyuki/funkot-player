@@ -71,9 +71,11 @@
 
 ## 適合の確認
 
-Python 3 と Git だけで動く。引数と終了 status は `--help` にある。
+Python 3 と Git だけで動く。`trace_validation.py` は Java と、`--setup` が取得する TLC も使う。引数と終了 status は `--help` にある。
 
 ```sh
 python3 tck/runner.py --sut "<実装の起動 command>"
+python3 tck/runner.py --sut "<実装の起動 command>" --dst-seeds
+python3 tck/trace_validation.py --sut "<実装の起動 command>"
 python3 tck/runner.py --self-check
 ```

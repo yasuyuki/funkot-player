@@ -18,17 +18,22 @@ impl.Bind(ref.requirement("FP-AUD-002")) {
 }
 
 impl.Bind(ref.requirement("FP-AUD-003")) {
-    verified_by = [impl.symbol("test_early_return", file = "tck/conformance.py")]
+    verified_by = [
+        impl.symbol("test_early_return", file = "tck/conformance.py")
+        impl.symbol("test_lock_miss", file = "tck/conformance.py")
+    ]
     unverified = [impl.Gap {reason = "The headless pull detects lock waits but cannot detect file I/O or logging in a device adapter."}]
 }
 
 impl.Bind(ref.requirement("FP-AUD-004")) {
     verified_by = [
+        impl.symbol("test_stream_sleep", file = "tck/conformance.py")
+        impl.symbol("test_event_overflow_is_reported", file = "tck/conformance.py")
         impl.symbol("callback_progress_clears_only_recoverable_errors")
         impl.symbol("overflow_counts_every_dropped_event")
         impl.symbol("pause_right_after_resume_waits_for_the_callback_in_progress")
     ]
-    unverified = [impl.Gap {reason = "The TCK cannot yet drive a physical output suspension and reopen."}]
+    unverified = [impl.Gap {reason = "The TCK drives a virtual output. It cannot suspend or reopen a physical one."}]
 }
 
 impl.Bind(ref.requirement("FP-PLAT-002")) {
@@ -109,6 +114,84 @@ impl.Bind(ref.requirement("FP-ORCH-009")) {
 }
 
 impl.Bind(ref.requirement("FP-ORCH-002")) {
-    verified_by = [impl.symbol("test_control_trace", file = "tck/conformance.py")]
-    unverified = [impl.Gap {reason = "The smoke test checks snapshots and trace order for one deterministic run. Concurrent interleavings and trace validation remain for W1-05."}]
+    verified_by = [
+        impl.symbol("test_control_trace", file = "tck/conformance.py")
+        impl.symbol("simulate", file = "tck/dst.py", purpose = "Checks every snapshot of seeded random runs.")
+    ]
+    unverified = [impl.Gap {reason = "The wire delivers one command at a time, so the TCK cannot interleave commands with callbacks in progress."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-001")) {
+    verified_by = [
+        impl.symbol("test_phase", file = "tck/conformance.py")
+        impl.file("verification/transport_phase/TransportPhaseTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-003")) {
+    verified_by = [
+        impl.symbol("test_event_overflow_keeps_state", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-004")) {
+    verified_by = [
+        impl.symbol("test_transport", file = "tck/conformance.py")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-005")) {
+    verified_by = [
+        impl.symbol("test_manual_next", file = "tck/conformance.py")
+        impl.symbol("test_manual_next_while_paused", file = "tck/conformance.py")
+        impl.symbol("test_manual_next_without_output", file = "tck/conformance.py")
+        impl.file("verification/manual_next/ManualNextPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-006")) {
+    verified_by = [
+        impl.symbol("test_audition", file = "tck/conformance.py")
+        impl.file("verification/audition/AuditionTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-007")) {
+    verified_by = [
+        impl.symbol("test_return_from_audition", file = "tck/conformance.py")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-008")) {
+    verified_by = [
+        impl.symbol("test_source_switch", file = "tck/conformance.py")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks the four source-switch rules after every step of a random run.")
+        impl.file("verification/source_switch/SourceSwitchTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-010")) {
+    verified_by = [
+        impl.symbol("test_interruption_resume", file = "tck/conformance.py")
+        impl.symbol("test_removed_output_cancels_resume", file = "tck/conformance.py")
+        impl.file("verification/audio_focus/AudioFocusPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-011")) {
+    verified_by = [
+        impl.symbol("test_interruption_stops_audition", file = "tck/conformance.py")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-012")) {
+    verified_by = [
+        impl.symbol("test_output_recovery", file = "tck/conformance.py")
+        impl.symbol("test_dormant_error_recovers", file = "tck/conformance.py")
+        impl.file("verification/stream_sleep/StreamSleepPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
+    ]
+    unverified = [impl.Gap {reason = "Known failure tracked in Issue #293 and enforced by the TCK expected-failure ledger."}]
 }

@@ -1,12 +1,15 @@
 """Run the conformance tests (TCK) against any implementation of spec/."""
 
 import argparse
+import random
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # A run leaves the checkout unchanged.
 
+import dst
 from conformance import CASES, DefectObserved
 from json_schema import Schema, parse
 from sut import Checkout, ConformanceFailure, IsolationFailure, SetupError, isolated_sut, split_command
@@ -47,7 +50,9 @@ def run_case(case, argv, checkout, timeout, expected):
             case.run(sut)
     except ConformanceFailure as failure:
         detail = f"{failure}\n{failure.diagnostics}".rstrip()
-        if expected and (not case.test_id.startswith("persistence.") or isinstance(failure, DefectObserved)):
+        # Only the listed defect is expected, not another failure of the same test.
+        exact = case.test_id.startswith(("persistence.", "control."))
+        if expected and (not exact or isinstance(failure, DefectObserved)):
             return True, "XFAIL", f"#{expected['issue']}: {detail}"
         return False, "FAIL", detail
     except IsolationFailure as failure:
@@ -76,6 +81,24 @@ def run_suite(command, ledger, repo_root, timeout):
     return 0 if accepted_all else 1
 
 
+def run_dst(options):
+    """Run the seeds that the options select instead of the tests."""
+    argv = split_command(options.sut)
+    known = tuple(load_ledger(options.xfail, CASES))
+    profiles = [options.dst_profile] if options.dst_profile else list(dst.PROFILES)
+    if options.dst_explore:
+        seeds = [random.SystemRandom().randrange(2**32) for _ in range(options.dst_explore)]
+        pairs = [(profiles[i % len(profiles)], seed) for i, seed in enumerate(seeds)]
+    elif options.dst_seeds:
+        pairs = [(profile, seed) for profile in profiles for seed in options.dst_seeds]
+    else:
+        pairs = [pair for pair in dst.fixed_seeds() if pair[0] in profiles]
+    artifacts = options.dst_artifacts or Path(tempfile.gettempdir()) / "funkot-tck-dst"
+    passed = dst.run_seeds(pairs, argv, Checkout(options.repo_root), options.timeout,
+                           options.dst_steps, known, artifacts)
+    return 0 if passed else 1
+
+
 def self_check():
     """Prove that the TCK accepts a conforming fake SUT and rejects every broken one."""
     import test_self_sensitivity
@@ -88,6 +111,13 @@ def self_check():
 def positive_seconds(text):
     value = float(text)
     if not 0 < value < float("inf"):
+        raise ValueError
+    return value
+
+
+def positive_integer(text):
+    value = int(text)
+    if value < 1:
         raise ValueError
     return value
 
@@ -119,10 +149,34 @@ def main(arguments=None):
         "--timeout", metavar="SECONDS", type=positive_seconds, default=30.0,
         help="longest wait for each answer (default: 30)",
     )
+    seeded = parser.add_argument_group(
+        "seeded simulation (DST)", "runs random command sequences instead of the tests")
+    source = seeded.add_mutually_exclusive_group()
+    source.add_argument(
+        "--dst-seeds", metavar="SEED", type=int, nargs="*",
+        help="run these seeds, or without a value the fixed seeds of dst_seeds.json",
+    )
+    source.add_argument(
+        "--dst-explore", metavar="N", type=positive_integer, help="run N new random seeds")
+    seeded.add_argument(
+        "--dst-profile", choices=dst.PROFILES, help="commands to choose from (default: every profile)")
+    seeded.add_argument(
+        "--dst-steps", metavar="N", type=positive_integer, default=dst.STEPS,
+        help="commands per seed (default: %(default)s)",
+    )
+    seeded.add_argument(
+        "--dst-artifacts", metavar="DIR", type=Path,
+        help="where a failed seed leaves its commands and trace (default: in the temporary directory)",
+    )
     options = parser.parse_args(arguments)
+    simulates = options.dst_seeds is not None or options.dst_explore is not None
     if options.self_check:
+        if simulates:
+            parser.error("the DST options need --sut")
         return self_check()
     try:
+        if simulates:
+            return run_dst(options)
         return run_suite(options.sut, options.xfail, options.repo_root, options.timeout)
     except SetupError as error:
         print(f"error: {error}", file=sys.stderr)

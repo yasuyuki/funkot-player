@@ -76,6 +76,57 @@ jobs:
           cargo test --locked --manifest-path player-core/Cargo.toml
           cargo build --locked --manifest-path player-core/Cargo.toml --bin funkot-player-tck-sut
           python3 tck/runner.py --sut "./player-core/target/debug/funkot-player-tck-sut" --xfail tck/xfail.json --repo-root .
+          python3 tck/runner.py --sut "./player-core/target/debug/funkot-player-tck-sut" --xfail tck/xfail.json --repo-root . --dst-seeds --dst-artifacts "$RUNNER_TEMP/dst"
+      - name: Preserve failed simulation runs
+        if: failure() && steps.scope.outputs.tck == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dst-failures
+          path: ${{ runner.temp }}/dst
+          if-no-files-found: ignore
+
+  trace-validation:
+    name: Playback trace validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        uses: ./.github/actions/change-scope
+      - uses: actions/setup-java@v5
+        if: steps.scope.outputs.tck == 'true'
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/cache@v6
+        if: steps.scope.outputs.tck == 'true'
+        with:
+          path: ~/.cache/funkot-verification
+          key: tlc-1.7.4-936a2620
+      - name: Prepare pinned TLC
+        if: steps.scope.outputs.tck == 'true'
+        run: python3 tck/trace_validation.py --setup
+      - name: Check that the models reject broken players
+        if: steps.scope.outputs.tck == 'true'
+        run: python3 tck/trace_validation.py --self-check
+      - name: Validate the traces of the headless SUT
+        if: steps.scope.outputs.tck == 'true'
+        run: |
+          rustup toolchain install "${{ steps.scope.outputs.rust }}" --profile minimal
+          cargo build --locked --manifest-path player-core/Cargo.toml --bin funkot-player-tck-sut
+          python3 tck/trace_validation.py --sut "./player-core/target/debug/funkot-player-tck-sut" --xfail tck/xfail.json --repo-root . --output "$RUNNER_TEMP/traces"
+      - name: Preserve the recorded traces
+        if: failure() && steps.scope.outputs.tck == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: playback-traces
+          path: ${{ runner.temp }}/traces
+          if-no-files-found: ignore
 
   source-switch-model:
     name: Source switch model (${{ matrix.active }})

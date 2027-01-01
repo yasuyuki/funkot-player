@@ -9,7 +9,11 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Callable
 
-from json_schema import Schema, ValidationError
+from control import (
+    CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
+    focus, pull, switch_source, transport,
+)
+from json_schema import ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
 
 
@@ -189,53 +193,377 @@ def test_unsaved_session(sut):
     _fixtures(sut, "session")
 
 
-def test_control_trace(sut):
+def control_driver(sut, run_id="run"):
     if "control" not in _handshake(sut)["capabilities"]:
         raise ConformanceFailure("missing control capability")
-    schema = Schema.load("trace-envelope")
-    seq = 0
+    return Driver(sut, run_id)
 
-    def step(kind, expected, outcome="accepted", **fields):
-        nonlocal seq
-        command = {"kind": kind, **fields}
-        reply = sut.request("control", run_id="smoke", command=command)
-        _expect(reply, "control_ok")
-        events = [event["data"] for event in sut.events if event["ev"] == "trace"]
-        if not events or reply["dropped"]:
-            raise ConformanceFailure("missing or dropped trace")
-        for trace in events:
-            try:
-                schema.validate(trace)
-            except ValidationError as error:
-                raise ConformanceFailure(f"invalid trace: {error}") from error
-            if (trace["seq"] != seq + 1 or trace["run_id"] != "smoke"
-                    or trace["op"] != fields.get("action", kind)
-                    or trace["data"].get("dropped") != 0):
-                raise ConformanceFailure("trace order, identity or loss")
-            seq += 1
-        observed = reply["snapshot"]
-        if (reply["outcome"] != outcome or trace["ev"] != outcome
-                or trace["data"].get("command") != command
-                or trace["data"].get("snapshot") != observed
-                or any(observed.get(k) != v for k, v in expected.items())):
-            raise ConformanceFailure(f"unexpected control result for {command}: {reply}")
 
-    step("observe", {"phase": "idle"}, "snapshot")
-    step("transport", {"phase": "starting"}, action="start", origin="app")
-    step("audio_pull", {"phase": "playing", "main_frames": 64, "plays": 1}, frames=64)
-    step("transport", {"phase": "paused"}, action="pause", origin="session")
-    step("transport", {"phase": "paused"}, action="pause", origin="notification")
-    step("transport", {"audition": "auditioning"}, action="audition", origin="app")
-    step("audio_pull", {"main_frames": 64, "main_polls": 1, "plays": 1,
-                        "audition_frames": 32}, frames=32)
-    step("transport", {"phase": "playing", "audition": "idle"},
-         action="resume_autodj", origin="app")
-    step("media_session", {"resume_owed": True}, event="interruption_began")
-    step("media_session", {"phase": "playing", "resume_owed": False}, event="interruption_ended")
-    step("switch_source", {"source": 7}, source=7)
-    step("fault", {}, port="persistence", enabled=True)
-    step("switch_source", {"source": 7}, "rejected", source=8)
-    step("crash_restart", {"phase": "idle", "source": 7, "plays": 1}, "crashed")
+def _expect_state(what, snapshot, **expected):
+    """Report a broken rule of the player, which the ledger can list."""
+    observed = {name: snapshot.get(name) for name in expected}
+    if observed != expected:
+        raise DefectObserved(f"{what}: {observed}, expected {expected}")
+
+
+def test_control_trace(sut):
+    d = control_driver(sut)
+    d.step(OBSERVE, "snapshot", phase="idle")
+    d.step(transport("start"), phase="starting")
+    d.step(pull(), phase="playing", main_frames=64, plays=1)
+    d.step(transport("pause", "session"), phase="paused")
+    d.step(transport("pause", "notification"), phase="paused")
+    main_polls = d.snapshot["main_polls"]
+    d.step(transport("audition"), audition="auditioning")
+    d.step(pull(32), main_frames=64, main_polls=main_polls, plays=1, audition_frames=32)
+    d.step(transport("resume_autodj"), phase="playing", audition="idle")
+    d.step(focus("interruption_began"), resume_owed=True)
+    d.step(focus("interruption_ended"), phase="playing", resume_owed=False)
+    d.step(switch_source(7), source=7)
+    d.step(fault("persistence"))
+    d.step(switch_source(8), "rejected", source=7)
+    d.step(CRASH, "crashed", phase="idle", source=7, plays=1)
+
+
+def test_phase(sut):
+    d = control_driver(sut)
+    d.step(OBSERVE, "snapshot", phase="idle", intent="ended", audition="idle")
+    # A start that fails before the output opens can be tried again.
+    d.step(fault("media_files"))
+    d.step(transport("start"), "rejected", phase="idle")
+    d.step(fault("media_files", False))
+    d.step(transport("start"), phase="starting", intent="playing")
+    d.step(transport("start"), "rejected", phase="starting")
+    d.step(pull(), phase="playing", output="running")
+    d.step(fault("stall"))
+    d.step(pull(), phase="stalled", intent="playing")
+    d.step(fault("stall", False))
+    d.step(pull(), phase="playing")
+    d.step(transport("pause"), phase="paused", intent="user_paused", pause_reason="user")
+    d.step(transport("resume"), intent="playing", pause_reason=None)
+    d.step(pull(), phase="playing")
+    d.step(engine_event("ended"), phase="paused", intent="ended", finished=True)
+    d.step(transport("play"), intent="playing", finished=False)
+    d.step(pull(), phase="playing")
+    d.step(fault("open"))
+    d.step(advance(4000), None, phase="disconnected", intent="playing")
+    d.step(transport("pause"), phase="disconnected", intent="user_paused")
+    d.step(CRASH, "crashed", phase="idle", intent="ended")
+    d.step(fault("open"))
+    d.step(transport("start"), None, phase="failed")
+    d.step(transport("play"), "rejected", phase="failed")
+
+
+def test_transport(sut):
+    d = control_driver(sut)
+    for action in ("pause", "resume", "toggle"):
+        d.step(transport(action), "rejected", phase="idle")
+    d.play()
+    for origin in ("app", "session", "notification"):
+        # The second command of each pair changes nothing and is still accepted and traced.
+        for action in ("pause", "pause"):
+            d.step(transport(action, origin), phase="paused", intent="user_paused")
+        d.step(pull(), phase="paused", silent=True)
+        for action in ("play", "resume"):
+            d.step(transport(action, origin), intent="playing")
+        d.step(pull(), phase="playing", silent=False)
+        d.step(transport("toggle", origin), phase="paused", intent="user_paused")
+        d.step(transport("toggle", origin), intent="playing")
+        d.step(pull(), phase="playing")
+
+
+def test_manual_next(sut):
+    d = control_driver(sut)
+    d.step(transport("next"), "discarded", pending=False, in_flight=False)
+    d.play()
+    for origin in ("app", "session", "notification"):
+        index, now = d.snapshot["index"], d.snapshot["now"]
+        d.step(transport("next", origin), "sent", index=index, in_flight=True)
+        d.step(transport("next", origin), "ignored", index=index)
+        d.step(pull(), index=index + 1, in_flight=False, pending=False, phase="playing")
+        if d.snapshot["now"] == now:
+            raise ConformanceFailure("the displayed item did not follow Next")
+        d.step(pull(), index=index + 1)
+    # While the loader is busy, the next item never becomes ready.
+    d.step(fault("execution"))
+    d.step(transport("next"), "sent")
+    d.step(pull(), index=index + 2)
+    d.step(transport("next"), "waiting", index=index + 2, pending=True)
+    d.step(transport("next"), "ignored", index=index + 2)
+    d.step(pull(), index=index + 2, pending=True)
+    d.step(fault("execution", False))
+    d.step(pull())
+    d.step(pull(), index=index + 3, pending=False, in_flight=False)
+    d.step(pull(), index=index + 3)
+
+
+def test_manual_next_while_paused(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(transport("pause"), phase="paused")
+    # The old item is still fading out.
+    d.step(transport("next"), "waiting", index=0, intent="user_paused")
+    d.step(transport("next"), "ignored", index=0)
+    d.step(pull(), index=1, pending=False, in_flight=False, intent="user_paused", phase="paused")
+    d.step(transport("next", "notification"), "sent", index=2, phase="paused",
+           intent="user_paused", pending=False, in_flight=False)
+    d.step(pull(), index=2, phase="paused", silent=True)
+    d.step(transport("play"), index=2, intent="playing")
+    d.step(pull(), index=2, phase="playing")
+
+
+def test_manual_next_without_output(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(fault("open"))
+    d.step(advance(4000), None, phase="disconnected")
+    d.step(transport("next"), "discarded", index=0, pending=False, in_flight=False)
+    d.step(CRASH, "crashed")
+    d.step(fault("open"))
+    d.step(transport("start"), None, phase="failed")
+    d.step(transport("next"), "discarded", pending=False, in_flight=False)
+
+
+def _main_playback(snapshot):
+    return {name: snapshot[name] for name in
+            ("index", "current_source", "main_frames", "main_polls", "plays", "source")}
+
+
+def test_audition(sut):
+    d = control_driver(sut)
+    d.play()
+    before, now = _main_playback(d.snapshot), d.snapshot["now"]
+    d.step(transport("audition_again"), "rejected", audition="idle")
+    d.step(fault("media_files"))
+    d.step(transport("audition"), "rejected", audition="idle", phase="playing", intent="playing")
+    d.step(fault("media_files", False))
+    for action in ("audition", "audition_again"):
+        d.step(transport(action), audition="auditioning", **before)
+        d.step(pull(), phase="playing", audition_frames=64, **before)
+        for event in ("transition", "transition_ended"):
+            d.step(engine_event(event), **before)
+        for refused in ("pause", "play", "toggle", "next"):
+            d.step(transport(refused), "rejected", audition="auditioning", **before)
+        d.step(pull(32), audition_frames=96, **before)
+    d.step(transport("resume_autodj"), audition="idle", audition_frames=None, now=now, **before)
+    d.step(pull(), phase="playing", main_frames=before["main_frames"] + 64, now=now,
+           plays=before["plays"], index=before["index"])
+    # An audition can also come before any playback.
+    d.step(CRASH, "crashed", phase="idle")
+    before = {**_main_playback(d.snapshot), "main_frames": 0, "main_polls": 0}
+    d.step(transport("audition"), audition="auditioning", **before)
+    d.step(pull(), phase="playing", **before)
+
+
+def test_return_from_audition(sut):
+    d = control_driver(sut)
+    d.step(transport("resume_autodj"), "rejected", phase="idle")
+    d.play()
+    d.step(transport("audition"))
+    d.step(pull())
+    d.step(transport("resume_autodj"), intent="playing", audition="idle")
+    d.step(pull(), phase="playing", silent=False)
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), phase="paused")
+    d.step(transport("audition"), audition="auditioning")
+    d.step(pull())
+    frames = d.snapshot["main_frames"]
+    d.step(transport("resume_autodj"), intent="playing", audition="idle")
+    d.step(pull(), phase="playing", silent=False, main_frames=frames + 64)
+
+
+def test_source_switch(sut):
+    d = control_driver(sut)
+    d.play()
+    first = d.snapshot["source"]
+    item = d.snapshot["now"]
+    # The item that plays stays; the one prepared for the old source never starts.
+    d.step(switch_source(7), source=7, current_source=first, index=0, now=item)
+    d.step(pull(), current_source=first, index=0, now=item)
+    d.step(transport("next"), "sent")
+    d.step(pull(), current_source=7, index=1)
+    before = _main_playback(d.snapshot)
+    d.step(fault("persistence"))
+    d.step(switch_source(8), "rejected", **before)
+    d.step(transport("next"), "sent")
+    d.step(pull(), current_source=7, source=7, index=2)
+    # What was published had been saved.
+    d.step(CRASH, "crashed", source=7)
+    d.step(switch_source(9), source=9)
+    d.step(CRASH, "crashed", source=9)
+    d.play()
+    d.step(OBSERVE, "snapshot", source=9, current_source=9)
+
+
+def test_interruption_resume(sut):
+    d = control_driver(sut)
+    d.play()
+    interrupted = {"phase": "paused", "resume_owed": True, "pause_reason": "interruption"}
+    d.step(focus("interruption_began"), **interrupted)
+    d.step(pull(), silent=True, **interrupted)
+    d.step(focus("observation_delayed"), **interrupted)
+    index = d.snapshot["index"]
+    d.step(transport("next", "notification"), "sent", index=index + 1, **interrupted)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(advance(600000), None, **interrupted)
+    d.step(focus("interruption_ended"), intent="playing", resume_owed=False)
+    d.step(pull(), phase="playing")
+    cancelled = {"phase": "paused", "intent": "user_paused", "resume_owed": False}
+    for cancel in (transport("pause", "session"), focus("observation_lost"),
+                   focus("observation_failed"), focus("focus_lost_permanently")):
+        d.step(focus("interruption_began"), resume_owed=True)
+        d.step(cancel, **cancelled)
+        d.step(focus("interruption_ended"), **cancelled)
+        d.step(transport("play"), intent="playing")
+        d.step(pull(), phase="playing")
+    d.step(focus("interruption_began"), resume_owed=True)
+    d.step(transport("play"), intent="playing", resume_owed=False)
+    d.step(pull(), phase="playing")
+    # A pause by the user or a removed device is no interruption.
+    for stop in (transport("pause"), focus("output_became_noisy")):
+        d.step(stop, **cancelled)
+        d.step(focus("interruption_began"), **cancelled)
+        d.step(focus("interruption_ended"), **cancelled)
+        d.step(transport("play"), intent="playing")
+        d.step(pull(), phase="playing")
+
+
+def test_output_recovery(sut):
+    d = control_driver(sut)
+    d.step(fault("open"))
+    d.step(transport("start"), None, phase="failed")
+    d.step(CRASH, "crashed")
+    d.play()
+    for error in (*HARMLESS_ERRORS, "other"):
+        d.step(audio_error(error), phase="playing", output="running")
+        d.step(pull(), phase="playing", output="running")
+    index = d.snapshot["index"]
+    d.step(fault("open"))
+    d.step(advance(4000), None, phase="disconnected", output="lost", intent="playing")
+    for _ in range(3):
+        d.step(advance(2000), None, phase="disconnected", output="lost")
+    d.step(pull(), "rejected", phase="disconnected")
+    d.step(fault("open", False))
+    d.step(advance(2000), None, intent="playing")
+    d.step(pull(), phase="playing", output="running", index=index)
+
+
+def test_stream_sleep(sut):
+    d = control_driver(sut)
+    d.step(SLEEP, "rejected")
+    d.play()
+    d.step(SLEEP, "rejected", output="running")
+    for origin in ("app", "session", "notification"):
+        d.step(transport("pause", origin), phase="paused")
+        d.step(SLEEP, "rejected", output="running")
+        d.step(pull(), phase="paused", silent=True)
+        d.step(SLEEP, output="suspended_paused", phase="paused")
+        d.step(pull(), "rejected", output="suspended_paused")
+        d.step(advance(600000), None, output="suspended_paused", phase="paused")
+        d.step(transport("play", origin), output="running", intent="playing")
+        d.step(pull(), phase="playing", silent=False)
+    # The silence of an earlier pause does not count for the next one.
+    d.step(transport("pause"))
+    d.step(pull(), silent=True)
+    d.step(transport("play"))
+    d.step(transport("pause"))
+    d.step(SLEEP, "rejected", output="running")
+
+
+def test_lock_miss(sut):
+    d = control_driver(sut)
+    d.play()
+    before = _main_playback(d.snapshot)
+    d.step(transport("next"), "sent")
+    d.step(fault("render_lock_miss"))
+    for count in (1, 2):
+        d.step(pull(48), silent=True, in_flight=True, render_lock_misses=count,
+               render_lock_missed_frames=48 * count, **before)
+    d.step(fault("render_lock_miss", False))
+    d.step(pull(), silent=False, render_lock_misses=2, index=1, phase="playing")
+
+
+def test_event_overflow_is_reported(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(fault("overflow"))
+    d.step(transport("next"), "sent")
+    d.step(pull(), index=1, phase="playing")
+    if d.dropped != 1:
+        raise ConformanceFailure(f"one event was lost, but dropped is {d.dropped}")
+    d.step(fault("overflow", False))
+    d.step(pull(), index=1)
+    d.step(engine_event("transition"))
+    d.step(engine_event("transition_ended"), index=2)
+    if d.dropped != 1:
+        raise ConformanceFailure("dropped changed without a loss")
+
+
+def test_interruption_stops_audition(sut):
+    d = control_driver(sut)
+    for event in ("interruption_began", "output_became_noisy"):
+        d.play()
+        d.step(transport("audition"), audition="auditioning")
+        d.step(pull(), phase="playing")
+        stopped = {"audition": "idle", "phase": "paused", "resume_owed": False}
+        _expect_state(f"{event} during an audition", d.step(focus(event)), **stopped)
+        _expect_state(f"after {event}", d.step(focus("interruption_ended")), **stopped)
+        d.step(pull(), phase="paused", silent=True)
+        d.step(CRASH, "crashed")
+
+
+def test_removed_output_cancels_resume(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(focus("interruption_began"), resume_owed=True)
+    d.step(pull(), phase="paused")
+    _expect_state("output removed during a call", d.step(focus("output_became_noisy")),
+                  resume_owed=False, phase="paused")
+    _expect_state("after the call", d.step(focus("interruption_ended")),
+                  resume_owed=False, phase="paused")
+
+
+def _dormant(d):
+    d.play()
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+
+
+def test_dormant_error_recovers(sut):
+    d = control_driver(sut)
+    for error in ("stream_invalidated", "other"):
+        # No time passes: only a player that the error itself wakes has tried to reopen.
+        _dormant(d)
+        d.step(fault("open"))
+        d.step(audio_error(error), None)
+        _expect_state(f"{error} while dormant, and reopening fails", d.step(advance(0), None),
+                      output="lost", phase="disconnected")
+        d.step(CRASH, "crashed")
+        # Reopening works, so the output is never shown as lost.
+        _dormant(d)
+        d.step(audio_error(error), None)
+        for ms in (0, 60000, 2000):
+            _expect_state(f"{error} while dormant, {ms} ms later", d.step(advance(ms), None),
+                          phase="paused")
+        d.step(CRASH, "crashed")
+
+
+def test_event_overflow_keeps_state(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(transport("next"), "sent")
+    second = d.step(pull(), index=1)["now"]
+    d.step(transport("stop"), phase="idle")
+    d.step(transport("start"), index=0)
+    first = d.step(pull(), phase="playing")["now"]
+    if first == second:
+        raise ConformanceFailure("two items share one id")
+    d.step(fault("overflow"))
+    d.step(transport("next"), "sent")
+    d.step(pull(), index=1)
+    d.step(fault("overflow", False))
+    _expect_state("the displayed item after a lost event", d.step(pull(), index=1), now=second)
 
 
 CASES = (
@@ -255,4 +583,21 @@ CASES = (
     Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
     Case("persistence.feedback", "FP-DATA-009", test_feedback),
     Case("persistence.session", "FP-DATA-002", test_unsaved_session),
+    Case("control.phase", "FP-ORCH-001", test_phase),
+    Case("control.transport", "FP-ORCH-004", test_transport),
+    Case("control.next", "FP-ORCH-005", test_manual_next),
+    Case("control.next_paused", "FP-ORCH-005", test_manual_next_while_paused),
+    Case("control.next_without_output", "FP-ORCH-005", test_manual_next_without_output),
+    Case("control.audition", "FP-ORCH-006", test_audition),
+    Case("control.resume_autodj", "FP-ORCH-007", test_return_from_audition),
+    Case("control.source_switch", "FP-ORCH-008", test_source_switch),
+    Case("control.interruption", "FP-ORCH-010", test_interruption_resume),
+    Case("control.output_recovery", "FP-ORCH-012", test_output_recovery),
+    Case("control.stream_sleep", "FP-AUD-004", test_stream_sleep),
+    Case("control.lock_miss", "FP-AUD-003", test_lock_miss),
+    Case("control.overflow", "FP-AUD-004", test_event_overflow_is_reported),
+    Case("control.audition_interruption", "FP-ORCH-011", test_interruption_stops_audition),
+    Case("control.noisy_interruption", "FP-ORCH-010", test_removed_output_cancels_resume),
+    Case("control.dormant_error", "FP-ORCH-012", test_dormant_error_recovers),
+    Case("control.overflow_state", "FP-ORCH-003", test_event_overflow_keeps_state),
 )

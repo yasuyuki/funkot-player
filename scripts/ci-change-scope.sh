@@ -5,7 +5,8 @@
 #                            or the browser UI.
 #   native                   false when every changed file is frontend or documentation,
 #                            which the Rust build and tests do not read.
-#   tck                      true for the spec, harness, SUT, or native implementation.
+#   tck                      true for the spec, harness, SUT, playback models, or native
+#                            implementation.
 #   cycle_reference          true when the change can reach the diagnostic cycle reference
 #                            example: the example, transport_fade.rs, build.rs, or the core pin.
 #   dev_attribution          true when the change touches dev.sh, dev_source_guard.py,
@@ -86,6 +87,11 @@ classify() {
     while IFS= read -r path; do
         case $path in
             src-tauri/*|funkot-core.commit|rust-toolchain.toml) tck=true ;;
+            # Trace validation replays traces on these models. Its TLC pin must match the script's.
+            verification/transport_phase/*|verification/audition/*|verification/manual_next/*|\
+            verification/audio_focus/*|verification/stream_sleep/*|verification/source_switch/*|\
+            verification/check_source_switch.py)
+                tck=true ;;
         esac
         # Same inputs as the former android-dependencies.yml pull_request paths.
         case $path in

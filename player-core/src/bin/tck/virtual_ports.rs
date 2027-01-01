@@ -209,7 +209,8 @@ impl CoreEngine for Fake {
         Some(self.index)
     }
     fn next_ready(&self) -> bool {
-        self.prepared
+        // A running transition has already taken the next item.
+        self.prepared && self.transition_source.is_none()
     }
     fn finished(&self) -> bool {
         self.stopped

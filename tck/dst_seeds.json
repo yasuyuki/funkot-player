@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "playback": [1, 4, 8, 11, 26, 36, 37],
+    "transport_phase": [1, 2, 3],
+    "audition": [4, 5],
+    "manual_next": [2, 3, 8, 25],
+    "audio_focus": [1, 2, 7],
+    "stream_sleep": [1, 2, 113]
+  }
+}

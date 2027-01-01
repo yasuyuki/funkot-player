@@ -95,9 +95,7 @@ ext.PermanentRequirement("FP-ORCH-015") {
 }
 
 orchestration_gaps = [impl.Bind(ref.requirement(r)) {
-    unverified = [impl.Gap {reason = "The control smoke test does not cover the full playback model or library operations."}]
+    unverified = [impl.Gap {reason = "The TCK cannot yet drive library operations."}]
 } for r in [
-    "FP-ORCH-001", "FP-ORCH-003", "FP-ORCH-004", "FP-ORCH-005"
-    "FP-ORCH-006", "FP-ORCH-007", "FP-ORCH-008", "FP-ORCH-010"
-    "FP-ORCH-011", "FP-ORCH-012", "FP-ORCH-013", "FP-ORCH-014", "FP-ORCH-015"
+    "FP-ORCH-013", "FP-ORCH-014", "FP-ORCH-015"
 ]]

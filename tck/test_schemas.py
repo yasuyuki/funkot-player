@@ -2,10 +2,14 @@
 
 import copy
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
+from control import transport
+from fake_player import FakePlayer
 from json_schema import DRAFT, SCHEMA_DIR, Schema, SchemaError, ValidationError, parse
 
 TRACK = {"content_hash": "h1", "preferred_path": "/music/a.mp3", "title": "A", "artist": "B"}
@@ -132,6 +136,21 @@ class SchemasTest(unittest.TestCase):
         self.assert_near_misses(schema, req, [
             (["extra"], 0), (["frames"], 0), (["sample_rate"], -1), (["lock_miss"], 1),
             (["samples", 1], 4294967296), (["samples", 0], -1), (["op"], "seal"),
+        ])
+
+    def test_control_snapshot_rejects_near_misses(self):
+        schema = Schema.load("tck-wire")
+        with tempfile.TemporaryDirectory() as directory:
+            player = FakePlayer(Path(directory), "none")
+            player.execute(transport("start"))
+            reply = {"type": "res", "id": "1", "ok": True, "outcome": "accepted", "error": None,
+                     "dropped": 0, "snapshot": player.snapshot()}
+        schema.validate(reply)
+        self.assert_near_misses(schema, reply, [
+            (["snapshot", "phase"], "buffering"), (["snapshot", "phase"], REMOVED),
+            (["snapshot", "intent"], "paused"), (["snapshot", "output"], "asleep"),
+            (["snapshot", "index"], -1), (["snapshot", "resume_owed"], REMOVED),
+            (["snapshot", "render_lock_misses"], REMOVED), (["dropped"], -1),
         ])
 
     def test_trace_envelope_schema_rejects_near_misses(self):

@@ -28,7 +28,7 @@
     },
     "control_req": {"type":"object","properties":{"type":{"const":"req"},"id":{"$ref":"#/$defs/id"},"op":{"const":"control"},"run_id":{"$ref":"#/$defs/id"},"command":{"$ref":"#/$defs/control_command"}},"required":["type","id","op","run_id","command"],"additionalProperties":false},
     "control_command": {
-      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog. engine_event delivers a transition or completion on the active engine immediately. render_lock_miss silences a pull without advancing either engine. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
+      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog. engine_event delivers a transition or completion on the active engine immediately. From transition to transition_ended, the engine has no next item ready. render_lock_miss silences a pull without advancing either engine. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
       "oneOf": [
         {"type":"object","properties":{"kind":{"const":"transport"},"action":{"enum":["start","stop","play","pause","resume","toggle","next","audition","audition_again","resume_autodj"]},"origin":{"enum":["app","session","notification"]}},"required":["kind","action","origin"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"switch_source"},"source":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","source"],"additionalProperties":false},
@@ -43,7 +43,37 @@
         {"type":"object","properties":{"kind":{"const":"crash_restart"}},"required":["kind"],"additionalProperties":false}
       ]
     },
-    "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"type":"object"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
+    "control_snapshot": {
+      "description": "One consistent observation after the step. now and in_progress name items by opaque id. index counts the items of the current start. main_frames and main_polls count the work of the main engine. audition_frames is null without an audition. pending is a manual Next that waits, in_flight one that was sent and has not taken effect. A SUT may add members.",
+      "type": "object",
+      "properties": {
+        "phase": {"enum": ["idle", "starting", "playing", "paused", "stalled", "failed", "disconnected"]},
+        "intent": {"enum": ["ended", "playing", "user_paused", "interrupted_paused"]},
+        "supply": {"enum": ["idle", "starting", "ready", "stalled", "failed", "paused"]},
+        "output": {"enum": ["running", "suspended_paused", "reopening", "lost"]},
+        "audition": {"enum": ["idle", "auditioning"]},
+        "resume_owed": {"type": "boolean"},
+        "pause_reason": {"enum": ["user", "interruption", null]},
+        "source": {"type": "integer", "minimum": 0},
+        "current_source": {"type": "integer", "minimum": 0},
+        "index": {"type": "integer", "minimum": 0},
+        "main_frames": {"type": "integer", "minimum": 0},
+        "main_polls": {"type": "integer", "minimum": 0},
+        "audition_frames": {"type": ["integer", "null"], "minimum": 0},
+        "plays": {"type": "integer", "minimum": 0},
+        "finished": {"type": "boolean"},
+        "silent": {"type": "boolean"},
+        "render_lock_misses": {"type": "integer", "minimum": 0},
+        "render_lock_missed_frames": {"type": "integer", "minimum": 0},
+        "now": {"type": ["string", "null"]},
+        "in_progress": {"type": ["array", "null"], "items": {"type": "string"}},
+        "pending": {"type": "boolean"},
+        "in_flight": {"type": "boolean"},
+        "save_failed": {"type": "boolean"}
+      },
+      "required": ["phase", "intent", "supply", "output", "audition", "resume_owed", "pause_reason", "source", "current_source", "index", "main_frames", "main_polls", "audition_frames", "plays", "finished", "silent", "render_lock_misses", "render_lock_missed_frames", "now", "in_progress", "pending", "in_flight", "save_failed"]
+    },
+    "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"$ref":"#/$defs/control_snapshot"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
     "progress_input": {
       "description": "See tck/persistence_progress.json. Playlist identities are [playlist, run, entry], claims are [identity, index, live, cancelled], and progress is [consumed, failed]. Queue fill carries [entry, requested, usable, admitted].",
       "oneOf": [

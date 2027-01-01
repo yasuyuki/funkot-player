@@ -872,15 +872,6 @@ impl ControlCore {
 mod characterization {
     use super::*;
 
-    // Temporary CT (W1-04): retire in W1-05 when startup and rollback have TCK coverage.
-    #[test]
-    fn start_impl_can_retry_before_spawn() {
-        let c = ControlCore::new();
-        drop(c.begin_start().unwrap());
-        *c.begin_start().unwrap() = true;
-        assert_eq!(c.begin_start().unwrap_err(), "already started");
-    }
-
     // Temporary CT (W1-04): retire only on product decision to retry without
     // restart or promotion of post-Failed Start to the TCK (T-05).
     #[test]
@@ -890,30 +881,6 @@ mod characterization {
         c.set_phase(Phase::Failed);
         assert_eq!(c.begin_start().unwrap_err(), "already started");
         assert!(ControlCore::new().begin_start().is_ok());
-    }
-
-    // Temporary CT (W1-04): retire once W1-05 drives audition_transition and resume_autodj.
-    #[test]
-    fn return_from_audition_resumes_a_paused_mix() {
-        let c = ControlCore::new();
-        c.set_phase(Phase::Paused);
-        let paused = AtomicBool::new(true);
-        c.prepare_audition(
-            &paused,
-            || Ok(()),
-            |()| {
-                assert!(paused.load(Ordering::Acquire));
-                c.park_audition();
-                c.set_phase(Phase::Playing);
-                paused.store(false, Ordering::Release);
-                Ok(())
-            },
-        )
-        .unwrap();
-        c.resume_autodj(&paused, || {}, || {});
-        assert_eq!(c.phase(), Phase::Playing);
-        assert!(!paused.load(Ordering::Acquire));
-        assert!(!c.session.lock().unwrap().paused);
     }
 }
 

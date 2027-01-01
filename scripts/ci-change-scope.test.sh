@@ -198,14 +198,23 @@ classified verification/output_guard/check.py \
     | expect "$(flags proof_output_guard=true)" 'output guard verifier'
 
 classified verification/check_source_switch.py \
-    | expect "$(flags proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'shared tlc runner'
+    | expect "$(flags tck=true proof_tlc_source_switch=true proof_tlc_manual_next=true proof_tlc_audition=true proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_cache_lifecycle=true)" 'shared tlc runner'
 
 classified verification/check_transport_phase.py \
     | expect "$(flags proof_tlc_transport_phase=true proof_tlc_audio_focus=true proof_tlc_manual_next=true)" 'transport phase and shared function parser'
 
 classified verification/check_audio_focus.py verification/audio_focus/AudioFocus.tla \
     .claude/skills/verify-audio-focus/SKILL.md .claude/skills/verify-android-app/SKILL.md \
-    | expect "$(flags proof_tlc_audio_focus=true)" 'audio focus model and skills'
+    | expect "$(flags tck=true proof_tlc_audio_focus=true)" 'audio focus model and skills'
+
+classified verification/manual_next/ManualNextPortTrace.tla \
+    | expect "$(flags tck=true proof_tlc_manual_next=true)" 'manual Next trace model'
+
+classified verification/source_switch/SourceSwitchTrace.tla \
+    | expect "$(flags tck=true proof_tlc_source_switch=true)" 'source switch trace model'
+
+classified verification/audition/AuditionTrace.tla \
+    | expect "$(flags tck=true proof_tlc_audition=true)" 'audition trace model'
 
 for file in .github/workflows/checks.yml scripts/ci-change-scope.sh verification/model.tla; do
     classified docs/a.md "$file" | expect "$everything" "$file"
