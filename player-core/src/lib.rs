@@ -42,7 +42,7 @@ pub mod wire {
     use serde_json::{Map, Value};
 
     pub const WIRE_VERSION: u64 = 1;
-    pub const SPEC_EDITION: &str = "1.0.0";
+    pub const SPEC_EDITION: &str = "1.1.0";
 
     #[derive(Debug, Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]

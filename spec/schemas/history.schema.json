@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/history.schema.json",
+  "title": "history.json",
+  "description": "Play count and last play by content hash. The file has no version member. Unknown members of a record are ignored.",
+  "type": "object",
+  "additionalProperties": { "$ref": "#/$defs/record" },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "Stays at the maximum instead of overflowing.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "last_played_ms": {
+          "description": "Unix time in milliseconds.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      },
+      "required": ["count", "last_played_ms"]
+    }
+  }
+}

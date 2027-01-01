@@ -15,7 +15,11 @@ from pathlib import Path
 from fake_player import FakePlayer
 from fake_library import FakeLibrary
 
+CAPABILITIES = ["handshake", "audio", "persistence", "control"]
+OPTIONAL_CAPABILITIES = ["tags", "history", "now_playing", "feedback", "import", "labeling"]
 HANDSHAKE_FAULTS = {
+    # Not a fault: the optional capabilities are declared, but no op serves them.
+    "declares_optional": {"capabilities": CAPABILITIES + OPTIONAL_CAPABILITIES},
     "wrong_wire_version": {"wire_version": 2},
     "boolean_wire_version": {"wire_version": True},
     "wrong_edition": {"spec_edition": "2.0.0"},
@@ -74,7 +78,7 @@ def handshake(request, fault):
         }
     reply = {
         "type": "res", "id": request["id"], "ok": True, "wire_version": 1,
-        "spec_edition": "1.0.0", "sut_name": "fake", "capabilities": ["handshake", "audio", "persistence", "control"],
+        "spec_edition": "1.1.0", "sut_name": "fake", "capabilities": CAPABILITIES,
     }
     return {**reply, **HANDSHAKE_FAULTS.get(fault, {})}
 

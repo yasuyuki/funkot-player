@@ -46,6 +46,42 @@ TRACE = {
     "v": 1, "seq": 0, "run_id": "r1", "actor": "control", "ev": "accepted", "op": "play",
     "data": {},
 }
+LEDGER = {"entries": [{
+    "req_id": "FP-UI-001", "test_id": "ui.example", "issue": 1,
+    "removal_condition": "fixed", "reason": "example",
+}]}
+TRACK_TAGS = {
+    "schema_version": 2,
+    "generation": 18446744073709551615,
+    "tracks": {
+        "h1": {"year": {"mode": "set", "value": 2024},
+               "manual_additions": ["R&B/Soul", "日本 語"],
+               "suppressed_auto_tags": ["Pop"]},
+        "h2": {"year": {"mode": "auto"}, "manual_additions": [], "suppressed_auto_tags": []},
+        "h3": {"year": {"mode": "unset"}},
+        "h4": {},
+    },
+}
+HISTORY = {"h1": {"count": 4294967295, "last_played_ms": 1700000000123}}
+PLAY = {"at_ms": 1700000000123, "hash": "h1", "origin": "manual"}
+NOW_PLAYING = {"version": 1, "title": "曲\"名", "artist": "", "playing": True}
+UI_DENSITY = {
+    "schema_version": 1,
+    "conditions": {
+        "screens": ["library", "up_next"],
+        "viewports": {"desktop": {"width": 1280, "height": 900, "input": "fine"},
+                      "narrow": {"width": 412, "height": 915, "input": "coarse"}},
+        "locales": ["en", "ja", "id"],
+    },
+    "control_min_size": {"fine": {"width": 28, "height": 28},
+                         "coarse": {"width": 44, "height": 44}},
+    "reachability": {"after_scrolling": "every_enabled_control",
+                     "without_scrolling": ["play_pause", "next_track"]},
+    "visible_rows": [{"screen": "library", "viewport": "narrow", "min_rows": 11}],
+    "text_enlargement": {"scale_percent": 200, "clipping": "forbidden"},
+    "truncation_exceptions": [{"screen": "library", "text": "track_title",
+                               "full_text_in": "detail", "reason": "rows keep one height"}],
+}
 REMOVED = object()
 
 
@@ -77,6 +113,27 @@ class SchemasTest(unittest.TestCase):
                 Schema.load(name)
         with self.assertRaises(SchemaError):
             Schema({"$schema": DRAFT, "properties": {"a": {"multipleOf": 2}}})
+
+    def test_size_keywords(self):
+        for keyword, accepted, rejected in (
+            ("maxLength", "ab", "abc"), ("minItems", [1, 1], [1]),
+            ("minProperties", {"a": 1, "b": 1}, {"a": 1}),
+        ):
+            with self.subTest(keyword=keyword):
+                schema = Schema({"$schema": DRAFT, keyword: 2})
+                schema.validate(accepted)
+                with self.assertRaises(ValidationError):
+                    schema.validate(rejected)
+
+    def test_ledger_accepts_only_the_five_requirement_areas(self):
+        schema = Schema.load("xfail-ledger")
+        for area in ("ORCH", "DATA", "AUD", "PLAT", "UI"):
+            schema.validate(changed(LEDGER, ["entries", 0, "req_id"], f"FP-{area}-001"))
+        self.assert_near_misses(schema, LEDGER, [
+            (["entries", 0, "req_id"], req_id) for req_id in (
+                "FP-UX-001", "FP-ui-001", "FP-UI-01", "FP-UI-0001", "FP-UI-001\n", "FP--001",
+                "XFP-UI-001", "FP-UIPLAT-001")
+        ])
 
     def test_control_steps(self):
         wire = Schema.load("tck-wire")
@@ -159,6 +216,94 @@ class SchemasTest(unittest.TestCase):
         self.assert_near_misses(schema, TRACE, [
             (["v"], 2), (["seq"], -1), (["seq"], 0.5), (["run_id"], ""), (["actor"], "session"),
             (["ev"], "accepted\n"), (["op"], REMOVED), (["data"], []), (["time"], 1),
+        ])
+
+    def test_track_tags_schema_rejects_near_misses(self):
+        schema = Schema.load("track-tags")
+        schema.validate(TRACK_TAGS)
+        schema.validate({"schema_version": 2})
+        schema.validate(changed(TRACK_TAGS, ["added_later"], 1))
+        tag = ["tracks", "h1", "manual_additions", 0]
+        for text in ("a", "a" * 128, "🎵" * 128, "a\u3000b"):
+            schema.validate(changed(TRACK_TAGS, tag, text))
+        year = ["tracks", "h1", "year"]
+        self.assert_near_misses(schema, TRACK_TAGS, [
+            (["schema_version"], 1), (["schema_version"], 3), (["schema_version"], REMOVED),
+            (["generation"], -1), (["generation"], 18446744073709551616),
+            (["tracks"], []), (["tracks", "h4"], None),
+            (year, None), (year, 2024), (year + ["mode"], "manual"), (year + ["mode"], REMOVED),
+            (year + ["value"], REMOVED), (year + ["value"], 999), (year + ["value"], 10000),
+            (year + ["value"], "2024"),
+            (["tracks", "h1", "manual_additions"], None),
+            (["tracks", "h1", "suppressed_auto_tags", 0], " Pop"),
+            # The tag form of schema version 1.
+            (tag, {"kind": "genre", "value": "Pop"}),
+            *((tag, text) for text in
+              ("", " ", "a ", "\u3000a", "a\u00a0", "a\nb", "a\n", "a\u0085b", "a" * 129)),
+        ])
+
+    def test_history_schema_rejects_near_misses(self):
+        schema = Schema.load("history")
+        schema.validate(HISTORY)
+        schema.validate({})
+        schema.validate(changed(HISTORY, ["h1", "added_later"], 1))
+        self.assert_near_misses(schema, HISTORY, [
+            (["h1"], 1), (["h1", "count"], REMOVED), (["h1", "count"], -1),
+            (["h1", "count"], 4294967296), (["h1", "count"], 1.5),
+            (["h1", "last_played_ms"], REMOVED), (["h1", "last_played_ms"], "2026-01-01"),
+            (["h1", "last_played_ms"], 18446744073709551616),
+        ])
+        with self.assertRaises(ValidationError):
+            schema.validate([])
+
+    def test_play_log_schema_rejects_near_misses(self):
+        schema = Schema.load("play-log")
+        schema.validate(PLAY)
+        for origin in ("automatic", REMOVED):
+            schema.validate(changed(PLAY, ["origin"], origin))
+        schema.validate(changed(PLAY, ["added_later"], 1))
+        self.assert_near_misses(schema, PLAY, [
+            (["at_ms"], REMOVED), (["at_ms"], -1), (["at_ms"], "1"),
+            (["at_ms"], 18446744073709551616), (["hash"], REMOVED), (["hash"], None),
+            (["origin"], "playlist"), (["origin"], "Manual"), (["origin"], None),
+        ])
+
+    def test_now_playing_schema_rejects_near_misses(self):
+        schema = Schema.load("now-playing")
+        schema.validate(NOW_PLAYING)
+        schema.validate({"version": 1, "title": "", "artist": "", "playing": False})
+        self.assert_near_misses(schema, NOW_PLAYING, [
+            (["version"], 2), (["version"], True), (["version"], REMOVED),
+            (["title"], None), (["title"], REMOVED), (["artist"], None), (["artist"], REMOVED),
+            (["playing"], "true"), (["playing"], REMOVED), (["path"], "/music/a.mp3"),
+        ])
+
+    def test_ui_density_schema_rejects_near_misses(self):
+        schema = Schema.load("ui-density")
+        schema.validate(UI_DENSITY)
+        schema.validate(changed(UI_DENSITY, ["truncation_exceptions"], []))
+        exception = UI_DENSITY["truncation_exceptions"][0]
+        self.assert_near_misses(schema, UI_DENSITY, [
+            *(([name], REMOVED) for name in UI_DENSITY),
+            (["schema_version"], 2), (["framework"], "svelte"),
+            (["conditions", "screens"], []), (["conditions", "screens"], ["library", "library"]),
+            (["conditions", "viewports"], {}),
+            (["conditions", "viewports", "narrow", "input"], "pen"),
+            (["conditions", "viewports", "narrow", "width"], 0),
+            (["conditions", "locales"], []), (["conditions", "locales", 0], "English"),
+            (["control_min_size", "coarse"], REMOVED),
+            (["control_min_size", "fine", "height"], 0),
+            (["reachability", "after_scrolling"], "most_controls"),
+            (["reachability", "without_scrolling"], []),
+            (["visible_rows"], []), (["visible_rows", 0, "min_rows"], 0),
+            (["visible_rows", 0, "viewport"], REMOVED),
+            (["visible_rows", 0, "screen"], "section.library"),
+            (["text_enlargement", "scale_percent"], 199),
+            (["text_enlargement", "clipping"], "allowed"),
+            (["truncation_exceptions", 0, "text"], ".title-text"),
+            (["truncation_exceptions", 0, "full_text_in"], "nowhere"),
+            (["truncation_exceptions", 0, "reason"], " "),
+            (["truncation_exceptions"], [exception, exception]),
         ])
 
 

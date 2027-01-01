@@ -12,7 +12,7 @@ schema PermanentRequirement[req_id: str](ael.Requirement):
     migration_window?: str # How long an implementation may still follow a retired requirement.
 
     check:
-        regex.match(id, "^FP-(ORCH|DATA|AUD|PLAT)-[0-9]{3}$"), "a permanent requirement ID has the form FP-ORCH-001, with area ORCH, DATA, AUD or PLAT"
+        regex.match(id, "^FP-(ORCH|DATA|AUD|PLAT|UI)-[0-9]{3}$"), "a permanent requirement ID has the form FP-ORCH-001, with area ORCH, DATA, AUD, PLAT or UI"
         superseded_by if status == "superseded", "a superseded requirement must name superseded_by"
         status == "superseded" if superseded_by, "only a superseded requirement has superseded_by"
         (migration_window and len(migration_window.strip()) > 0) if status != "normative", "a retired requirement must state its migration_window"

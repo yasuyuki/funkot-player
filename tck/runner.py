@@ -10,13 +10,14 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # A run leaves the checkout unchanged.
 
 import dst
-from conformance import CASES, DefectObserved
+from conformance import CASES, CapabilityNotDeclared, DefectObserved
 from json_schema import Schema, parse
 from sut import Checkout, ConformanceFailure, IsolationFailure, SetupError, isolated_sut, split_command
 
 EXIT_STATUS = """\
 exit status:
-  0  every test passed, or failed as the ledger expects
+  0  every test passed, failed as the ledger expects, or was skipped because the
+     implementation does not declare the optional capability that the test needs
   1  a test failed, a ledger entry passed (XPASS), or a run was not isolated
   2  the harness could not run: bad arguments, ledger or --sut command
 """
@@ -47,7 +48,9 @@ def run_case(case, argv, checkout, timeout, expected):
     """Run one test and return (accepted, outcome, detail)."""
     try:
         with isolated_sut(argv, checkout, timeout) as sut:
-            case.run(sut)
+            case.execute(sut)
+    except CapabilityNotDeclared as absence:
+        return True, "SKIP", str(absence)
     except ConformanceFailure as failure:
         detail = f"{failure}\n{failure.diagnostics}".rstrip()
         # Only the listed defect is expected, not another failure of the same test.

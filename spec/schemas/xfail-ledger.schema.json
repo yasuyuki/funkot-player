@@ -20,7 +20,7 @@
         "req_id": {
           "description": "The permanent requirement ID that the test checks.",
           "type": "string",
-          "pattern": "^FP-(ORCH|DATA|AUD|PLAT)-[0-9]{3}$"
+          "pattern": "^FP-(ORCH|DATA|AUD|PLAT|UI)-[0-9]{3}$"
         },
         "test_id": {
           "description": "The test ID that the runner prints. Each ID appears once.",

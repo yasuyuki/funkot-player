@@ -15,6 +15,10 @@
       "minLength": 1
     },
     "wire_version": { "type": "integer", "minimum": 1 },
+    "optional_capability": {
+      "description": "A feature that a SUT may leave out. The harness skips the tests of an optional capability that the handshake does not declare. tags: tags and year of a track. history: play counts and the play log. now_playing: the current-track API. feedback: the feedback ZIP. import: shared audio files. labeling: the labeling mode.",
+      "enum": ["tags", "history", "now_playing", "feedback", "import", "labeling"]
+    },
     "req": {
       "oneOf": [
         { "$ref": "#/$defs/handshake_req" },
@@ -342,7 +346,7 @@
         },
         "sut_name": { "type": "string", "minLength": 1 },
         "capabilities": {
-          "description": "Groups of ops and events that the SUT supports.",
+          "description": "Groups of ops and events that the SUT supports. Every SUT declares handshake, audio, persistence and control. optional_capability lists the others, and the harness ignores a name that it does not know.",
           "type": "array",
           "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
           "contains": { "const": "handshake" },

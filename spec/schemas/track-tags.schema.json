@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/track-tags.schema.json",
+  "title": "track-tags.json, schema version 2",
+  "description": "The user's edits to the tags and year of each track. An omitted optional member has the default given here, and unknown members are ignored. The reader also applies rules that this schema cannot express: a tag is in Unicode NFC, tags that differ only in ASCII case are one tag, and a track has at most 128 different manual additions.",
+  "type": "object",
+  "properties": {
+    "schema_version": { "const": 2 },
+    "generation": {
+      "description": "Increases by one with each save that changes the file.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615,
+      "default": 0
+    },
+    "tracks": {
+      "description": "Edits by content hash.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/track" },
+      "default": {}
+    }
+  },
+  "required": ["schema_version"],
+  "$defs": {
+    "track": {
+      "type": "object",
+      "properties": {
+        "year": { "$ref": "#/$defs/year", "default": { "mode": "auto" } },
+        "manual_additions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tag" },
+          "default": []
+        },
+        "suppressed_auto_tags": {
+          "description": "Embedded tags that the user removed.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/tag" },
+          "default": []
+        }
+      }
+    },
+    "year": {
+      "description": "auto follows the embedded year, set replaces it and unset hides it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "mode": { "enum": ["auto", "unset"] } },
+          "required": ["mode"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": { "const": "set" },
+            "value": { "type": "integer", "minimum": 1000, "maximum": 9999 }
+          },
+          "required": ["mode", "value"]
+        }
+      ]
+    },
+    "tag": {
+      "description": "Not blank, without control characters, and without white space at either end.",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]([^\\u0000-\\u001f\\u007f-\\u009f]*[^\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000])?$"
+    }
+  }
+}

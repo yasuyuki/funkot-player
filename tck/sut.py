@@ -16,7 +16,7 @@ from pathlib import Path
 from json_schema import Schema, ValidationError, parse
 
 WIRE_VERSION = 1
-SPEC_EDITION = "1.0.0"
+SPEC_EDITION = "1.1.0"
 WORKDIR_ENV = "FUNKOT_TCK_WORKDIR"
 WIRE = Schema.load("tck-wire")
 
@@ -137,6 +137,7 @@ class Sut:
         self.stderr = stderr
         self.timeout = timeout
         self.events = []
+        self.declaration = None  # The res to an accepted handshake.
         self.next_id = 1
         self.lines = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()

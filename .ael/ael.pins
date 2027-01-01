@@ -922,6 +922,11 @@
         }
       },
       "verifier_symbols": {
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_capability_gate_hides_no_failure": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "a064a6aec53f11fe7b92a12f3e8578ce04292eab132b97d3d93f35161f40251d",
+          "body_hash": "39d287bb6018b66792ac9719e85ab26fc43d173df1305f5681d6a8fb2794941b"
+        },
         "tck::test_self_sensitivity::SelfSensitivityTest::test_conforming_sut_passes": {
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "4b73d1ccce7d6f083bfafccb25e747149074f08812f763ba58a31ba75e3911d4",
@@ -931,6 +936,11 @@
           "file": "tck/test_self_sensitivity.py",
           "signature_hash": "b073cc7a71989fabe5591cf3102f25d69052970001ada79e23cbfdbce644622f",
           "body_hash": "b0f2ab6c7dcc75e364f23d8f69bd9e2c0653be8a537b0651526436c0d5ac29fd"
+        },
+        "tck::test_self_sensitivity::SelfSensitivityTest::test_undeclared_optional_capability_skips_only_its_tests": {
+          "file": "tck/test_self_sensitivity.py",
+          "signature_hash": "8b33ddd004274bfb2a14e4699bbc7b4cbbc8bed02c696546a54a083e43a70004",
+          "body_hash": "d2f7f6b0dfb708b89a5a09b2650de935070f9e7c01ee5dc52009975a36f3b96b"
         }
       }
     },

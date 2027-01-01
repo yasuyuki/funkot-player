@@ -16,7 +16,11 @@ sys.dont_write_bytecode = True
 
 import dst
 import runner
+from conformance import Case, ConformanceFailure, control_driver
 from fake_player import FAULTS
+from fake_sut import OPTIONAL_CAPABILITIES
+from json_schema import ValidationError
+from sut import WIRE
 
 FAKE_SUT = Path(__file__).with_name("fake_sut.py")
 ENTRY = {
@@ -123,6 +127,39 @@ class SelfSensitivityTest(unittest.TestCase):
                 status, output = self.run_fake(behavior)
                 self.assertEqual(status, 0, output)
                 self.assertEqual(output.count("PASS "), len(runner.CASES), output)
+
+    def test_undeclared_optional_capability_skips_only_its_tests(self):
+        self.assertEqual(
+            OPTIONAL_CAPABILITIES, WIRE.document["$defs"]["optional_capability"]["enum"])
+        # The body makes its own handshake, as the tests of a required capability do.
+        cases = tuple(Case(f"optional.{name}", "FP-UI-001", control_driver, capability=name)
+                      for name in OPTIONAL_CAPABILITIES)
+        for behavior, outcome in (("none", "SKIP"), ("declares_optional", "PASS")):
+            with self.subTest(behavior=behavior), \
+                    mock.patch.object(runner, "CASES", (*runner.CASES, *cases)):
+                status, output = self.run_fake(behavior)
+                self.assertEqual(status, 0, output)
+                for case in cases:
+                    self.assertIn(f"{outcome} {case.test_id} [FP-UI-001]", output)
+                    reason = f"the SUT does not declare {case.capability}"
+                    self.assertEqual(reason in output, outcome == "SKIP", output)
+                self.assertEqual(output.count("SKIP "), len(cases) * (outcome == "SKIP"), output)
+
+    def test_capability_gate_hides_no_failure(self):
+        def fail(sut):
+            raise ConformanceFailure("broken feature")
+
+        with self.assertRaises(ValidationError):
+            Case("optional.typo", "FP-UI-001", fail, capability="tag")
+        case = Case("optional.tags", "FP-UI-001", fail, capability="tags")
+        for fault, outcome, *arguments in (
+            ("declares_optional", "FAIL"), ("undeclared_handshake", "FAIL"), ("crashes", "FAIL"),
+            ("changes_file", "NOT ISOLATED", str(self.checkout)),
+        ):
+            with self.subTest(fault=fault):
+                argv = [sys.executable, "-B", str(FAKE_SUT.resolve()), fault, *arguments]
+                result = runner.run_case(case, argv, runner.Checkout(self.checkout), 30, None)
+                self.assertEqual(result[:2], (False, outcome), result[2])
 
     def test_broken_persistence_fails(self):
         faults = {

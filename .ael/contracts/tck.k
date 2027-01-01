@@ -34,6 +34,8 @@ impl.Bind(ref.interface("tck_wire")) {
 ael.Operation(ref.component("tck"), "run_suite") {
     title = "Run the conformance tests"
     statement = "Runs every test against a new process of the implementation and fails unless each result is the expected one."
+    description = """A test may need one optional capability. The run skips it when the handshake does not declare that capability, and a skip is not a failure.
+A missing required capability is a failure."""
     errors = {
         not_conforming = "A test failed that the ledger does not list."
         xpass = "A test passed that the ledger lists as a known defect."
@@ -48,6 +50,8 @@ impl.Bind(ref.component("tck").operation("run_suite")) {
     verified_by = [
         impl.symbol("SelfSensitivityTest::test_conforming_sut_passes")
         impl.symbol("SelfSensitivityTest::test_missing_program_stops_the_run")
+        impl.symbol("SelfSensitivityTest::test_undeclared_optional_capability_skips_only_its_tests")
+        impl.symbol("SelfSensitivityTest::test_capability_gate_hides_no_failure", purpose = "A declared but broken feature, an invalid handshake, a crash and a changed checkout still fail, and a misspelt capability is refused.")
     ]
 }
 

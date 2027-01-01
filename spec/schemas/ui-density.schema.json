@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/ui-density.schema.json",
+  "title": "UI density limits, schema version 1",
+  "description": "Lower limits that any user interface of the player meets, whatever framework draws it. Screens, controls and texts have semantic names that a gate resolves through ARIA roles, landmarks and accessible names, never through CSS selectors. Lengths are CSS pixels. Every limit applies in every locale. A gate also checks what this schema cannot express: each screen and viewport that a limit names is listed in conditions.",
+  "type": "object",
+  "properties": {
+    "schema_version": { "const": 1 },
+    "conditions": { "$ref": "#/$defs/conditions" },
+    "control_min_size": {
+      "description": "Smallest bounding box of an enabled control at 100% text, by the input kind of the viewport.",
+      "type": "object",
+      "properties": {
+        "fine": { "$ref": "#/$defs/size" },
+        "coarse": { "$ref": "#/$defs/size" }
+      },
+      "required": ["fine", "coarse"],
+      "additionalProperties": false
+    },
+    "reachability": { "$ref": "#/$defs/reachability" },
+    "visible_rows": {
+      "description": "Smallest number of rows of a main list that are fully visible at 100% text, before scrolling and with more rows than fit.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/visible_rows" },
+      "minItems": 1
+    },
+    "text_enlargement": {
+      "description": "At this text size no text is cut off or covered, except the truncation_exceptions. Text that a user can scroll to is not cut off.",
+      "type": "object",
+      "properties": {
+        "scale_percent": { "type": "integer", "minimum": 200 },
+        "clipping": { "const": "forbidden" }
+      },
+      "required": ["scale_percent", "clipping"],
+      "additionalProperties": false
+    },
+    "truncation_exceptions": {
+      "description": "The only texts that may be truncated.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/truncation_exception" },
+      "uniqueItems": true
+    }
+  },
+  "required": ["schema_version", "conditions", "control_min_size", "reachability", "visible_rows", "text_enlargement", "truncation_exceptions"],
+  "additionalProperties": false,
+  "$defs": {
+    "name": {
+      "description": "A semantic name, such as up_next or track_title.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "length": { "type": "integer", "minimum": 1 },
+    "size": {
+      "type": "object",
+      "properties": {
+        "width": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" }
+      },
+      "required": ["width", "height"],
+      "additionalProperties": false
+    },
+    "conditions": {
+      "description": "A gate measures every combination of screen, viewport and locale.",
+      "type": "object",
+      "properties": {
+        "screens": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/name" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "viewports": {
+          "description": "Viewports by semantic name.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/viewport" },
+          "minProperties": 1
+        },
+        "locales": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["screens", "viewports", "locales"],
+      "additionalProperties": false
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "width": { "$ref": "#/$defs/length" },
+        "height": { "$ref": "#/$defs/length" },
+        "input": {
+          "description": "Kind of the primary pointer: fine is a mouse, coarse is touch.",
+          "enum": ["fine", "coarse"]
+        }
+      },
+      "required": ["width", "height", "input"],
+      "additionalProperties": false
+    },
+    "reachability": {
+      "description": "A control is reachable when its box is inside the viewport width and a press at its centre hits it.",
+      "type": "object",
+      "properties": {
+        "after_scrolling": {
+          "description": "Every enabled control is reachable once it is scrolled into view, at 100% text and at the enlarged size.",
+          "const": "every_enabled_control"
+        },
+        "without_scrolling": {
+          "description": "Controls that are reachable on every screen without scrolling, at 100% text.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/name" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["after_scrolling", "without_scrolling"],
+      "additionalProperties": false
+    },
+    "visible_rows": {
+      "type": "object",
+      "properties": {
+        "screen": { "$ref": "#/$defs/name" },
+        "viewport": { "$ref": "#/$defs/name" },
+        "min_rows": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["screen", "viewport", "min_rows"],
+      "additionalProperties": false
+    },
+    "truncation_exception": {
+      "type": "object",
+      "properties": {
+        "screen": { "$ref": "#/$defs/name" },
+        "text": { "$ref": "#/$defs/name" },
+        "full_text_in": {
+          "description": "Where the user can read the whole text.",
+          "enum": ["accessible_name", "tooltip", "detail"]
+        },
+        "reason": { "type": "string", "pattern": "\\S" }
+      },
+      "required": ["screen", "text", "full_text_in", "reason"],
+      "additionalProperties": false
+    }
+  }
+}

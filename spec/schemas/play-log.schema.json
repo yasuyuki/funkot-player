@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/play-log.schema.json",
+  "title": "play-log.jsonl entry",
+  "description": "One line of the file, which holds one play per line, oldest first. Unknown members are ignored. A reader skips blank lines and lines that do not match, and keeps the other lines.",
+  "type": "object",
+  "properties": {
+    "at_ms": {
+      "description": "Unix time of the play in milliseconds.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "hash": {
+      "description": "Content hash of the track.",
+      "type": "string"
+    },
+    "origin": {
+      "description": "手動選曲 or 自動選曲. Omitted when unknown, never written as null.",
+      "enum": ["manual", "automatic"]
+    }
+  },
+  "required": ["at_ms", "hash"]
+}

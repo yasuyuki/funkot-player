@@ -27,7 +27,7 @@
 | 生成物。移行の対象外 | 意見の送信の ZIP にある `meta.json` |
 
 `playback-state.json` の形式は [`playback-state.schema.json`](schemas/playback-state.schema.json) にある。
-`track-tags.json`、`flags.json`、`dismissed.json` の要件は後続 Wave で追加する。
+`track-tags.json`、`flags.json`、`dismissed.json` の要件は Wave 2 の機能とともに追加する。
 
 ### 語彙の対応
 
@@ -42,5 +42,6 @@
 
 ## 参考
 
+- `track-tags.json`、`history.json`、`play-log.jsonl` の現行の形式は [README](README.md#wave-2-のデータ形式) にある。
 - `library.json` と `labels.json` は版の key を持たない。最初の非互換な変更で `schema_version` を付ける。
 - 現行実装は、`library.json`、`labels.json`、`flags.json` のどれかが壊れているか読めないと、意見の送信をエラーで止め、ZIP を作らない。空として扱うのは、ファイルが無い場合だけである。

@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(
             replies[6],
             json!({
-                "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.0.0",
+                "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
                 "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control"]
             })
         );

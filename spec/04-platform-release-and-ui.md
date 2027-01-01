@@ -20,7 +20,9 @@ FP-PLAT-003 の形式は [`tck-wire.schema.json`](schemas/tck-wire.schema.json) 
 | 適合試験を受ける実装 | SUT |
 | 対応する仕様エディション | `spec_edition` |
 | 対応する機能の組 | `capabilities` |
+| 宣言しなくてよい機能 | `optional_capability` |
 
 ## 参考
 
-UI 機能の完全な契約は計画中である。現在の判断は [`docs/ui-design.md`](../docs/ui-design.md) と `.ael/` にある。
+UI 機能の契約は計画中で、要件 ID には `FP-UI-*` を使う。密度の下限は [`ui-density.schema.json`](schemas/ui-density.schema.json) の形式で書く。
+現在の判断は [`docs/ui-design.md`](../docs/ui-design.md) と `.ael/` にある。

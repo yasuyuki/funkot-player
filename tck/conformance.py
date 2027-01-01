@@ -7,7 +7,7 @@ import json
 import struct
 from pathlib import Path
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Optional
 
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
@@ -22,6 +22,22 @@ class Case:
     test_id: str
     req_id: str
     run: Callable
+    capability: Optional[str] = None  # The optional capability that the test needs.
+
+    def __post_init__(self):
+        # A misspelt name would skip the test for every SUT.
+        if self.capability is not None:
+            WIRE.validate(self.capability, "optional_capability")
+
+    def execute(self, sut):
+        """Run the test, or raise CapabilityNotDeclared when the SUT leaves the feature out."""
+        if self.capability and self.capability not in _handshake(sut)["capabilities"]:
+            raise CapabilityNotDeclared(f"the SUT does not declare {self.capability}")
+        self.run(sut)
+
+
+class CapabilityNotDeclared(Exception):
+    """The test does not apply to this SUT."""
 
 
 def _expect(reply, definition):
@@ -32,9 +48,12 @@ def _expect(reply, definition):
 
 
 def _handshake(sut):
-    reply = sut.request("handshake", wire_version=WIRE_VERSION)
-    _expect(reply, "handshake_ok")
-    return reply
+    """Return the declaration of the SUT. Only the first call in a process sends the req."""
+    if sut.declaration is None:
+        reply = sut.request("handshake", wire_version=WIRE_VERSION)
+        _expect(reply, "handshake_ok")
+        sut.declaration = reply
+    return sut.declaration
 
 
 def test_handshake_declares_the_edition(sut):

@@ -1,6 +1,6 @@
 # Funkot Player 規範仕様
 
-仕様エディション: **1.0.0**
+仕様エディション: **1.1.0**
 
 プレイヤーを作り直しても守る契約の索引。実装言語には依存しない。
 
@@ -11,7 +11,7 @@
 | 要件の本文、永続要件 ID、検証との対応 | [`.ael/contracts/`](../.ael/contracts/) |
 | ID の形式と廃止の規則 | [`.ael/ext/requirements.k`](../.ael/ext/requirements.k) |
 | 現行実装との対応 | [`.ael/bindings/`](../.ael/bindings/) |
-| 保存ファイル、ワイヤ、トレース、`xfail` 台帳の形式 | [`spec/schemas/`](schemas/) |
+| 保存ファイル、応答、ワイヤ、トレース、`xfail` 台帳、UI 密度の下限の形式 | [`spec/schemas/`](schemas/) |
 | 状態モデルと証明 | [`verification/`](../verification/) |
 | 適合の合否 | [`tck/`](../tck/) |
 | 用語 | [`CONTEXT.md`](../CONTEXT.md) と下の「境界の用語」 |
@@ -29,14 +29,37 @@
 
 ## 範囲
 
-基準 revision は funkot-player `adccae0`、`funkot-core` `94e3c43`。
+基準 revision は、Wave 1 が funkot-player `adccae0`、Wave 2 が `c6396fc`。`funkot-core` はどちらも `94e3c43`。
 
 | 範囲 | 状態 |
 |---|---|
 | Wave 1: 再生、ライブラリ、曲補正、判定ラベルとその保存 | 規範 |
 | Wave 1 が依存する音声境界、薄い殻の境界、リリース不変条件 | 規範 |
-| 音声の広範な統計と診断、UI 機能の完全な契約 | 計画。検証がそろった単位で追加する |
-| 後続 Wave: タグ、制作年、再生履歴、外部連携 | 計画。同上 |
+| Wave 2 の基盤: 要件 ID の領域 `UI`、データ形式、TCK の任意の capability | 1.1.0 で追加。機能の要件はまだ含まない |
+| Wave 2 の機能: タグ、制作年、再生履歴、意見の送信の拡張、外部連携、ラベリング、UI 機能の契約 | 計画。検証がそろった単位で追加する |
+| 音声の広範な統計と診断 | 計画。同上 |
+
+### 要件 ID の領域
+
+| 領域 | 章 |
+|---|---|
+| `FP-ORCH-*` | 01 再生と状態 |
+| `FP-DATA-*` | 02 保存と世代移行 |
+| `FP-AUD-*` | 03 音声出力 |
+| `FP-PLAT-*` | 04 プラットフォーム、リリース |
+| `FP-UI-*` | 04 UI。要件はまだない |
+
+### Wave 2 のデータ形式
+
+現行実装の形式を記す。適合の条件になるのは、対応する要件を追加したときである。
+
+| 対象 | 形式 |
+|---|---|
+| `track-tags.json` | [`track-tags.schema.json`](schemas/track-tags.schema.json) |
+| `history.json` | [`history.schema.json`](schemas/history.schema.json) |
+| `play-log.jsonl` の 1 行 | [`play-log.schema.json`](schemas/play-log.schema.json) |
+| `GET /now-playing` の応答 | [`now-playing.schema.json`](schemas/now-playing.schema.json) |
+| UI 密度の下限 | [`ui-density.schema.json`](schemas/ui-density.schema.json)。現行実装の値ではなく、下限を書くための形式 |
 
 ## 規範と参考
 
@@ -70,6 +93,10 @@
 要件を追加または変更する変更には、対応する TCK の試験か `xfail` 登録と、`.ael/ael.pins` の更新を含める。
 
 ## 適合の確認
+
+`handshake`、`audio`、`persistence`、`control` は、すべての実装が宣言する capability である。
+`tags`、`history`、`now_playing`、`feedback`、`import`、`labeling` は任意で、宣言しない実装ではその試験を `SKIP` と表示する。
+`SKIP` は不合格にしないが、その機能が適合することも示さない。宣言した機能の試験は省略しない。
 
 Python 3 と Git だけで動く。`trace_validation.py` は Java と、`--setup` が取得する TLC も使う。引数と終了 status は `--help` にある。
 

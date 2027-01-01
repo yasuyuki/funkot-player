@@ -13,8 +13,9 @@ DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 ANNOTATIONS = {"$schema", "$id", "$defs", "title", "description", "default"}
 ASSERTIONS = {
-    "$ref", "oneOf", "type", "const", "enum", "pattern", "minLength", "minimum", "maximum",
-    "properties", "required", "additionalProperties", "items", "contains", "uniqueItems",
+    "$ref", "oneOf", "type", "const", "enum", "pattern", "minLength", "maxLength", "minimum",
+    "maximum", "properties", "required", "additionalProperties", "minProperties", "items",
+    "minItems", "contains", "uniqueItems",
 }
 TYPES = {
     "null": lambda value: value is None,
@@ -151,10 +152,12 @@ class Schema:
             if "pattern" in node:
                 require(_search(node["pattern"], value), f"does not match {node['pattern']}")
             require(len(value) >= node.get("minLength", 0), "is too short")
+            require(len(value) <= node.get("maxLength", len(value)), "is too long")
         elif _is_number(value):
             require(value >= node.get("minimum", value), f"is less than {node.get('minimum')}")
             require(value <= node.get("maximum", value), f"is more than {node.get('maximum')}")
         elif isinstance(value, list):
+            require(len(value) >= node.get("minItems", 0), "has too few items")
             if "items" in node:
                 for index, item in enumerate(value):
                     self._validate(item, node["items"], f"{where}[{index}]")
@@ -164,6 +167,7 @@ class Schema:
             if node.get("uniqueItems"):
                 require(len({_canonical(item) for item in value}) == len(value), "repeats an item")
         elif isinstance(value, dict):
+            require(len(value) >= node.get("minProperties", 0), "has too few members")
             properties = node.get("properties", {})
             missing = [name for name in node.get("required", []) if name not in value]
             require(not missing, f"lacks {missing}")
