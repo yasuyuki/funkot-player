@@ -226,3 +226,25 @@ impl.Bind(ref.requirement("FP-ORCH-015")) {
         impl.file("verification/library_list/LibraryListPortTrace.tla", purpose = "Checks attempts, claims and observed failures against the port model.")
     ]
 }
+
+impl.Bind(ref.requirement("FP-ORCH-017")) {
+    verified_by = [
+        impl.symbol("test_now_playing_projection", file = "tck/conformance.py")
+        impl.symbol("test_now_playing_metadata", file = "tck/conformance.py")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Compares the response with the snapshot after each step of a random run.")
+        impl.symbol("now_playing_is_empty_while_an_audition_is_prepared_or_plays")
+        impl.symbol("now_playing_never_shows_the_audition_track_between_two_states", purpose = "Observes from a second thread while auditions begin and end.")
+        impl.symbol("the_observed_track_decides_which_tags_are_read")
+    ]
+    unverified = [impl.Gap {reason = "No test reads the Android notification, which takes its track from the same observation."}]
+}
+
+impl.Bind(ref.requirement("FP-ORCH-018")) {
+    verified_by = [
+        impl.symbol("test_labeling_start", file = "tck/conformance.py")
+        impl.symbol("test_labeling_change", file = "tck/conformance.py")
+        impl.symbol("labeling_mode_is_fixed_at_the_start")
+        impl.symbol("labeling_mode_stays_off_where_it_is_not_available")
+    ]
+    unverified = [impl.Gap {reason = "No test starts the app and compares player_state with the engine that it created."}]
+}

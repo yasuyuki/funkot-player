@@ -65,6 +65,10 @@ export interface PlayerState {
   duration_secs: number | null;
   history_revision: number;
   playback_started_frames: number | null;
+  /** The labeling mode of the current playback, or null before a start. */
+  active_labeling_mode: boolean | null;
+  /** The labeling mode that the next start will use. */
+  next_labeling_mode: boolean;
 }
 
 export interface TrackRow {

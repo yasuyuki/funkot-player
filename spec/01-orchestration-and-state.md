@@ -21,6 +21,10 @@
 | FP-ORCH-013 | ライブラリの走査 |
 | FP-ORCH-014 | 走査中の本人の編集 |
 | FP-ORCH-015 | 解析の結果 |
+| FP-ORCH-017 | 現在の曲 |
+| FP-ORCH-018 | ラベリングモード |
+
+FP-ORCH-017 の試験は任意の capability `now_playing`、FP-ORCH-018 の試験は `labeling` に属する。
 
 ### 語彙の対応
 
@@ -34,6 +38,8 @@
 | OS の観測の消滅 | `ObservationLost` |
 | 項目の再生開始 | `TrackStarted` |
 | 走査の識別子 | `scanId` |
+| 現在の曲の応答 | `now_playing` |
+| 適用中のラベリングモード / 次回の開始で使うモード | `labeling.active` / `labeling.next` |
 
 ## 参考
 

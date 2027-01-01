@@ -1,5 +1,7 @@
 #[path = "tck/control.rs"]
 mod control;
+#[path = "tck/now_playing.rs"]
+mod now_playing;
 #[path = "tck/persistence.rs"]
 mod persistence;
 #[path = "tck/progress.rs"]
@@ -115,7 +117,15 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                         wire_version: WIRE_VERSION,
                         spec_edition: SPEC_EDITION,
                         sut_name: env!("CARGO_BIN_NAME"),
-                        capabilities: &["handshake", "audio", "persistence", "control", "tags"],
+                        capabilities: &[
+                            "handshake",
+                            "audio",
+                            "persistence",
+                            "control",
+                            "tags",
+                            "now_playing",
+                            "labeling",
+                        ],
                     },
                 )?;
             }
@@ -167,6 +177,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     }
                 };
                 serde_json::to_writer(&mut output, &reply)?;
+            }
+            Some(Operation::NowPlaying(req)) => {
+                serde_json::to_writer(
+                    &mut output,
+                    &json!({"type":"res","id":req.id,"ok":true,"result":now_playing::answer(req.query)}),
+                )?;
             }
             Some(Operation::Seal(req)) => {
                 let samples: Vec<_> = req
@@ -263,7 +279,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags","now_playing","labeling"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

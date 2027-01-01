@@ -17,7 +17,8 @@ sys.dont_write_bytecode = True
 import dst
 import runner
 from conformance import Case, ConformanceFailure, control_driver
-from fake_player import FAULTS
+from fake_now_playing import NOW_PLAYING_FAULTS
+from fake_player import FAULTS, LABELING_FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
 from fake_tags import TAG_FAULTS
 from json_schema import ValidationError
@@ -73,6 +74,21 @@ TAGS_TEST_FAULTS = {
     "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
 }
 
+# The rule that each test of the two small capabilities must see broken. fake_now_playing.py and
+# fake_player.py describe the faults.
+SMALL_TEST_FAULTS = {
+    "now_playing.projection": ("audition_title_shown", "pause_hides_title", "paused_is_playing",
+                               "incoming_title_shown"),
+    "now_playing.metadata": ("blank_title_shown", "spaces_kept", "missing_artist_named"),
+    "now_playing.port": ("invalid_port_replaced", "zero_listens", "listens_everywhere"),
+    "now_playing.requests": ("path_before_host", "method_before_host", "origin_accepted",
+                             "any_host_accepted", "first_host_wins", "large_request_accepted",
+                             "bad_text_accepted", "old_http_accepted"),
+    "labeling.start": ("labels_full_tracks", "labeling_drops_history", "labeling_shows_wait"),
+    "labeling.change": ("mode_applies_at_once", "mode_change_hidden", "mode_not_saved",
+                        "failed_mode_shown"),
+}
+
 
 def command_line(*arguments):
     quote = (lambda text: f'"{text}"') if os.name == "nt" else shlex.quote
@@ -81,9 +97,9 @@ def command_line(*arguments):
 
 class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
-        # The control and tags tests have their own checks below, so the others need not repeat them.
-        others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys()]
+        # These tests have their own checks below, so the others need not repeat them.
+        own = CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | SMALL_TEST_FAULTS.keys()
+        others = [case for case in ALL_CASES if case.test_id not in own]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -229,6 +245,20 @@ class SelfSensitivityTest(unittest.TestCase):
         used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(TAG_FAULTS.keys(), used)
 
+    def test_broken_now_playing_and_labeling_fail(self):
+        for test_id, faults in SMALL_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_now_playing_and_labeling_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES
+                 if case.capability in ("now_playing", "labeling")}
+        self.assertEqual(tests, SMALL_TEST_FAULTS.keys())
+        used = {fault for faults in SMALL_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(NOW_PLAYING_FAULTS.keys() | LABELING_FAULTS.keys(), used)
+
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
         ledger = self.directory / "empty.json"
@@ -255,7 +285,7 @@ class SelfSensitivityTest(unittest.TestCase):
             ("playback", 11): ("miss_not_counted", "miss_audible"),
             ("playback", 26): ("sleep_before_fade",),
             ("playback", 37): ("open_failure_hidden",),
-            ("audition", 4): ("resume_keeps_pause", "main_not_frozen"),
+            ("audition", 4): ("resume_keeps_pause", "main_not_frozen", "audition_title_shown"),
             ("stream_sleep", 113): ("sleep_shown",),
         }
         self.assertLessEqual(found.keys(), set(dst.fixed_seeds()))

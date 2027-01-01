@@ -123,7 +123,6 @@ class PlayerStore {
   labelingMode = $state(false);
   playbackRecovery = $state.raw<PlaybackRecoveryStatus | null>(null);
   localeReady = $state(false);
-  activeLabelingMode = $state<boolean | null>(null);
   arrivals = $state.raw<NewArrival[]>([]);
   playHistory = $state.raw<PlayHistory | null>(null);
 
@@ -604,6 +603,10 @@ class PlayerStore {
     return this.artistForPath(path);
   }
 
+  get activeLabelingMode(): boolean | null {
+    return this.player?.active_labeling_mode ?? null;
+  }
+
   async doStart(): Promise<void> {
     if (!this.dirs || !this.canStart) {
       this.lastError = "app directories are not resolved yet";
@@ -611,7 +614,6 @@ class PlayerStore {
     }
     try {
       await startCmd(this.dirs.music_dir, this.dirs.cache_dir);
-      this.activeLabelingMode = this.labelingMode;
       void this.#pollNow();
     } catch (e) {
       this.lastError = String(e);

@@ -2,8 +2,11 @@
 
 pub mod audio_power;
 pub mod control_core;
+pub mod current_track_api;
 pub mod engine_observation;
+pub mod labeling;
 pub mod library_core;
+pub mod now_playing;
 pub mod output_guard;
 pub mod playback_diagnostics;
 pub mod playback_recovery;
@@ -62,6 +65,7 @@ pub mod wire {
         Pull(PullRequest),
         Control(ControlRequest),
         Tags(TagsRequest),
+        NowPlaying(NowPlayingRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -155,6 +159,29 @@ pub mod wire {
         Replace,
     }
 
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct NowPlayingRequest {
+        pub id: String,
+        pub query: NowPlayingQuery,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum NowPlayingQuery {
+        Metadata {
+            path: String,
+            title: Option<String>,
+            artist: Option<String>,
+        },
+        Port {
+            setting: Option<String>,
+        },
+        Request {
+            port: std::num::NonZeroU16,
+            bytes: Vec<u8>,
+        },
+    }
+
     #[derive(Debug, Deserialize, Serialize)]
     #[serde(deny_unknown_fields)]
     pub struct ControlRequest {
@@ -174,6 +201,9 @@ pub mod wire {
         },
         SwitchSource {
             source: u64,
+        },
+        LabelingMode {
+            enabled: bool,
         },
         Advance {
             ms: u64,

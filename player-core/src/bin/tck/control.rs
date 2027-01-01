@@ -4,6 +4,8 @@ use funkot_player_core::{
     control_core::{
         ControlCore, ManualNextPress, NextPlayback, PauseRequest, Phase, PlaybackChange, Snapshot,
     },
+    current_track_api::Response,
+    labeling::StartSettings,
     playback_diagnostics::PlaybackDiagnostics,
     ports::{
         driven::{
@@ -148,6 +150,8 @@ struct Player<'a> {
     nav: AtomicBool,
     source: u64,
     plays: u64,
+    labeling: bool,
+    start_settings: Option<StartSettings>,
 }
 impl NextPlayback for Player<'_> {
     type Render = Fake;
@@ -183,8 +187,13 @@ impl PlaybackSource for Player<'_> {
         if let Err(e) = self.store.save_data(
             &self.dir,
             STATE,
-            &serde_json::to_vec(&(source, self.plays, self.paused.load(Ordering::Relaxed)))
-                .unwrap(),
+            &serde_json::to_vec(&(
+                source,
+                self.plays,
+                self.paused.load(Ordering::Relaxed),
+                self.labeling,
+            ))
+            .unwrap(),
         ) {
             main.abort(token);
             return Err(e.to_string());
@@ -209,6 +218,7 @@ impl Transport for Player<'_> {
                 self.stream = None;
 
                 self.core.set_phase(Phase::Idle);
+                self.start_settings = None;
                 *self.core.started.lock().unwrap() = false;
                 self.core.forget_discarded_manual_next();
                 self.core
@@ -329,6 +339,7 @@ impl Player<'_> {
         if self.device.blocked {
             return Err("execution refused".into());
         }
+        self.start_settings = Some(self.core.start_labeling_mode());
         self.core.set_phase(Phase::Starting);
         *started = true;
         self.stream = Some(
@@ -354,13 +365,21 @@ impl Player<'_> {
         self.reserve();
         Ok(())
     }
+    fn save(&self, labeling: bool) -> Result<(), String> {
+        let state = (self.source, self.plays, self.paused(), labeling);
+        self.store
+            .save_data(&self.dir, STATE, &serde_json::to_vec(&state).unwrap())
+            .map_err(|error| error.to_string())
+    }
+    /// A mode that could not be saved does not take effect either.
+    fn set_labeling_mode(&mut self, labeling: bool) -> Result<(), String> {
+        self.save(labeling)?;
+        self.labeling = labeling;
+        self.core.set_next_labeling_mode(labeling, true);
+        Ok(())
+    }
     fn persist(&mut self) {
-        let bytes = serde_json::to_vec(&(self.source, self.plays, self.paused())).unwrap();
-        let failure = self
-            .store
-            .save_data(&self.dir, STATE, &bytes)
-            .err()
-            .map(|error| error.to_string());
+        let failure = self.save(self.labeling).err();
         self.core.record_progress_save(ProgressSave {
             retry_pending: failure.is_some(),
             failure,
@@ -574,6 +593,7 @@ impl Player<'_> {
                     .step(action, &self.dir, &mut self.device, self.core)?
             }
             Command::SwitchSource { source } => self.switch_source(source)?,
+            Command::LabelingMode { enabled } => self.set_labeling_mode(enabled)?,
             Command::EngineEvent { event } => self.inject(event)?,
             Command::AudioPull { frames } => self.pull(frames.get())?,
             Command::AudioSleep {} => {
@@ -641,7 +661,7 @@ impl Player<'_> {
                 "device"
             }
             Command::Library { action } => library::actor(action),
-            Command::SwitchSource { .. } => "store",
+            Command::SwitchSource { .. } | Command::LabelingMode { .. } => "store",
             _ => "control",
         };
         let result = self.execute(c);
@@ -681,6 +701,13 @@ impl Player<'_> {
             .parked_in_progress
             .as_ref()
             .map(|(from, to, ..)| [from, to]));
+        drop(now);
+        // The fixture files have no tags.
+        snapshot["now_playing"] =
+            json!(Response::new(&self.core.now_playing(), &Default::default()));
+        let mode = self.core.labeling_mode();
+        snapshot["labeling"] =
+            json!({"active": mode.active, "next": mode.next, "start": self.start_settings});
         snapshot["now_ms"] = json!(self.clock.wall_ms());
         snapshot["save_failed"] = json!(self.core.progress_save().failure.is_some());
         snapshot["pending"] = json!(self.core.manual_next_pending.load(Ordering::Acquire));
@@ -692,12 +719,13 @@ impl Player<'_> {
 }
 pub fn worker() -> io::Result<()> {
     let dir = PathBuf::from(std::env::var_os("FUNKOT_TCK_WORKDIR").ok_or(io::ErrorKind::NotFound)?);
-    let (source, plays, paused) = FilePersistence
+    let (source, plays, paused, labeling) = FilePersistence
         .read_optional(&dir, STATE)?
         .map(|bytes| serde_json::from_slice(&bytes))
         .transpose()?
-        .unwrap_or((0, 0, false));
+        .unwrap_or((0, 0, false, false));
     let core = ControlCore::new();
+    core.set_next_labeling_mode(labeling, true);
     let mut player = Player {
         library: library::Fixture::open(&dir),
         core: &core,
@@ -717,6 +745,8 @@ pub fn worker() -> io::Result<()> {
         dir,
         source,
         plays,
+        labeling,
+        start_settings: None,
     };
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {

@@ -14,13 +14,14 @@ from pathlib import Path
 
 from fake_player import FakePlayer
 from fake_library import FakeLibrary
+from fake_now_playing import answer
 from fake_tags import FakeTags
 
 REQUIRED_CAPABILITIES = ["handshake", "audio", "persistence", "control"]
-CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags"]
+CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags", "now_playing", "labeling"]
 OPTIONAL_CAPABILITIES = ["tags", "history", "now_playing", "feedback", "import", "labeling"]
 HANDSHAKE_FAULTS = {
-    # Not faults: no optional capability is declared, or all are, though only tags has an op.
+    # Not faults: no optional capability is declared, or all are, though some have no op yet.
     "required_only": {"capabilities": REQUIRED_CAPABILITIES},
     "declares_optional": {"capabilities": REQUIRED_CAPABILITIES + OPTIONAL_CAPABILITIES},
     "wrong_wire_version": {"wire_version": 2},
@@ -44,6 +45,7 @@ CHECKOUT_FAULTS = {
 ACTORS = {
     "audio_pull": "audio", "engine_event": "audio", "audio_sleep": "device",
     "audio_error": "device", "media_session": "device", "switch_source": "store",
+    "labeling_mode": "store",
     "crash_restart": "process",
 }
 
@@ -195,6 +197,9 @@ def main():
         elif request["op"] == "tags":
             send({"type": "res", "id": request["id"], "ok": True,
                   **tags.execute(request["command"])})
+        elif request["op"] == "now_playing":
+            send({"type": "res", "id": request["id"], "ok": True,
+                  "result": answer(fault, request["query"])})
         elif request["op"] == "progress":
             vectors = json.loads(Path(__file__).with_name("persistence_progress.json").read_text(encoding="utf-8"))
             results = [v["expected"] for v in vectors]
