@@ -98,7 +98,7 @@ jobs:
           filter: blob:none
       - id: scope
         uses: ./.github/actions/change-scope
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         if: steps.scope.outputs.tck == 'true'
         with:
           distribution: temurin
@@ -159,7 +159,7 @@ jobs:
         if: steps.scope.outputs.proof_tlc_source_switch == 'true'
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         if: steps.scope.outputs.proof_tlc_source_switch == 'true'
         with:
           distribution: temurin
@@ -215,7 +215,7 @@ jobs:
         if: steps.scope.outputs.other_tlc == 'true'
         with:
           python-version: '3.12'
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         if: steps.scope.outputs.other_tlc == 'true'
         with:
           distribution: temurin
