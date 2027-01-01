@@ -1,7 +1,11 @@
 #[path = "tck/control.rs"]
 mod control;
+#[path = "tck/feedback.rs"]
+mod feedback;
 #[path = "tck/import.rs"]
 mod import;
+#[path = "tck/now_playing.rs"]
+mod now_playing;
 #[path = "tck/persistence.rs"]
 mod persistence;
 #[path = "tck/progress.rs"]
@@ -94,6 +98,7 @@ fn pull(req: PullRequest) -> Value {
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut control = control::Supervisor::default();
     let mut tags = None;
+    let mut feedback = None;
     let mut import = None;
     let mut line = Vec::new();
     loop {
@@ -125,6 +130,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                             "control",
                             "tags",
                             "history",
+                            "feedback",
+                            "now_playing",
+                            "labeling",
                             "import",
                         ],
                     },
@@ -165,6 +173,20 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 };
                 serde_json::to_writer(&mut output, &reply)?;
             }
+            Some(Operation::Feedback(req)) => {
+                let reply = match feedback::step(&mut feedback, req.command) {
+                    Ok(mut reply) => {
+                        reply["type"] = json!("res");
+                        reply["id"] = json!(req.id);
+                        reply["ok"] = json!(true);
+                        reply
+                    }
+                    Err(e) => {
+                        json!({"type":"res","id":req.id,"ok":false,"error":{"code":"invalid_request","message":e.to_string()}})
+                    }
+                };
+                serde_json::to_writer(&mut output, &reply)?;
+            }
             Some(Operation::Import(req)) => {
                 let reply = match import::step(&mut import, req.command) {
                     Ok(mut reply) => {
@@ -192,6 +214,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     }
                 };
                 serde_json::to_writer(&mut output, &reply)?;
+            }
+            Some(Operation::NowPlaying(req)) => {
+                serde_json::to_writer(
+                    &mut output,
+                    &json!({"type":"res","id":req.id,"ok":true,"result":now_playing::answer(req.query)}),
+                )?;
             }
             Some(Operation::Seal(req)) => {
                 let samples: Vec<_> = req
@@ -293,7 +321,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags","history","import"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags","history","feedback","now_playing","labeling","import"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

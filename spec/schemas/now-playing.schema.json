@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yasuyuki/funkot-player/spec/schemas/now-playing.schema.json",
   "title": "Now playing response, version 1",
-  "description": "The body of a successful GET /now-playing. Without a known track, and during an audition, title and artist are empty and playing is false.",
+  "description": "The body of a successful GET /now-playing. Without a known track, and while an audition plays or is being prepared, title and artist are empty and playing is false.",
   "type": "object",
   "properties": {
     "version": { "const": 1 },
     "title": {
-      "description": "The embedded title, or the filename of a track without one.",
+      "description": "The embedded title without surrounding white space, or the filename of a track without one.",
       "type": "string"
     },
     "artist": {

@@ -17,8 +17,10 @@ sys.dont_write_bytecode = True
 import dst
 import runner
 from conformance import Case, ConformanceFailure, control_driver
-from fake_player import FAULTS
+from fake_now_playing import NOW_PLAYING_FAULTS
+from fake_player import FAULTS, LABELING_FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
+from fake_feedback import FEEDBACK_FAULTS
 from fake_tags import TAG_FAULTS
 from fake_import import IMPORT_FAULTS
 from json_schema import ValidationError
@@ -50,7 +52,9 @@ CONTROL_FAULTS = {
     "control.source_switch": ("switch_on_failure", "switch_unsaved", "stale_prepared"),
     "control.interruption": ("user_pause_keeps_owed", "lost_keeps_owed"),
     "control.output_recovery": ("never_reopens",),
-    "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
+    "control.stream_sleep": ("sleep_before_fade", "sleep_shown", "sleep_during_audition",
+                             "sleep_during_prepare"),
+    "control.resume_failed": ("resume_stays_asleep",),
     "control.lock_miss": ("miss_not_counted", "miss_audible"),
     "control.lock_miss_reopen": ("miss_recovers",),
     "control.progress_retry": ("no_progress_retry",),
@@ -86,6 +90,29 @@ TAGS_TEST_FAULTS = {
     "tags.migration": ("load_converts_file", "backup_missing", "backup_overwritten"),
     "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
 }
+FEEDBACK_TEST_FAULTS = {
+    "feedback.allowlist": ("includes_labels",),
+    "feedback.missing": ("missing_as_corrupt",),
+    "feedback.corrupt": ("corrupt_as_empty",),
+    "feedback.unknown_flags": ("unknown_flag_accepted",),
+    "feedback.write_failure": ("partial_dest_left",),
+}
+
+# The rule that each test of the two small capabilities must see broken. fake_now_playing.py and
+# fake_player.py describe the faults.
+SMALL_TEST_FAULTS = {
+    "now_playing.projection": ("audition_title_shown", "pause_hides_title", "paused_is_playing",
+                               "incoming_title_shown"),
+    "now_playing.metadata": ("blank_title_shown", "spaces_kept", "missing_artist_named"),
+    "now_playing.port": ("invalid_port_replaced", "zero_listens", "listens_everywhere"),
+    "now_playing.requests": ("path_before_host", "method_before_host", "origin_accepted",
+                             "any_host_accepted", "first_host_wins", "large_request_accepted",
+                             "bad_text_accepted", "old_http_accepted"),
+    "labeling.start": ("labels_full_tracks", "labeling_drops_history", "labeling_shows_wait"),
+    "labeling.change": ("mode_applies_at_once", "mode_change_hidden", "mode_not_saved",
+                        "failed_mode_shown"),
+}
+
 IMPORT_TEST_FAULTS = {
     "import.same_name": ("skip_collision_number", "dedup_same_content"),
     "import.no_overwrite": ("overwrite_existing",),
@@ -105,9 +132,11 @@ def command_line(*arguments):
 
 class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
-        # The control, history and tags tests have their own checks below, so the others need not repeat them.
-        others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | HISTORY_FAULTS.keys() | IMPORT_TEST_FAULTS.keys()]
+        # These tests have their own checks below, so the others need not repeat them.
+        own = (CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | HISTORY_FAULTS.keys()
+               | FEEDBACK_TEST_FAULTS.keys() | SMALL_TEST_FAULTS.keys()
+               | IMPORT_TEST_FAULTS.keys())
+        others = [case for case in ALL_CASES if case.test_id not in own]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -268,6 +297,33 @@ class SelfSensitivityTest(unittest.TestCase):
         used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(TAG_FAULTS.keys(), used)
 
+    def test_broken_feedback_fails(self):
+        for test_id, faults in FEEDBACK_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_broken_now_playing_and_labeling_fail(self):
+        for test_id, faults in SMALL_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_now_playing_and_labeling_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES
+                 if case.capability in ("now_playing", "labeling")}
+        self.assertEqual(tests, SMALL_TEST_FAULTS.keys())
+        used = {fault for faults in SMALL_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(NOW_PLAYING_FAULTS.keys() | LABELING_FAULTS.keys(), used)
+
+    def test_every_feedback_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.capability == "feedback"}
+        self.assertEqual(tests, FEEDBACK_TEST_FAULTS.keys())
+        used = {fault for faults in FEEDBACK_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(FEEDBACK_FAULTS.keys(), used)
+
     def test_broken_import_fails(self):
         for test_id, faults in IMPORT_TEST_FAULTS.items():
             for fault in faults:
@@ -307,7 +363,7 @@ class SelfSensitivityTest(unittest.TestCase):
             ("playback", 11): ("miss_not_counted", "miss_audible"),
             ("playback", 26): ("sleep_before_fade",),
             ("playback", 37): ("open_failure_hidden",),
-            ("audition", 4): ("resume_keeps_pause", "main_not_frozen"),
+            ("audition", 4): ("resume_keeps_pause", "main_not_frozen", "audition_title_shown"),
             ("stream_sleep", 113): ("sleep_shown",),
             ("history", 3): ("clear_counts_clears_log",),
             ("history", 7): ("revision_stuck_on_partial", "heard_on_audition",

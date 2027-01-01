@@ -1,5 +1,7 @@
 //! Per-player control state. The callback never waits for a command lock.
 use crate::audio_power::{self, FadeSignal, OutputStreamState, StreamWake};
+use crate::labeling::{LabelingMode, LabelingState, StartSettings};
+use crate::now_playing::NowPlaying;
 use crate::ports::driven::{core_engine::CoreEngine, media_session::FocusEvent};
 use crate::ports::driving::observation::Observation;
 use crate::store;
@@ -293,6 +295,24 @@ impl Observation for ControlCore {
     fn snapshot(&self) -> Snapshot {
         Snapshot::unpack(self.axes.load(Ordering::Acquire))
     }
+    /// Under this lock the track cannot change, no audition can end and no preparation can begin
+    /// or end, so everything read here holds at the moment when the axes are read.
+    fn now_playing(&self) -> NowPlaying {
+        let now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.snapshot();
+        if state.audition == Audition::Auditioning
+            || self.audition_preparing.load(Ordering::Acquire)
+        {
+            return NowPlaying::default();
+        }
+        NowPlaying {
+            playing: now.now.is_some() && state.phase == Phase::Playing,
+            track: now.now.clone(),
+        }
+    }
+    fn labeling_mode(&self) -> LabelingMode {
+        self.labeling.observe()
+    }
 }
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -386,6 +406,7 @@ pub struct ControlCore {
     pub now: Mutex<NowTracker>,
     pub audition_session: Mutex<AuditionSession>,
     axes: AtomicU8,
+    labeling: LabelingState,
     pub started: Mutex<bool>,
     pub wake: StreamWake,
     pub fade: FadeSignal,
@@ -419,6 +440,7 @@ impl ControlCore {
     pub fn new() -> Self {
         Self {
             axes: AtomicU8::new(0),
+            labeling: LabelingState::default(),
             now: Mutex::default(),
             audition_session: Mutex::default(),
             started: Mutex::new(false),
@@ -513,10 +535,25 @@ impl ControlCore {
                 state.pack()
             });
     }
+    /// Tell the core the saved setting. It applies to the next start, and only where the
+    /// platform offers the mode.
+    pub fn set_next_labeling_mode(&self, setting: bool, available: bool) {
+        self.labeling.set_next(setting && available);
+    }
+    /// Fix the mode of the playback that starts now.
+    pub fn start_labeling_mode(&self) -> StartSettings {
+        let settings = StartSettings::new(self.labeling.start());
+        self.first_track_preparing
+            .store(settings.first_track_preparing, Ordering::Relaxed);
+        settings
+    }
     pub fn set_phase(&self, p: Phase) {
         self.publish_phase(p, false)
     }
     pub fn publish_phase(&self, p: Phase, finished: bool) {
+        if p == Phase::Idle {
+            self.labeling.stop();
+        }
         self.update(|s| match p {
             Phase::Idle => *s = Snapshot::unpack(0),
             Phase::Starting => {
@@ -675,6 +712,11 @@ impl ControlCore {
             self.fade.invalidate()
         }
     }
+    /// The lock keeps `now_playing` from mixing two moments.
+    fn set_audition_preparing(&self, preparing: bool) {
+        let _now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        self.audition_preparing.store(preparing, Ordering::Release);
+    }
     pub fn prepare_audition<E>(
         &self,
         transport: std::sync::MutexGuard<'_, ()>,
@@ -682,7 +724,7 @@ impl ControlCore {
         build: impl FnOnce() -> Result<E, String>,
         install: impl FnOnce(E) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.audition_preparing.store(true, Ordering::Release);
+        self.set_audition_preparing(true);
         let before_intent = self.snapshot().intent;
         let before = paused.swap(true, Ordering::AcqRel);
         // Preparation still excludes other commands. OS facts must not wait
@@ -711,7 +753,7 @@ impl ControlCore {
                 paused.store(intent != Intent::Playing, Ordering::Release);
             }
         }
-        self.audition_preparing.store(false, Ordering::Release);
+        self.set_audition_preparing(false);
         if result.is_err() {
             self.wake.notify();
         }
@@ -989,6 +1031,122 @@ mod characterization {
         c.set_phase(Phase::Failed);
         assert_eq!(c.begin_start().unwrap_err(), "already started");
         assert!(ControlCore::new().begin_start().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+
+    fn playing(track: &str) -> ControlCore {
+        let core = ControlCore::new();
+        core.set_phase(Phase::Starting);
+        start(&core, false, track);
+        core.set_phase(Phase::Playing);
+        core
+    }
+    fn start(core: &ControlCore, audition: bool, track: &str) {
+        let path = track.into();
+        core.apply_event(audition, PlaybackChange::Started { path, entry: 0 });
+    }
+    fn heard(track: &str, playing: bool) -> NowPlaying {
+        NowPlaying {
+            track: Some(track.into()),
+            playing,
+        }
+    }
+
+    #[test]
+    fn now_playing_is_empty_while_an_audition_is_prepared_or_plays() {
+        for installs in [true, false] {
+            let core = playing("main");
+            assert_eq!(core.now_playing(), heard("main", true));
+            let paused = AtomicBool::new(false);
+            let transport = core.try_audition_lock().unwrap();
+            let build = || {
+                assert_eq!(core.now_playing(), NowPlaying::default());
+                installs.then_some(()).ok_or("decode failed".to_string())
+            };
+            let install = |()| {
+                core.park_audition();
+                Ok(())
+            };
+            let _ = core.prepare_audition(transport, &paused, build, install);
+            if installs {
+                start(&core, true, "audition");
+                assert_eq!(core.now_playing(), NowPlaying::default());
+                core.resume_autodj(&paused, || {}, || {});
+            }
+            // A new callback confirms the sound.
+            core.set_phase(Phase::Playing);
+            assert_eq!(core.now_playing(), heard("main", true));
+        }
+    }
+
+    #[test]
+    fn now_playing_keeps_a_track_that_is_not_heard() {
+        assert_eq!(ControlCore::new().now_playing(), NowPlaying::default());
+        for phase in [
+            Phase::Paused,
+            Phase::Stalled,
+            Phase::Disconnected,
+            Phase::Failed,
+        ] {
+            let core = playing("main");
+            core.set_phase(phase);
+            assert_eq!(core.now_playing(), heard("main", false), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn now_playing_never_shows_the_audition_track_between_two_states() {
+        let core = playing("main");
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..20_000 {
+                    core.park_audition();
+                    start(&core, true, "audition");
+                    core.restore_mix(Intent::Playing);
+                }
+                done.store(true, Ordering::Release);
+            });
+            while !done.load(Ordering::Acquire) {
+                let track = core.now_playing().track;
+                assert!(track.is_none_or(|track| track.as_os_str() == "main"));
+            }
+        });
+    }
+
+    #[test]
+    fn labeling_mode_is_fixed_at_the_start() {
+        let core = ControlCore::new();
+        let mode = |active, next| LabelingMode { active, next };
+        assert_eq!(core.labeling_mode(), mode(None, false));
+        core.set_next_labeling_mode(true, true);
+        assert_eq!(core.labeling_mode(), mode(None, true));
+        let settings = core.start_labeling_mode();
+        assert_eq!(settings.head_only_secs, Some(20.0));
+        assert!(settings.retain_history);
+        assert!(!core.first_track_preparing.load(Ordering::Relaxed));
+        core.set_phase(Phase::Starting);
+        core.set_next_labeling_mode(false, true);
+        assert_eq!(core.labeling_mode(), mode(Some(true), false));
+        core.set_phase(Phase::Idle);
+        assert_eq!(core.labeling_mode(), mode(None, false));
+        assert_eq!(core.start_labeling_mode(), StartSettings::new(false));
+        assert!(core.first_track_preparing.load(Ordering::Relaxed));
+        assert_eq!(core.labeling_mode(), mode(Some(false), false));
+    }
+
+    #[test]
+    fn labeling_mode_stays_off_where_it_is_not_available() {
+        let core = ControlCore::new();
+        core.set_next_labeling_mode(true, false);
+        let settings = core.start_labeling_mode();
+        assert_eq!(settings.head_only_secs, None);
+        assert!(!settings.retain_history);
+        assert_eq!(core.labeling_mode().active, Some(false));
     }
 }
 

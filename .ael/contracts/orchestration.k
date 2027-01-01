@@ -75,7 +75,9 @@ ext.PermanentRequirement("FP-ORCH-012") {
     description = """An error from a dormant output starts recovery at once, before the user next presses play.
 This also applies when an error is still outstanding as the output falls asleep.
 If the first open fails, playback has failed. On Windows, a lost device is replaced by the default device.
-On Android, removing the output device pauses playback."""
+On Android, removing the output device pauses playback.
+The output may suspend only after a pause fade has finished, and only while no audition is playing or preparing.
+When waking a suspended stream fails, the disconnect and reopen path recovers the output."""
 }
 
 ext.PermanentRequirement("FP-ORCH-013") {
@@ -99,4 +101,19 @@ ext.PermanentRequirement("FP-ORCH-016") {
     statement = "A play is recorded only when Control Core reports that the main playback heard a track."
     description = """An audition never records a play. A duplicate end records nothing. Elapsed time and completion ratio are not used.
 A transition keeps the correction that names the track that became audible."""
+}
+
+ext.PermanentRequirement("FP-ORCH-017") {
+    title = "Current track"
+    statement = "Every outside view of the current track comes from one observation of the track, the audition and the phase, taken at one moment."
+    description = """It is empty and not playing before a track is known, and while an audition plays or is being prepared.
+It is playing only while the phase is playing. A paused, stalled or lost track stays current. In a transition the track changes at the end, not when the next one is first heard.
+The title is the embedded one, or the filename without one. The artist is empty without one. Surrounding white space is dropped, and a blank tag counts as absent."""
+}
+
+ext.PermanentRequirement("FP-ORCH-018") {
+    title = "Labeling mode"
+    statement = "The labeling mode is fixed when playback starts, and an observer sees the mode in use apart from the mode of the next start."
+    description = """In this mode each track plays only its first 20 seconds, the player keeps the audio of earlier tracks, and it does not show that the first track is being prepared.
+A change is saved first and takes effect at the next start. When the save fails, nothing changes. Android does not offer the mode."""
 }

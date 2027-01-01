@@ -28,23 +28,26 @@
         { "$ref": "#/$defs/persistence_req" },
         { "$ref": "#/$defs/control_req" },
         { "$ref": "#/$defs/tags_req" },
+        { "$ref": "#/$defs/feedback_req" },
+        { "$ref": "#/$defs/now_playing_req" },
         { "$ref": "#/$defs/import_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
     },
     "control_req": {"type":"object","properties":{"type":{"const":"req"},"id":{"$ref":"#/$defs/id"},"op":{"const":"control"},"run_id":{"$ref":"#/$defs/id"},"command":{"$ref":"#/$defs/control_command"}},"required":["type","id","op","run_id","command"],"additionalProperties":false},
     "control_command": {
-      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog and retries a failed progress save. engine_event delivers a transition or completion on the active engine immediately. From transition to transition_ended, the engine has no next item ready. render_lock_miss silences a pull without advancing either engine. A pull that cannot take the lock does not count as confirmation of recovery. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
+      "description": "One ordered step. audio_pull advances the current engine, advance drives the watchdog and retries a failed progress save. engine_event delivers a transition or completion on the active engine immediately. From transition to transition_ended, the engine has no next item ready. render_lock_miss silences a pull without advancing either engine. A pull that cannot take the lock does not count as confirmation of recovery. labeling_mode saves the mode of the next start and needs the labeling capability. crash_restart kills the worker and opens the same isolated store. Faults stay enabled until cleared or restarted.",
       "oneOf": [
         {"type":"object","properties":{"kind":{"const":"transport"},"action":{"enum":["start","stop","play","pause","resume","toggle","next","audition","audition_again","resume_autodj"]},"origin":{"enum":["app","session","notification"]}},"required":["kind","action","origin"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"switch_source"},"source":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","source"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"labeling_mode"},"enabled":{"type":"boolean"}},"required":["kind","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"advance"},"ms":{"type":"integer","minimum":0,"maximum":18446744073709551615}},"required":["kind","ms"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"engine_event"},"event":{"enum":["transition","transition_ended","ended"]}},"required":["kind","event"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"audio_pull"},"frames":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["kind","frames"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"audio_error"},"error":{"enum":["xrun","device_changed","realtime_denied","other","stream_invalidated"]}},"required":["kind","error"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"audio_sleep"}},"required":["kind"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"media_session"},"event":{"enum":["interruption_began","interruption_ended","focus_lost_permanently","output_became_noisy","observation_started","observation_delayed","observation_failed","observation_lost"]}},"required":["kind","event"],"additionalProperties":false},
-        {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss","audition_prepare","resume_failed"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
         {"type":"object","description":"Library fixture A and B. Begin captures both rows, publish delivers the oldest reply. Label rejects A, folder_label accepts both, bars sets A to 32. Analysis steps hold and release one worker claim.","properties":{"kind":{"const":"library"},"action":{"enum":["scan_begin", "scan_publish", "scan_empty", "scan_partial", "label", "folder_label", "undo_label", "bars", "reset_analysis", "startup", "analysis_claim", "analysis_fail", "analysis_done"]}},"required":["kind","action"],"additionalProperties":false},
         {"type":"object","description":"Play history. heard from ControlCore records a play. Clear, remove, compact and seed act on the isolated store. Fault injects one failed side. Contend holds the process lock.","properties":{"kind":{"const":"history"},"action":{"enum":["observe","clear_log","clear_counts","clear_track","remove","compact","fault","seed_log","seed_history","contend","saturate","mark_arrival"]},"hash":{"type":"string"},"at_ms":{"type":"integer","minimum":0},"port":{"enum":["log_append","history_save","log_read","history_read","lock"]},"enabled":{"type":"boolean"},"bytes":{"type":"string"}},"required":["kind","action"],"additionalProperties":false},
@@ -120,11 +123,71 @@
         "in_progress": {"type": ["array", "null"], "items": {"type": "string"}},
         "pending": {"type": "boolean"},
         "in_flight": {"type": "boolean"},
-        "save_failed": {"type": "boolean", "description": "Whether the last progress save failed. A failed progress save is retried on advance."}
+        "save_failed": {"type": "boolean", "description": "Whether the last progress save failed. A failed progress save is retried on advance."},
+        "now_playing": {
+          "description": "Required by the now_playing capability: the response of the current-track API at this moment, in the form of now-playing.schema.json. The tracks have no tags, and their item id is their filename.",
+          "type": "object"
+        },
+        "labeling": {
+          "description": "Required by the labeling capability. active is the labeling mode of the current start and null before one, next the mode of the next start. start holds what the current start gave the engine: how much of each track plays, whether the audio of earlier tracks is kept, and whether the preparation of the first track is shown.",
+          "type": "object",
+          "properties": {
+            "active": {"type": ["boolean", "null"]},
+            "next": {"type": "boolean"},
+            "start": {
+              "type": ["object", "null"],
+              "properties": {
+                "head_only_secs": {"type": ["integer", "null"], "minimum": 1},
+                "retain_history": {"type": "boolean"},
+                "first_track_preparing": {"type": "boolean"}
+              },
+              "required": ["head_only_secs", "retain_history", "first_track_preparing"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["active", "next", "start"],
+          "additionalProperties": false
+        }
       },
       "required": ["phase", "intent", "supply", "output", "audition", "resume_owed", "pause_reason", "source", "current_source", "index", "main_frames", "main_polls", "audition_frames", "plays", "finished", "silent", "render_lock_misses", "render_lock_missed_frames", "now", "in_progress", "pending", "in_flight", "save_failed"]
     },
     "control_ok": {"type":"object","properties":{"type":{"const":"res"},"id":{"$ref":"#/$defs/id"},"ok":{"const":true},"outcome":{"enum":["accepted","rejected","waiting","sent","discarded","ignored","snapshot","crashed"]},"snapshot":{"$ref":"#/$defs/control_snapshot"},"dropped":{"type":"integer","minimum":0,"maximum":18446744073709551615},"error":{"type":["string","null"]}},"required":["type","id","ok","outcome","snapshot","dropped","error"],"additionalProperties":false},
+    "now_playing_req": {
+      "description": "One question about the current-track API, independent of every other request. metadata asks what a track shows, given the tags of its file. port gives the value of FUNKOT_CURRENT_TRACK_PORT, or null when it is not set. request gives the bytes that arrived on port before the client paused or closed.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "now_playing"},
+        "query": {
+          "oneOf": [
+            {"type":"object","properties":{"kind":{"const":"metadata"},"path":{"type":"string","minLength":1},"title":{"type":["string","null"]},"artist":{"type":["string","null"]}},"required":["kind","path","title","artist"],"additionalProperties":false},
+            {"type":"object","properties":{"kind":{"const":"port"},"setting":{"type":["string","null"]}},"required":["kind","setting"],"additionalProperties":false},
+            {"type":"object","properties":{"kind":{"const":"request"},"port":{"type":"integer","minimum":1,"maximum":65535},"bytes":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255}}},"required":["kind","port","bytes"],"additionalProperties":false}
+          ]
+        }
+      },
+      "required": ["type", "id", "op", "query"],
+      "additionalProperties": false
+    },
+    "now_playing_ok": {
+      "description": "metadata gives title and artist. port gives the address to listen on, or null when the API is off. request gives the HTTP status.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "result": {
+          "oneOf": [
+            {"type":"object","properties":{"title":{"type":"string"},"artist":{"type":"string"}},"required":["title","artist"],"additionalProperties":false},
+            {"type":"object","properties":{"listen":{"type":["string","null"]}},"required":["listen"],"additionalProperties":false},
+            {"type":"object","properties":{"status":{"enum":[200,400,403,404,405]}},"required":["status"],"additionalProperties":false}
+          ]
+        }
+      },
+      "required": ["type", "id", "ok", "result"],
+      "additionalProperties": false
+    },
     "tags_req": {
       "description": "One ordered step of the tags capability. The first one starts a player with no manual tags, no published index and the current year 2026.",
       "type": "object",
@@ -377,6 +440,42 @@
       "additionalProperties": false,
       "description": "Results in input order. Playlist returns [consumed, failed, cause], queue [present, accepted], legacy a source or conflict, and identity [action, id, creation count]."
     },
+    "feedback_req": {
+      "description": "One ordered step of the feedback capability. The first one starts with no source files. install replaces the source maps. export writes the archive. fault write makes the next export fail before the final name appears. observe reports the current archive and source files.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "feedback"},
+        "command": {"$ref": "#/$defs/feedback_command"}
+      },
+      "required": ["type", "id", "op", "command"],
+      "additionalProperties": false
+    },
+    "feedback_command": {
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"install"},"files":{"type":"object","properties":{"library.json":{"type":"string"},"flags.json":{"type":"string"},"labels.json":{"type":"string"}},"additionalProperties":false}},"required":["kind","files"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"export"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"step":{"enum":["write",null]}},"required":["kind","step"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false}
+      ]
+    },
+    "feedback_ok": {
+      "description": "The result of the step. entries lists the archive names in order. archive holds the UTF-8 text of each entry. files holds the source maps that are present. dest_exists is whether the final archive name is present. error is set when export is refused.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "error": {"type": ["string", "null"]},
+        "dest_exists": {"type": "boolean"},
+        "entries": {"type": "array", "items": {"type": "string"}},
+        "archive": {"type": "object", "additionalProperties": {"type": "string"}},
+        "files": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "required": ["type", "id", "ok", "error", "dest_exists", "entries", "archive", "files"],
+      "additionalProperties": false
+    },
     "persistence_req": {
       "type": "object",
       "properties": {
@@ -529,6 +628,8 @@
         { "$ref": "#/$defs/persistence_ok" },
         { "$ref": "#/$defs/control_ok" },
         { "$ref": "#/$defs/tags_ok" },
+        { "$ref": "#/$defs/feedback_ok" },
+        { "$ref": "#/$defs/now_playing_ok" },
         { "$ref": "#/$defs/import_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },

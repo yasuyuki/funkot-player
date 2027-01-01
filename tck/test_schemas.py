@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-from control import transport
+from control import labeling_mode, transport
 from fake_player import FakePlayer
 from fake_tags import FakeTags
 from json_schema import DRAFT, SCHEMA_DIR, Schema, SchemaError, ValidationError, parse
@@ -144,6 +144,7 @@ class SchemasTest(unittest.TestCase):
         wire.validate(frame)
         for event in ("transition", "transition_ended", "ended"):
             wire.validate(dict(frame, command={"kind": "engine_event", "event": event}))
+        wire.validate(dict(frame, command=labeling_mode(True)))
         wire.validate(dict(frame, command={"kind": "fault", "port": "render_lock_miss", "enabled": True}))
         wire.validate(dict(frame, command={"kind": "history", "action": "clear_log"}))
         wire.validate(dict(frame, command={"kind": "history", "action": "remove", "at_ms": 7}))
@@ -153,6 +154,7 @@ class SchemasTest(unittest.TestCase):
             (["command", "action"], "unknown"), (["command", "extra"], True),
             (["command"], {"kind": "audio_pull", "frames": 0}),
             (["command"], {"kind": "fault", "port": "open", "enabled": 1}),
+            (["command"], {"kind": "labeling_mode", "enabled": None}),
         ])
 
     def test_parser_refuses_ambiguous_json(self):
@@ -212,6 +214,9 @@ class SchemasTest(unittest.TestCase):
             (["snapshot", "intent"], "paused"), (["snapshot", "output"], "asleep"),
             (["snapshot", "index"], -1), (["snapshot", "resume_owed"], REMOVED),
             (["snapshot", "render_lock_misses"], REMOVED), (["dropped"], -1),
+            (["snapshot", "now_playing"], None), (["snapshot", "labeling", "next"], None),
+            (["snapshot", "labeling", "start"], REMOVED),
+            (["snapshot", "labeling", "start", "head_only_secs"], 0),
         ])
 
     def test_import_wire_rejects_near_misses(self):
@@ -267,6 +272,29 @@ class SchemasTest(unittest.TestCase):
             (["snapshot", "store_status"], "read_only"), (["snapshot", "ready"], REMOVED),
             (shown + ["effective", 0, "origin"], "user"), (shown + ["effective", 0, "kind"], "genre"),
             (shown + ["year_status"], "ready"), (shown + ["manual"], REMOVED),
+        ])
+
+    def test_now_playing_wire_rejects_near_misses(self):
+        schema = Schema.load("tck-wire")
+        request = {"type": "req", "id": "1", "op": "now_playing",
+                   "query": {"kind": "request", "port": 1, "bytes": [0, 255]}}
+        schema.validate(request)
+        metadata = {"kind": "metadata", "path": "a.wav", "title": None, "artist": ""}
+        for query in (metadata, {"kind": "port", "setting": None}, {"kind": "port", "setting": ""}):
+            schema.validate(changed(request, ["query"], query))
+        self.assert_near_misses(schema, request, [
+            (["query", "port"], 0), (["query", "port"], 65536), (["query", "bytes", 0], 256),
+            (["query", "bytes"], "GET"), (["query", "kind"], "socket"), (["run_id"], "r"),
+            (["query"], {"kind": "port", "setting": 1}),
+            (["query"], changed(metadata, ["title"], REMOVED)),
+        ])
+        reply = {"type": "res", "id": "1", "ok": True, "result": {"status": 200}}
+        schema.validate(reply)
+        for result in ({"title": "", "artist": ""}, {"listen": None}, {"listen": "127.0.0.1:1"}):
+            schema.validate(changed(reply, ["result"], result))
+        self.assert_near_misses(schema, reply, [
+            (["result", "status"], 500), (["result"], {}), (["result"], {"title": "a"}),
+            (["result"], {"listen": None, "status": 200}),
         ])
 
     def test_trace_envelope_schema_rejects_near_misses(self):

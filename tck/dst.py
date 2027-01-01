@@ -321,7 +321,8 @@ class Oracle:
                                   else old["revision"][row]), "FP-ORCH-014", "wrong row revision")
             if action == "analysis_fail" and outcome == "accepted":
                 self._require(new["failed"] and not new["busy"], "FP-ORCH-015", "failure hidden")
-        for rule in (self._source, self._next_item, self._audition, self._projection, self._items):
+        for rule in (self._source, self._next_item, self._audition, self._projection, self._items,
+                     self._now_playing):
             rule(action, command, outcome, before, after, faults)
         if action in ("start", "crash_restart") and outcome in ("accepted", "crashed"):
             self._new_process(after["source"])
@@ -428,6 +429,15 @@ class Oracle:
             for name in ("phase", "intent", "output", "supply"):
                 require(after[name] == before[name], "FP-AUD-003",
                         f"a missed lock changed {name}")
+
+    def _now_playing(self, action, command, outcome, before, after, faults):
+        shown = after.get("now_playing")  # Only with the now_playing capability.
+        if shown is None:
+            return
+        track = after["now"] if after["audition"] == "idle" else None
+        playing = track is not None and after["phase"] == "playing"
+        self._require((shown["title"], shown["playing"]) == (track or "", playing),
+                      "FP-ORCH-017", f"{shown} is shown for {track} while {after['phase']}")
 
     def _items(self, action, command, outcome, before, after, faults):
         self.lost_event |= "overflow" in faults

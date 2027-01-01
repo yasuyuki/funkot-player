@@ -15,11 +15,13 @@ from pathlib import Path
 from fake_player import FakePlayer
 from fake_library import FakeLibrary
 from fake_history import FakeHistory
+from fake_now_playing import answer
 from fake_tags import FakeTags
+from fake_feedback import FakeFeedback
 from fake_import import FakeImport
 
 REQUIRED_CAPABILITIES = ["handshake", "audio", "persistence", "control"]
-CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags", "history", "import"]
+CAPABILITIES = [*REQUIRED_CAPABILITIES, "tags", "history", "feedback", "now_playing", "labeling", "import"]
 OPTIONAL_CAPABILITIES = ["tags", "history", "now_playing", "feedback", "import", "labeling"]
 HANDSHAKE_FAULTS = {
     # Not faults: no optional capability is declared, or all are.
@@ -46,6 +48,7 @@ CHECKOUT_FAULTS = {
 ACTORS = {
     "audio_pull": "audio", "engine_event": "audio", "audio_sleep": "device",
     "audio_error": "device", "media_session": "device", "switch_source": "store",
+    "labeling_mode": "store",
     "crash_restart": "process",
 }
 
@@ -154,6 +157,7 @@ def main():
     library = FakeLibrary(fault)
     history = FakeHistory(fault)
     tags = FakeTags(fault)
+    feedback = FakeFeedback(fault)
     imports = FakeImport(fault)
     for line in sys.stdin:
         request = json.loads(line)
@@ -210,6 +214,12 @@ def main():
         elif request["op"] == "tags":
             send({"type": "res", "id": request["id"], "ok": True,
                   **tags.execute(request["command"])})
+        elif request["op"] == "feedback":
+            send({"type": "res", "id": request["id"], "ok": True,
+                  **feedback.execute(request["command"])})
+        elif request["op"] == "now_playing":
+            send({"type": "res", "id": request["id"], "ok": True,
+                  "result": answer(fault, request["query"])})
         elif request["op"] == "import":
             send({"type": "res", "id": request["id"], "ok": True,
                   **imports.execute(request["command"])})

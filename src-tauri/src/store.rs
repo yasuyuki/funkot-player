@@ -1644,6 +1644,12 @@ mod tests {
         fs::remove_dir(&path).unwrap();
         save_flags(&dir.0, &value).unwrap();
         assert_eq!(try_load_flags(&dir.0).unwrap(), value);
+
+        let unknown = br#"{"a\tb":{"count":1,"last_flagged_ms":1,"extra":true}}"#;
+        fs::write(&path, unknown).unwrap();
+        assert!(try_load_flags(&dir.0).is_err());
+        assert!(save_flags(&dir.0, &value).is_err());
+        assert_eq!(fs::read(&path).unwrap(), unknown);
     }
 
     #[test]

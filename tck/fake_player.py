@@ -7,6 +7,7 @@ player, including the rules that the current player still breaks.
 import json
 
 from control import HARMLESS_ERRORS
+from fake_now_playing import project
 
 FAULTS = {
     "stale_row": "a delayed scan reverts the saved edits",
@@ -39,6 +40,9 @@ FAULTS = {
     "noisy_keeps_owed": "a removed output device leaves the resumption in place",
     "dormant_error_waits": "an error from a dormant output waits for the next look",
     "overflow_stale": "a lost event leaves the displayed item behind",
+    "sleep_during_audition": "the output sleeps during an audition",
+    "sleep_during_prepare": "the output sleeps while an audition is preparing",
+    "resume_stays_asleep": "a failed stream resume leaves the output suspended",
     "heard_on_audition": "an audition records a play",
     "saturation_overflows": "a saturated count wraps to zero",
     "duplicate_remove_rewrites": "a duplicate timestamp is deleted",
@@ -57,6 +61,15 @@ FAULTS = {
     "revision_stuck_on_partial": "a one-sided save leaves the revision unchanged",
     "busy_destroys_original": "a busy writer still changes the originals",
 }
+LABELING_FAULTS = {
+    "mode_applies_at_once": "a new labeling mode changes the current playback",
+    "mode_change_hidden": "a changed labeling mode shows only after the next start",
+    "labels_full_tracks": "the labeling mode plays whole tracks",
+    "labeling_drops_history": "the labeling mode discards the audio of earlier tracks",
+    "labeling_shows_wait": "the labeling mode shows that the first track is being prepared",
+    "mode_not_saved": "a restart forgets the labeling mode",
+    "failed_mode_shown": "a labeling mode that could not be saved applies to the next start",
+}
 REOPEN_COOLDOWN_MS = 2000
 STUCK_MS = 3000
 
@@ -72,8 +85,8 @@ class FakePlayer:
         self._boot()
 
     def _boot(self):
-        saved = json.loads(self.store.read_text(encoding="utf-8")) if self.store.exists() else [0, 0]
-        self.source, self.plays = saved
+        saved = json.loads(self.store.read_text(encoding="utf-8")) if self.store.exists() else [0, 0, False]
+        self.source, self.plays, self.labeling = saved
         self.faults = set()
         self.has_pair = False
         self.now_ms = 0
@@ -85,6 +98,7 @@ class FakePlayer:
         self.intent, self.supply, self.output = "ended", "idle", "running"
         self.stream = None  # None, "running" or "asleep"
         self.audition = None
+        self.audition_preparing = False
         self.index = self.frames = self.polls = 0
         self.analysis_busy = 0
         self.current_source = self.next_source = self.source
@@ -97,6 +111,7 @@ class FakePlayer:
         self.quiet_ms = 0
         self.retry_at = 0
         self.changing_to = None
+        self.active_labeling = None  # The labeling mode of the current start.
 
     # What an observer sees
 
@@ -135,7 +150,22 @@ class FakePlayer:
             "now": self.item if self.audition is None else self.audition["item"],
             "in_progress": self.in_progress if self.audition is None else None,
             "pending": self.pending, "in_flight": self.in_flight, "save_failed": self.save_failed,
+            "now_playing": project(
+                self.fault, self.item if self.audition is None else self.audition["item"],
+                self.in_progress and self.in_progress[1], self.phase(), self.audition is not None),
+            "labeling": self._labeling_view(),
         }
+
+    def _labeling_view(self):
+        active, following = self.active_labeling, self.labeling
+        if self.fault == "mode_change_hidden" and active is not None:
+            following = active
+        start = None if active is None else {
+            "head_only_secs": 20 if active and self.fault != "labels_full_tracks" else None,
+            "retain_history": active and self.fault != "labeling_drops_history",
+            "first_track_preparing": not active or self.fault == "labeling_shows_wait",
+        }
+        return {"active": active, "next": following, "start": start}
 
     def execute(self, command):
         """Return (outcome, error) of one wire command."""
@@ -178,6 +208,7 @@ class FakePlayer:
         if self.faults & {"media_files", "execution"}:
             raise Refused("cannot read the library")
         self._reset_playback()
+        self.active_labeling = self.labeling
         self.intent, self.supply = "playing", "starting"
         if "open" in self.faults:
             self.supply = "starting" if self.fault == "open_failure_hidden" else "failed"
@@ -205,7 +236,10 @@ class FakePlayer:
         if paused or self.phase() == "paused":
             self.supply = "paused"
         if not paused and self.stream == "asleep":
-            self.stream = self.output = "running"
+            if "resume_failed" in self.faults and self.fault != "resume_stays_asleep":
+                self._reopen()
+            elif "resume_failed" not in self.faults:
+                self.stream = self.output = "running"
 
     def _next(self):
         if self.phase() in ("idle", "failed", "disconnected"):
@@ -242,6 +276,11 @@ class FakePlayer:
             raise Refused("not playing")
         if "media_files" in self.faults:
             raise Refused("cannot read the pair")
+        if "audition_prepare" in self.faults:
+            self.audition_preparing = True
+            self.intent = "user_paused" if self.paused else self.intent
+            return
+        self.audition_preparing = False
         self.audition = {"frames": 0, "item": self.item, "index": 0, "changing": False}
         self.has_pair = True
         if self.stream == "asleep":
@@ -352,7 +391,10 @@ class FakePlayer:
 
     def _audio_sleep(self):
         ready = self.faded or self.fault == "sleep_before_fade"
-        if not self.paused or not ready or self.audition is not None:
+        auditioning = self.audition is not None and self.fault != "sleep_during_audition"
+        preparing = self.audition_preparing and self.fault != "sleep_during_prepare"
+        paused = self.paused or (self.fault == "sleep_during_audition" and self.audition is not None)
+        if not paused or not ready or auditioning or preparing:
             raise Refused("fade not silent")
         if self.stream is None:
             raise Refused("no stream")
@@ -418,7 +460,10 @@ class FakePlayer:
         if self.paused != before:
             self.faded = False
             if not self.paused and self.stream == "asleep":
-                self.stream = self.output = "running"
+                if "resume_failed" in self.faults and self.fault != "resume_stays_asleep":
+                    self._reopen()
+                elif "resume_failed" not in self.faults:
+                    self.stream = self.output = "running"
             self._save()
 
     def _switch_source(self, source):
@@ -435,16 +480,33 @@ class FakePlayer:
         if self.supply != "idle":
             self._prepare()
 
+    def _labeling_mode(self, enabled):
+        if "persistence" in self.faults:
+            if self.fault == "failed_mode_shown":
+                self.labeling = enabled
+            raise Refused("save failed")
+        self.labeling = enabled
+        if self.fault == "mode_applies_at_once" and self.active_labeling is not None:
+            self.active_labeling = enabled
+        self._save()
+
     def _save(self):
         """Progress never blocks the sound: a failed save is shown and the next one retries."""
         self.save_failed = "persistence" in self.faults
         if not self.save_failed and self.fault != "switch_unsaved":
-            self.store.write_text(json.dumps([self.source, self.plays]), encoding="utf-8")
+            self.store.write_text(json.dumps(
+                [self.source, self.plays, self.labeling and self.fault != "mode_not_saved"]), encoding="utf-8")
 
     def _fault(self, port, enabled):
         (self.faults.add if enabled else self.faults.discard)(port)
         if port == "execution" and not enabled and self.supply not in ("idle", "failed"):
             self._prepare()
+        if port == "audition_prepare" and not enabled and self.audition_preparing:
+            self.audition_preparing = False
+            self.audition = {"frames": 0, "item": self.item, "index": 0, "changing": False}
+            self.has_pair = True
+            if self.stream == "asleep":
+                self.stream = self.output = "running"
 
     def _observe(self):
         return "snapshot"

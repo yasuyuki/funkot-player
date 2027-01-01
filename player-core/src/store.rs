@@ -4,7 +4,7 @@ use crate::ports::driven::persistence::{FilePersistence, Persistence};
 use crate::queue::{QueueItem, QueueOrigin};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
 
 pub const QUEUE_FILE: &str = "queue.json";
@@ -458,6 +458,7 @@ pub fn save_labels_and_overrides(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransitionFlag {
     pub count: u32,
     pub last_flagged_ms: u64,
@@ -469,17 +470,13 @@ fn stored_zip_options() -> zip::write::SimpleFileOptions {
     zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
 }
 
-pub fn write_feedback_zip_bytes(
+/// The three archive entries, in the order they are written. Labels stay private.
+pub fn feedback_zip_bytes(
     library_json: &[u8],
     flags_json: &[u8],
     meta_json: &[u8],
-    dest: &Path,
-) -> io::Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let file = fs::File::create(dest)?;
-    let mut zip = zip::ZipWriter::new(file);
+) -> io::Result<Vec<u8>> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file(LIBRARY_FILE, stored_zip_options())
         .map_err(io::Error::other)?;
     zip.write_all(library_json)?;
@@ -489,11 +486,50 @@ pub fn write_feedback_zip_bytes(
     zip.start_file(META_FILE, stored_zip_options())
         .map_err(io::Error::other)?;
     zip.write_all(meta_json)?;
-    zip.finish().map_err(io::Error::other)?;
-    Ok(())
+    zip.finish()
+        .map(|cursor| cursor.into_inner())
+        .map_err(io::Error::other)
 }
 
+pub fn write_feedback_zip_bytes(
+    library_json: &[u8],
+    flags_json: &[u8],
+    meta_json: &[u8],
+    dest: &Path,
+) -> io::Result<()> {
+    write_feedback_zip_bytes_with(library_json, flags_json, meta_json, dest, |path, bytes| {
+        write_atomic(path, bytes)
+    })
+}
+
+pub fn write_feedback_zip_bytes_with(
+    library_json: &[u8],
+    flags_json: &[u8],
+    meta_json: &[u8],
+    dest: &Path,
+    save: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = feedback_zip_bytes(library_json, flags_json, meta_json)?;
+    save(dest, &bytes)
+}
+
+/// Validate library.json, labels.json and flags.json, then write the archive.
+/// Only an absent map counts as empty. A failed write leaves no file at `dest`.
 pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> io::Result<()> {
+    write_feedback_zip_with(data_dir, dest, meta, |path, bytes| {
+        write_atomic(path, bytes)
+    })
+}
+
+pub fn write_feedback_zip_with(
+    data_dir: &Path,
+    dest: &Path,
+    meta: &FeedbackMeta,
+    save: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
     // Validate the label source as well as its playback mirror. Labels
     // themselves remain private and are not an archive entry.
     try_load_labels(data_dir)?;
@@ -501,11 +537,12 @@ pub fn write_feedback_zip(data_dir: &Path, dest: &Path, meta: &FeedbackMeta) -> 
     let (_, flags) = read_map::<Flags>(data_dir, FLAGS_FILE)?;
     let meta_json = serde_json::to_vec_pretty(meta)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_feedback_zip_bytes(
+    write_feedback_zip_bytes_with(
         library.as_deref().unwrap_or(b"{}"),
         flags.as_deref().unwrap_or(b"{}"),
         &meta_json,
         dest,
+        save,
     )
 }
 
@@ -524,5 +561,113 @@ pub fn persist_session(dir: &Path, session: &Session) -> ProgressSave {
     ProgressSave {
         retry_pending: failure.is_some(),
         failure,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn meta() -> FeedbackMeta {
+        FeedbackMeta {
+            version_name: "0.1.0".into(),
+            version_code: 1000,
+            funkot_core_git: "abc123def456".into(),
+            device_model: "test-device".into(),
+            sent_at: "2026-08-05T13:37:00Z".into(),
+        }
+    }
+
+    fn zip_names(path: &Path) -> Vec<String> {
+        let file = fs::File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
+            .collect()
+    }
+
+    fn zip_entry(path: &Path, name: &str) -> Vec<u8> {
+        let file = fs::File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut entry = archive.by_name(name).unwrap();
+        assert_eq!(
+            entry.compression(),
+            zip::CompressionMethod::Stored,
+            "{name}"
+        );
+        let mut buf = Vec::new();
+        entry.read_to_end(&mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = br#"{"aaa":{"intro_bars":16,"funkot":true}}"#;
+        fs::write(dir.path().join(LIBRARY_FILE), library).unwrap();
+        fs::write(
+            dir.path().join("playlists.json"),
+            br#"{"name":"private set","path":"private/music.wav"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(LABELS_FILE),
+            br#"{"aaa":{"verdict":true,"labeled_at_ms":1}}"#,
+        )
+        .unwrap();
+
+        let dest = dir.path().join("out").join("funkot-feedback.zip");
+        write_feedback_zip(dir.path(), &dest, &meta()).unwrap();
+
+        assert_eq!(zip_names(&dest), [LIBRARY_FILE, FLAGS_FILE, META_FILE]);
+        assert_eq!(zip_entry(&dest, LIBRARY_FILE), library);
+        assert_eq!(zip_entry(&dest, FLAGS_FILE), b"{}");
+        let parsed: FeedbackMeta = serde_json::from_slice(&zip_entry(&dest, META_FILE)).unwrap();
+        assert_eq!(parsed, meta());
+        assert_eq!(fs::read(dir.path().join(LIBRARY_FILE)).unwrap(), library);
+        assert!(!dir.path().join(FLAGS_FILE).exists());
+
+        let original = fs::read(&dest).unwrap();
+        for name in [FLAGS_FILE, LABELS_FILE, LIBRARY_FILE] {
+            let path = dir.path().join(name);
+            fs::write(&path, br#"{"bad":false}"#).unwrap();
+            let error = write_feedback_zip(dir.path(), &dest, &meta()).unwrap_err();
+            assert!(error.to_string().contains(name), "{error}");
+            assert_eq!(fs::read(&path).unwrap(), br#"{"bad":false}"#);
+            assert_eq!(fs::read(&dest).unwrap(), original);
+            fs::remove_file(path).unwrap();
+        }
+
+        fs::write(
+            dir.path().join(FLAGS_FILE),
+            br#"{"a\tb":{"count":1,"last_flagged_ms":1,"extra":true}}"#,
+        )
+        .unwrap();
+        let error = write_feedback_zip(dir.path(), &dest, &meta()).unwrap_err();
+        assert!(error.to_string().contains(FLAGS_FILE), "{error}");
+        assert_eq!(fs::read(&dest).unwrap(), original);
+    }
+
+    #[test]
+    fn feedback_zip_write_failure_leaves_no_final_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("funkot-feedback.zip");
+        let error = write_feedback_zip_with(dir.path(), &dest, &meta(), |_, _| {
+            Err(io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("disk full"));
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn unknown_flag_fields_are_rejected() {
+        let parsed: Result<Flags, _> =
+            serde_json::from_str(r#"{"a":{"count":1,"last_flagged_ms":2,"extra":true}}"#);
+        assert!(parsed.is_err());
+        let parsed: Flags =
+            serde_json::from_str(r#"{"a":{"count":1,"last_flagged_ms":2}}"#).unwrap();
+        assert_eq!(parsed["a"].count, 1);
     }
 }

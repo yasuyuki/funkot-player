@@ -17,6 +17,7 @@
 | FP-DATA-008 | 排他 |
 | FP-DATA-009 | 意見の送信 |
 | FP-DATA-010 | 解析のやり直し |
+| FP-DATA-020 | フラグと非表示の保全 |
 | FP-DATA-011 | タグの同一性 |
 | FP-DATA-012 | 制作年の自動解決 |
 | FP-DATA-013 | 有効なタグ |
@@ -40,7 +41,7 @@
 
 `playback-state.json` の形式は [`playback-state.schema.json`](schemas/playback-state.schema.json) にある。
 `track-tags.json` の形式は [`track-tags.schema.json`](schemas/track-tags.schema.json) にある。
-`flags.json`、`dismissed.json` の要件は Wave 2 の機能とともに追加する。
+`flags.json` と `dismissed.json` の保全は FP-DATA-020 にある。`flags.json` の未知の key は読めないデータとして扱う。
 
 ### 語彙の対応
 
@@ -58,3 +59,4 @@
 - `history.json`、`play-log.jsonl` の現行の形式は [README](README.md#wave-2-のデータ形式) にある。
 - `library.json` と `labels.json` は版の key を持たない。最初の非互換な変更で `schema_version` を付ける。
 - 現行実装は、`library.json`、`labels.json`、`flags.json` のどれかが壊れているか読めないと、意見の送信をエラーで止め、ZIP を作らない。空として扱うのは、ファイルが無い場合だけである。
+- 意見 ZIP には `library.json`、`flags.json`、`meta.json` だけが入る。`library.json` には Funkot 判定（手動の `funkot` 上書きを含む）が入る。`labels.json` は検証するが ZIP には入れない。書込みは原子的で、失敗時に最終名のファイルを残さない。

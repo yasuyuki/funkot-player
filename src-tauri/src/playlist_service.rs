@@ -884,6 +884,7 @@ impl Service {
         let (restored, pending, clear_normal_current) = self
             .disk
             .update(|state| Ok(restored_playback_from_state(state)))?;
+        crate::publish_labeling_setting(&restored.settings);
         if clear_normal_current {
             self.catalog.current = None;
             self.restored = None;

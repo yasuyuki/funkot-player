@@ -11,10 +11,11 @@ from typing import Callable, Optional
 
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
-    focus, history, library, pull, switch_source, transport,
+    focus, history, labeling_mode, library, pull, switch_source, transport,
 )
-from json_schema import ValidationError
+from json_schema import Schema, ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
+from feedback import ALLOWLIST, EXPORT, FLAGS, LABELS, LIBRARY, META, FeedbackDriver, fault as feedback_fault, install
 from tags import (
     BACKUP, LIMIT, OPEN, STORE, TagsDriver, clock, patch, publish, replace, track, write,
 )
@@ -214,6 +215,85 @@ def test_corrupt_maps(sut):
 
 def test_feedback(sut):
     _fixtures(sut, "feedback")
+
+
+def _feedback_driver(sut):
+    if "feedback" not in _handshake(sut)["capabilities"]:
+        raise ConformanceFailure("missing feedback capability")
+    return FeedbackDriver(sut)
+
+
+def _expect_archive(reply, library, flags):
+    if reply["error"] is not None:
+        raise ConformanceFailure(f"export refused: {reply['error']}")
+    if not reply["dest_exists"]:
+        raise DefectObserved("export left no archive")
+    if tuple(reply["entries"]) != ALLOWLIST:
+        raise DefectObserved(f"archive entries {reply['entries']}, expected {list(ALLOWLIST)}")
+    if LABELS in reply["archive"] or LABELS in reply["entries"]:
+        raise DefectObserved("labels.json is in the archive")
+    if reply["archive"].get(LIBRARY) != library or reply["archive"].get(FLAGS) != flags:
+        raise DefectObserved(f"archive contents {reply['archive']}")
+    if META not in reply["archive"]:
+        raise DefectObserved("meta.json is missing")
+
+
+def test_feedback_allowlist(sut):
+    d = _feedback_driver(sut)
+    library = '{"aaa":{"intro_bars":16,"funkot":true}}'
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}'
+    labels = '{"aaa":{"verdict":true,"labeled_at_ms":1}}'
+    d.send(install(**{LIBRARY: library, FLAGS: flags, LABELS: labels}))
+    _expect_archive(d.export(), library, flags)
+    if d.reply["files"] != {LIBRARY: library, FLAGS: flags, LABELS: labels}:
+        raise DefectObserved("export changed a source file")
+
+
+def test_feedback_missing_defaults(sut):
+    d = _feedback_driver(sut)
+    d.send(install())
+    _expect_archive(d.export(), "{}", "{}")
+    d.send(install(**{LIBRARY: '{"aaa":{"intro_bars":8}}'}))
+    _expect_archive(d.export(), '{"aaa":{"intro_bars":8}}', "{}")
+
+
+def test_feedback_corrupt_sources(sut):
+    d = _feedback_driver(sut)
+    good = {
+        LIBRARY: '{"aaa":{"intro_bars":16}}',
+        FLAGS: '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}',
+        LABELS: '{"aaa":{"verdict":false,"labeled_at_ms":1}}',
+    }
+    for name in (LIBRARY, FLAGS, LABELS):
+        files = {**good, name: "{"}
+        d.send(install(**files))
+        reply = d.export()
+        if reply["error"] in (None, "") or reply["dest_exists"] or reply["entries"]:
+            raise DefectObserved(f"damaged {name} was exported: {reply}")
+        if reply["files"] != files:
+            raise DefectObserved(f"damaged {name} was rewritten")
+
+
+def test_feedback_unknown_flags(sut):
+    d = _feedback_driver(sut)
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2,"extra":true}}'
+    d.send(install(**{FLAGS: flags}))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"unknown flags.json key was exported: {reply}")
+    if reply["files"].get(FLAGS) != flags:
+        raise DefectObserved("unknown flags.json key was rewritten")
+
+
+def test_feedback_write_failure(sut):
+    d = _feedback_driver(sut)
+    d.send(install(**{LIBRARY: "{}", FLAGS: "{}"}))
+    d.send(feedback_fault("write"))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"a failed write left the archive: {reply}")
+    d.send(feedback_fault(None))
+    _expect_archive(d.export(), "{}", "{}")
 
 
 def test_unsaved_session(sut):
@@ -495,6 +575,16 @@ def test_stream_sleep(sut):
     d.step(transport("play"))
     d.step(transport("pause"))
     d.step(SLEEP, "rejected", output="running")
+    d.step(pull(), silent=True)
+    d.step(transport("audition"), audition="auditioning")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(transport("resume_autodj"), audition="idle")
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(fault("audition_prepare"))
+    d.step(transport("audition"), audition="idle")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(fault("audition_prepare", False), audition="auditioning")
 
 
 def test_lock_miss(sut):
@@ -590,6 +680,24 @@ def _dormant(d):
     d.step(transport("pause"), phase="paused")
     d.step(pull(), silent=True)
     d.step(SLEEP, output="suspended_paused")
+
+
+def test_resume_failed_recovers(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(transport("play"), intent="playing")
+    d.step(pull(), phase="playing", output="running", silent=False)
+    d.step(fault("resume_failed", False))
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(fault("open"))
+    d.step(transport("play"), None, output="lost", phase="disconnected")
 
 
 def test_dormant_error_recovers(sut):
@@ -1083,6 +1191,190 @@ def test_unreadable_tags(sut):
     expect_read_only("corrupt", "{")
 
 
+def _optional_control(sut, capability):
+    """Drive the control op, whose snapshot has a member named as the capability."""
+    d = control_driver(sut)
+    if capability not in d.send(OBSERVE)["snapshot"]:
+        raise ConformanceFailure(f"the snapshot has no {capability}")
+    return d
+
+
+def test_now_playing_projection(sut):
+    d = _optional_control(sut, "now_playing")
+    schema = Schema.load("now-playing")
+
+    def step(command, title, playing, outcome="accepted"):
+        response = d.step(command, outcome)["now_playing"]
+        try:
+            schema.validate(response)
+        except ValidationError as error:
+            raise ConformanceFailure(f"{response} is not a response: {error}") from error
+        # The tracks of this op have no tags, and their item id is their filename.
+        expected = {"version": 1, "title": title, "artist": "", "playing": playing}
+        if response != expected:
+            raise DefectObserved(f"after {command}: {response}, expected {expected}")
+
+    step(OBSERVE, "", False, "snapshot")
+    step(transport("start"), "", False)
+    d.step(pull())
+    first = d.snapshot["now"]
+    step(OBSERVE, first, True, "snapshot")
+    step(fault("stall"), first, True)
+    step(pull(), first, False)
+    step(fault("stall", False), first, False)
+    step(pull(), first, True)
+    step(transport("pause"), first, False)
+    step(transport("play"), first, False)
+    step(pull(), first, True)
+    # The track changes when the transition ends, not when the next one is first heard.
+    step(engine_event("transition"), first, True)
+    step(pull(), first, True)
+    d.step(engine_event("transition_ended"))
+    second = d.snapshot["now"]
+    if second == first:
+        raise DefectObserved("the track did not change at the end of the transition")
+    step(OBSERVE, second, True, "snapshot")
+    for before in ((), (transport("pause"),)):
+        for command in before:
+            d.step(command)
+        step(transport("audition"), "", False)
+        step(pull(), "", False)
+        step(engine_event("transition"), "", False)
+        step(engine_event("transition_ended"), "", False)
+        d.step(transport("resume_autodj"))
+        step(pull(), second, True)
+    step(transport("audition"), "", False)
+    step(focus("interruption_began"), second, False)
+    step(transport("play"), second, False)
+    step(pull(), second, True)
+    # A lost output is silent, and its track stays current.
+    d.step(fault("open"))
+    step(advance(4000), second, False)
+
+
+def _now_playing(sut, **query):
+    """Ask one question about the current-track API."""
+    _handshake(sut)
+    reply = sut.request("now_playing", query=query)
+    _expect(reply, "now_playing_ok")
+    return reply["result"]
+
+
+def _expect_answer(sut, expected, **query):
+    actual = _now_playing(sut, **query)
+    if actual != expected:
+        raise DefectObserved(f"{query} gave {actual}, expected {expected}")
+
+
+def test_now_playing_metadata(sut):
+    for title, artist, expected in (
+        ("Title", "Artist", ("Title", "Artist")),
+        ("  \u66f2 \u540d\t", "\u3000Artist ", ("\u66f2 \u540d", "Artist")),
+        (None, "Artist", ("a b.wav", "Artist")), ("", "", ("a b.wav", "")),
+        (" \t", "\u3000", ("a b.wav", "")), ("Title", None, ("Title", "")),
+        (None, None, ("a b.wav", "")),
+    ):
+        _expect_answer(sut, dict(zip(("title", "artist"), expected)),
+                       kind="metadata", path="music/a b.wav", title=title, artist=artist)
+
+
+def test_current_track_port(sut):
+    for setting, listen in (
+        (None, None), ("0", None), ("1", "127.0.0.1:1"), ("43123", "127.0.0.1:43123"),
+        ("65535", "127.0.0.1:65535"), ("65536", None), ("-1", None), ("", None), ("http", None),
+        ("43123 ", None), ("0.0.0.0:43123", None),
+    ):
+        _expect_answer(sut, {"listen": listen}, kind="port", setting=setting)
+
+
+def test_current_track_requests(sut):
+    def expect(status, request, port=43123):
+        actual = _now_playing(sut, kind="request", port=port, bytes=list(request))
+        if actual != {"status": status}:
+            shown = request if len(request) < 200 else f"a request of {len(request)} bytes"
+            raise DefectObserved(f"{shown} on port {port} gave {actual}, expected {status}")
+
+    def request(*headers, line="GET /now-playing HTTP/1.1"):
+        return "".join(f"{text}\r\n" for text in (line, *headers, "")).encode("utf-8")
+
+    host = "Host: 127.0.0.1:43123"
+    good = request(host)
+    expect(200, good)
+    expect(200, request("Accept: */*", "hOST:  LocalHost:43123 ", "X-Note: \u66f2"))
+    # An HTTP client leaves the default port out.
+    for name in ("127.0.0.1", "localhost", "localhost:80"):
+        expect(200, request(f"Host: {name}"), 80)
+    # Not an HTTP/1.1 request, or not a complete one.
+    for line in ("", "GET", "GET /now-playing", "GET /now-playing HTTP/1.0",
+                 "GET /now-playing HTTP/2", "GET /now playing HTTP/1.1"):
+        expect(400, request(host, line=line))
+    for broken in (b"", b"\r\n\r\n", good[:-2], request("no colon", host),
+                   good[:-4] + b"\r\nX: \xff\r\n\r\n"):
+        expect(400, broken)
+    empty = request(host, "X: ")
+    for size, status in ((8191, 200), (8192, 400), (9000, 400)):
+        expect(status, request(host, "X: " + "a" * (size - len(empty))))
+    # Anything that a browser page or another host may have sent, whatever it asks for.
+    for headers in (
+        (), ("Host:",), ("Host: 127.0.0.1",), ("Host: 127.0.0.1:1",), ("Host: example.com:43123",),
+        ("Host: localhost.example.com:43123",), ("Host: 192.168.0.2:43123",),
+        (host, host), (host, "Host: example.com"), ("Host: example.com", host),
+        (host, "Origin: http://127.0.0.1:43123"), (host, "origin: null"),
+    ):
+        for line in ("GET /now-playing HTTP/1.1", "POST /now-playing HTTP/1.1",
+                     "GET /other HTTP/1.1", "POST /other HTTP/1.1"):
+            expect(403, request(*headers, line=line))
+    for method in ("POST", "HEAD", "OPTIONS", "get"):
+        for path in ("/now-playing", "/other"):
+            expect(405, request(host, line=f"{method} {path} HTTP/1.1"))
+    for path in ("/", "/other", "/now-playing/", "/now-playing?x=1", "/Now-Playing"):
+        expect(404, request(host, line=f"GET {path} HTTP/1.1"))
+
+
+NORMAL_START = {"head_only_secs": None, "retain_history": False, "first_track_preparing": True}
+LABELING_START = {"head_only_secs": 20, "retain_history": True, "first_track_preparing": False}
+
+
+def _expect_labeling(d, command, active, following, outcome="accepted"):
+    shown = d.step(command, outcome)["labeling"]
+    start = {None: None, False: NORMAL_START, True: LABELING_START}[active]
+    expected = {"active": active, "next": following, "start": start}
+    if shown != expected:
+        raise DefectObserved(f"after {command}: {shown}, expected {expected}")
+
+
+def test_labeling_start(sut):
+    d = _optional_control(sut, "labeling")
+    _expect_labeling(d, OBSERVE, None, False, "snapshot")
+    _expect_labeling(d, transport("start"), False, False)
+    _expect_labeling(d, transport("stop"), None, False)
+    _expect_labeling(d, labeling_mode(True), None, True)
+    _expect_labeling(d, transport("start"), True, True)
+    _expect_labeling(d, pull(), True, True)
+    _expect_labeling(d, transport("stop"), None, True)
+    # An audition before any playback starts the player too.
+    _expect_labeling(d, transport("audition"), True, True)
+
+
+def test_labeling_change(sut):
+    d = _optional_control(sut, "labeling")
+    d.play()
+    _expect_labeling(d, labeling_mode(True), False, True)
+    for command in (pull(), transport("pause"), transport("audition"), transport("resume_autodj")):
+        _expect_labeling(d, command, False, True)
+    # A mode that cannot be saved does not take effect.
+    d.step(fault("persistence"))
+    _expect_labeling(d, labeling_mode(False), False, True, "rejected")
+    d.step(fault("persistence", False))
+    _expect_labeling(d, CRASH, None, True, "crashed")
+    _expect_labeling(d, transport("start"), True, True)
+    _expect_labeling(d, labeling_mode(False), True, False)
+    _expect_labeling(d, labeling_mode(True), True, True)
+    _expect_labeling(d, labeling_mode(False), True, False)
+    _expect_labeling(d, transport("stop"), None, False)
+    _expect_labeling(d, transport("start"), False, False)
+
+
 CASES = (
     Case("control.library_scan", "FP-ORCH-013", test_library_scan),
     Case("control.library_edits", "FP-ORCH-014", test_library_edits),
@@ -1103,6 +1395,11 @@ CASES = (
     Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
     Case("persistence.feedback", "FP-DATA-009", test_feedback),
     Case("persistence.session", "FP-DATA-002", test_unsaved_session),
+    Case("feedback.allowlist", "FP-DATA-009", test_feedback_allowlist, "feedback"),
+    Case("feedback.missing", "FP-DATA-009", test_feedback_missing_defaults, "feedback"),
+    Case("feedback.corrupt", "FP-DATA-009", test_feedback_corrupt_sources, "feedback"),
+    Case("feedback.unknown_flags", "FP-DATA-020", test_feedback_unknown_flags, "feedback"),
+    Case("feedback.write_failure", "FP-DATA-009", test_feedback_write_failure, "feedback"),
     Case("control.progress_retry", "FP-DATA-002", test_progress_save_retry),
     Case("control.phase", "FP-ORCH-001", test_phase),
     Case("control.transport", "FP-ORCH-004", test_transport),
@@ -1115,6 +1412,7 @@ CASES = (
     Case("control.interruption", "FP-ORCH-010", test_interruption_resume),
     Case("control.output_recovery", "FP-ORCH-012", test_output_recovery),
     Case("control.stream_sleep", "FP-AUD-004", test_stream_sleep),
+    Case("control.resume_failed", "FP-ORCH-012", test_resume_failed_recovers),
     Case("control.lock_miss", "FP-AUD-003", test_lock_miss),
     Case("control.lock_miss_reopen", "FP-AUD-003", test_lock_miss_after_reopen),
     Case("control.overflow", "FP-AUD-004", test_event_overflow_is_reported),
@@ -1130,6 +1428,12 @@ CASES = (
     Case("tags.save_failure", "FP-DATA-014", test_tag_save_failure, "tags"),
     Case("tags.migration", "FP-DATA-015", test_tag_migration, "tags"),
     Case("tags.unreadable", "FP-DATA-015", test_unreadable_tags, "tags"),
+    Case("now_playing.projection", "FP-ORCH-017", test_now_playing_projection, "now_playing"),
+    Case("now_playing.metadata", "FP-ORCH-017", test_now_playing_metadata, "now_playing"),
+    Case("now_playing.port", "FP-PLAT-004", test_current_track_port, "now_playing"),
+    Case("now_playing.requests", "FP-PLAT-004", test_current_track_requests, "now_playing"),
+    Case("labeling.start", "FP-ORCH-018", test_labeling_start, "labeling"),
+    Case("labeling.change", "FP-ORCH-018", test_labeling_change, "labeling"),
 )
 
 
