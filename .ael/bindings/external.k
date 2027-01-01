@@ -39,7 +39,9 @@ impl.Bind(ref.component("current_track_api").operation("answer_request")) {
 
 impl.Bind(ref.component("current_track_api").operation("start")) {
     code = [impl.symbol("start", file = "src-tauri/src/current_track_http.rs")]
-    unverified = [impl.Gap {reason = "No test occupies the port and checks that playback continues."}]
+    verified_by = [
+        impl.symbol("an_occupied_port_disables_the_api_without_stopping_the_caller", purpose = "Occupies a real loopback port and expects an error that returns to the caller.")
+    ]
 }
 
 impl.Bind(ref.invariant("current_track_local_only")) {

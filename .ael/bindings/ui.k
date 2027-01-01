@@ -28,8 +28,8 @@ impl.Bind(ref.component("webview_ui").operation("choose_locale")) {
     verified_by = [
         impl.file("src/lib/locale.test.mjs", purpose = "Drops a region, maps in to id, and falls back to English.")
         impl.symbol("contract_menu_language_calls_set_locale_and_applies", file = "tests/ui-contract/locale.spec.mjs")
+        impl.symbol("a_saved_locale_is_read_back_after_a_restart", purpose = "Saves a locale and reads it from a copy of the files on disk.")
     ]
-    unverified = [impl.Gap {reason = "The browser fixture records set_locale. It does not prove native settings persistence or restart."}]
 }
 
 impl.Bind(ref.requirement("FP-UI-001")) {

@@ -158,7 +158,12 @@ export type PlaybackRecoveryStatus =
       queue_file_items: number;
       catalog_normal_items: number;
     }
-  | { kind: "blocked"; reason: string };
+  | {
+      kind: "blocked";
+      reason: string;
+      scope: string;
+      supported: [string, number];
+    };
 
 export type PlaybackRecoveryChoice = "queue_file" | "catalog_normal";
 

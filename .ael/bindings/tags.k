@@ -87,8 +87,8 @@ impl.Bind(ref.invariant("manual_tags_survive")) {
         impl.symbol("round_trip_corrupt_and_schema_are_fail_closed", purpose = "Compares the bytes of a damaged or unknown file before and after loading.")
         impl.symbol("unknown_schema_is_distinguished_before_decoding_its_future_shape", purpose = "Refuses an edit to an unknown schema and compares the bytes.")
         impl.symbol("a_different_v1_backup_is_never_overwritten")
+        impl.symbol("cache_cleanup_leaves_the_manual_tag_file_unchanged", purpose = "Resets the analysis cache and compares the bytes of the tag file.")
     ]
-    unverified = [impl.Gap {reason = "No test runs cache cleanup beside a manual tag file."}]
 }
 
 impl.Bind(ref.invariant("tag_edits_leave_audio_unchanged")) {

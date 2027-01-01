@@ -1,10 +1,11 @@
 //! The socket of the current-track API. Its rules are in `funkot_player_core::current_track_api`.
+#[cfg(target_os = "windows")]
+use std::env;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 use std::{
-    env,
     net::{SocketAddrV4, TcpListener},
     thread,
 };
@@ -22,19 +23,21 @@ pub(crate) fn start(now_playing: fn() -> Response) {
     let Some(addr) = configured_address() else {
         return;
     };
-    let port = addr.port();
-    match TcpListener::bind(addr) {
-        Ok(listener) => {
-            log::info!("current-track API listening on http://{addr}/now-playing");
-            if let Err(err) = thread::Builder::new()
-                .name("current-track-http".into())
-                .spawn(move || serve(listener, port, now_playing))
-            {
-                log::warn!("current-track API disabled: cannot start thread: {err}");
-            }
-        }
-        Err(err) => log::warn!("current-track API disabled: cannot bind {addr}: {err}"),
+    match listen(addr, now_playing) {
+        Ok(()) => log::info!("current-track API listening on http://{addr}/now-playing"),
+        Err(err) => log::warn!("current-track API disabled: {err}"),
     }
+}
+
+/// Serves on another thread, or returns why the API is unavailable.
+#[cfg(any(target_os = "windows", test))]
+fn listen(addr: SocketAddrV4, now_playing: fn() -> Response) -> Result<(), String> {
+    let listener = TcpListener::bind(addr).map_err(|err| format!("cannot bind {addr}: {err}"))?;
+    thread::Builder::new()
+        .name("current-track-http".into())
+        .spawn(move || serve(listener, addr.port(), now_playing))
+        .map_err(|err| format!("cannot start thread: {err}"))?;
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -53,7 +56,7 @@ fn configured_address() -> Option<SocketAddrV4> {
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn serve(listener: TcpListener, port: u16, now_playing: fn() -> Response) {
     for stream in listener.incoming() {
         match stream {
@@ -110,8 +113,7 @@ fn response(answer: Answer, content_type: &str, body: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use funkot_player_core::now_playing::{NowPlaying, TrackText};
-    use std::net::{Ipv4Addr, Shutdown, TcpListener};
-    use std::thread;
+    use std::net::{Ipv4Addr, Shutdown};
 
     fn example_response() -> Response {
         let now = NowPlaying {
@@ -156,6 +158,28 @@ mod tests {
         assert!(
             response.ends_with("{\"version\":1,\"title\":\"曲\",\"artist\":\"\",\"playing\":true}")
         );
+    }
+
+    #[test]
+    fn an_occupied_port_disables_the_api_without_stopping_the_caller() {
+        let occupant = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = occupant.local_addr().unwrap().port();
+        let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+        let (done, result) = std::sync::mpsc::channel();
+        thread::spawn(move || done.send(listen(addr, example_response)));
+        let error = result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("listen returns without waiting for the port")
+            .unwrap_err();
+        assert!(
+            error.starts_with(&format!("cannot bind {addr}: ")),
+            "{error}"
+        );
+
+        // The occupant still owns the port, so no API thread took it over.
+        let client = TcpStream::connect(addr).unwrap();
+        let (_, peer) = occupant.accept().unwrap();
+        assert_eq!(peer, client.local_addr().unwrap());
     }
 
     #[test]

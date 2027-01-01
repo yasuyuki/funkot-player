@@ -8,6 +8,7 @@
   let conflict = $derived(
     status?.kind === "legacy_normal_conflict" ? status : null,
   );
+  let blocked = $derived(status?.kind === "blocked" ? status : null);
   let dialog = $state<HTMLDialogElement | null>(null);
   let opener = $state<HTMLButtonElement | null>(null);
   let reviewOpen = $state(false);
@@ -39,6 +40,31 @@
     else failed = true;
   }
 </script>
+
+{#if blocked}
+  <section
+    class="recovery-card"
+    role="alert"
+    aria-labelledby="playback-recovery-blocked-title"
+  >
+    <div>
+      <h2 id="playback-recovery-blocked-title">{t.playbackRecoveryBlockedTitle}</h2>
+      <p>{t.playbackRecoveryBlockedSummary}</p>
+      <p>{t.playbackRecoveryBlockedReason(blocked.reason)}</p>
+      <dl class="blocked-details">
+        <div>
+          <dt>{t.playbackRecoveryBlockedScopeLabel}</dt>
+          <dd>{blocked.scope}</dd>
+        </div>
+        <div>
+          <dt>{t.playbackRecoveryBlockedSupportedLabel}</dt>
+          <dd>{t.playbackRecoveryBlockedSupported(blocked.supported[0], blocked.supported[1])}</dd>
+        </div>
+      </dl>
+      <p class="preserved">{t.playbackRecoveryBlockedPreserved}</p>
+    </div>
+  </section>
+{/if}
 
 {#if conflict}
   <section class="recovery-card" aria-labelledby="playback-recovery-title">
@@ -103,9 +129,29 @@
   }
   .recovery-card > div { min-width: 0; flex: 1 1 18rem; }
   h2, p { margin: 0; }
-  h2 { font-size: var(--font-size-md); }
-  .recovery-card p, .preserved { margin-top: var(--space-xs); color: var(--color-text-dim); font-size: var(--font-size-sm); }
+  h2 { font-size: var(--font-size-md); overflow-wrap: anywhere; }
+  .recovery-card p, .preserved { margin-top: var(--space-xs); color: var(--color-text-dim); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
   .recovery-card > button { flex: 0 0 auto; }
+  .blocked-details {
+    display: grid;
+    gap: var(--space-xs);
+    margin: var(--space-sm) 0 0;
+  }
+  .blocked-details > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs) var(--space-sm);
+    min-width: 0;
+  }
+  .blocked-details dt {
+    color: var(--color-text-dim);
+    font-size: var(--font-size-sm);
+  }
+  .blocked-details dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .recovery-dialog {
     width: min(34rem, calc(100% - 2 * var(--space-xl)));
     max-height: min(var(--overlay-max-height), 32rem);

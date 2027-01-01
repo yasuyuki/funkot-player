@@ -2790,6 +2790,33 @@ impl RenderRecorder {
     }
 }
 
+fn playback_options(
+    start: StartSettings,
+    output_sample_rate: u32,
+    cache_dir: PathBuf,
+    capture_requested: bool,
+) -> EngineOptions {
+    EngineOptions {
+        output_sample_rate,
+        cache_dir,
+        head_only_secs: start.head_only_secs,
+        capture_first_live_provenance: capture_requested,
+        ..Default::default()
+    }
+}
+
+fn create_playback_engine(
+    start: StartSettings,
+    options: EngineOptions,
+    source: Box<dyn funkot_core::engine::TrackSource>,
+) -> funkot_core::Result<Engine> {
+    if start.retain_history || options.capture_first_live_provenance {
+        Engine::new_with_source(options, source)
+    } else {
+        Engine::new_forward_only(options, source)
+    }
+}
+
 // Pass the audio thread its launch inputs and shared state explicitly.
 #[allow(clippy::too_many_arguments)]
 fn audio_thread(
@@ -2848,13 +2875,7 @@ fn audio_thread(
     let cache_dir_for_log = cache_dir.clone();
     let playlist_cache = cache_dir_for_log.clone();
     let capture_requested = std::env::var_os("FUNKOT_NAVIGATION_CAPTURE_DIR").is_some();
-    let options = EngineOptions {
-        output_sample_rate: sample_rate,
-        cache_dir,
-        head_only_secs: start.head_only_secs,
-        capture_first_live_provenance: capture_requested,
-        ..Default::default()
-    };
+    let options = playback_options(start, sample_rate, cache_dir, capture_requested);
 
     let queue_for_priority = Arc::clone(&queue);
     let queue_for_reserved = Arc::clone(&queue);
@@ -2929,15 +2950,11 @@ fn audio_thread(
     let source_owner = playlist_service::get(&data_dir, &playlist_cache, &queue_for_priority);
     let source = playlist_service::configure(&source_owner, source).into_engine_source();
     let capture_options = options.clone();
-    let create_engine = if start.retain_history || capture_requested {
-        Engine::new_with_source
-    } else {
-        Engine::new_forward_only
-    };
     let mut engine = match source
         .map_err(|e| format!("supply worker: {e}"))
-        .and_then(|source| create_engine(options, Box::new(source)).map_err(|e| e.to_string()))
-    {
+        .and_then(|source| {
+            create_playback_engine(start, options, Box::new(source)).map_err(|e| e.to_string())
+        }) {
         Ok(e) => e,
         Err(e) => {
             say!("FAIL: Engine::new_with_source: {e}");
@@ -3964,11 +3981,11 @@ fn track_position_secs(rendered: u64, started: u64, entry: u64, sample_rate: u32
 
 #[tauri::command]
 fn player_state(app: tauri::AppHandle) -> PlayerState {
-    runtime().player_state(app)
+    runtime().player_state(|path| played_duration_for(&app, path))
 }
 
 impl AppRuntime {
-    fn player_state(&self, app: tauri::AppHandle) -> PlayerState {
+    fn player_state(&self, duration_for: impl FnOnce(&Path) -> Option<f64>) -> PlayerState {
         let (now_playing, previous, last_transition, now_started_frames, now_entry_frame_out) = {
             let now = self.core.now.lock().unwrap();
             (
@@ -4014,7 +4031,7 @@ impl AppRuntime {
                             p.sample_rate,
                         )
                     });
-                    let duration = played_duration_for(&app, path);
+                    let duration = duration_for(path);
                     (position, duration)
                 }
                 _ => (None, None),
@@ -4846,16 +4863,25 @@ fn set_labeling_mode(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
 #[tauri::command]
 fn get_locale(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let dirs = resolve_dirs(&app)?;
-    let locale = store::load_settings(Path::new(&dirs.data_dir)).locale;
+    Ok(load_locale(Path::new(&dirs.data_dir)))
+}
+
+fn load_locale(data: &Path) -> Option<String> {
+    let locale = store::load_settings(data).locale;
     *LOCALE_TAG.lock().unwrap() = locale.clone().unwrap_or_default();
-    Ok(locale)
+    locale
 }
 
 #[tauri::command]
 fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
     let dirs = resolve_dirs(&app)?;
-    let data = Path::new(&dirs.data_dir);
-    let saved = with_settings_rmw_then(
+    let saved = save_locale(Path::new(&dirs.data_dir), locale)?;
+    service_sync_state();
+    Ok(saved)
+}
+
+fn save_locale(data: &Path, locale: String) -> Result<String, String> {
+    with_settings_rmw_then(
         data,
         |settings| {
             settings.locale = Some(locale.clone());
@@ -4864,9 +4890,7 @@ fn set_locale(app: tauri::AppHandle, locale: String) -> Result<String, String> {
             *LOCALE_TAG.lock().unwrap() = locale.clone();
             locale.clone()
         },
-    )?;
-    service_sync_state();
-    Ok(saved)
+    )
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -5322,6 +5346,32 @@ mod cache_state_tests {
         let mut core = LibraryCore::new();
         startup_analysis(&mut core, &data.0, &cache.0);
         assert!(core.start_analysis().unwrap());
+    }
+
+    #[test]
+    fn cache_cleanup_leaves_the_manual_tag_file_unchanged() {
+        // The app keeps the cache directory inside the data directory.
+        let data = TempDir::new("cleanup-tags");
+        let cache = data.0.join("funkot-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let (track, analysis) = track_with_analysis(&data.0);
+        store_for(&track, &cache, &analysis);
+        let hash = funkot_core::cache::content_hash(&track).unwrap();
+        let tags = format!(
+            r#"{{"schema_version":2,"generation":1,"tracks":{{"{hash}":{{"year":{{"mode":"set","value":2022}},"manual_additions":["funkot"]}}}}}}"#
+        );
+        let files = [&data.0, &cache].map(|dir| dir.join("track-tags.json"));
+        for file in &files {
+            std::fs::write(file, &tags).unwrap();
+        }
+
+        library().reset_analysis(&FilePersistence, &data.0).unwrap();
+        startup_analysis(&mut LibraryCore::new(), &data.0, &cache);
+
+        assert!(!cache.join(format!("{hash}.json")).exists());
+        for file in &files {
+            assert_eq!(std::fs::read(file).unwrap(), tags.as_bytes());
+        }
     }
 
     #[test]
@@ -7307,6 +7357,35 @@ mod arrivals_settings_rmw_tests {
             );
             assert!(!final_s.allow_non_funkot, "setter_first={setter_first}");
         }
+    }
+
+    #[test]
+    fn a_saved_locale_is_read_back_after_a_restart() {
+        let dir = TempDir::new("locale-restart");
+        let settings = store::Settings {
+            labeling_mode: true,
+            ..Default::default()
+        };
+        store::save_settings(&dir.0, &settings).unwrap();
+        assert_eq!(load_locale(&dir.0), None);
+        assert_eq!(save_locale(&dir.0, "id".into()).unwrap(), "id");
+        assert_eq!(notification_locale_tag(), "id");
+
+        // Only the files survive a restart. A copy of them cannot reach any state in memory.
+        let restarted = TempDir::new("locale-restarted");
+        for entry in std::fs::read_dir(&dir.0).unwrap() {
+            let path = entry.unwrap().path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                std::fs::copy(&path, restarted.0.join(path.file_name().unwrap())).unwrap();
+            }
+        }
+        LOCALE_TAG.lock().unwrap().clear();
+        assert_eq!(load_locale(&restarted.0).as_deref(), Some("id"));
+        assert_eq!(notification_locale_tag(), "id");
+        assert!(store::load_settings(&restarted.0).labeling_mode);
     }
 
     #[test]
