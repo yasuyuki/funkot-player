@@ -1,5 +1,7 @@
 #[path = "tck/control.rs"]
 mod control;
+#[path = "tck/feedback.rs"]
+mod feedback;
 #[path = "tck/now_playing.rs"]
 mod now_playing;
 #[path = "tck/persistence.rs"]
@@ -94,6 +96,7 @@ fn pull(req: PullRequest) -> Value {
 fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut control = control::Supervisor::default();
     let mut tags = None;
+    let mut feedback = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -123,6 +126,8 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                             "persistence",
                             "control",
                             "tags",
+                            "history",
+                            "feedback",
                             "now_playing",
                             "labeling",
                         ],
@@ -158,6 +163,20 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             Some(Operation::Persistence(req)) => {
                 let reply = match persistence::exercise(&req) {
                     Ok(observed) => json!({"type":"res","id":req.id,"ok":true,"observed":observed}),
+                    Err(e) => {
+                        json!({"type":"res","id":req.id,"ok":false,"error":{"code":"invalid_request","message":e.to_string()}})
+                    }
+                };
+                serde_json::to_writer(&mut output, &reply)?;
+            }
+            Some(Operation::Feedback(req)) => {
+                let reply = match feedback::step(&mut feedback, req.command) {
+                    Ok(mut reply) => {
+                        reply["type"] = json!("res");
+                        reply["id"] = json!(req.id);
+                        reply["ok"] = json!(true);
+                        reply
+                    }
                     Err(e) => {
                         json!({"type":"res","id":req.id,"ok":false,"error":{"code":"invalid_request","message":e.to_string()}})
                     }
@@ -229,6 +248,11 @@ fn main() -> io::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--control-worker") {
         return control::worker();
     }
+    if std::env::args().nth(1).as_deref() == Some("--hold-history-lock") {
+        let dir = std::env::args().nth(2).ok_or(io::ErrorKind::NotFound)?;
+        control::hold_history_lock(dir.into());
+        return Ok(());
+    }
     if let Some(scenario) = std::env::args()
         .nth(1)
         .filter(|arg| arg == "--crash-at")
@@ -279,7 +303,7 @@ mod tests {
             replies[6],
             json!({
                 "type":"res","id":"接続","ok":true,"wire_version":1,"spec_edition":"1.1.0",
-                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags","now_playing","labeling"]
+                "sut_name":"funkot-player-tck-sut","capabilities":["handshake","audio","persistence","control","tags","history","feedback","now_playing","labeling"]
             })
         );
         assert_eq!(replies[7], json!({"type":"res","id":"s","ok":true}));

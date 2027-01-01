@@ -65,6 +65,8 @@ pub struct Device {
     pub stalled: bool,
     pub overflow: bool,
     pub render_lock_miss: bool,
+    pub audition_prepare: bool,
+    pub resume_failed: bool,
     pub snapshot: Option<Snapshot>,
     pub focus: bool,
     pub foreground: bool,

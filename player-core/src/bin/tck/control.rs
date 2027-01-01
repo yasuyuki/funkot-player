@@ -37,10 +37,13 @@ use std::{
         mpsc, Mutex,
     },
 };
+#[path = "history.rs"]
+mod history;
 #[path = "library.rs"]
 mod library;
 #[path = "virtual_ports.rs"]
 mod virtual_ports;
+pub use history::hold_history_lock;
 use virtual_ports::{Clock, Device, Fake, Store, Stream};
 
 struct Worker {
@@ -132,10 +135,12 @@ impl Supervisor {
 const STATE: &str = "control.json";
 const RETRY: u64 = 1;
 struct Player<'a> {
+    history: history::Fixture,
     library: library::Fixture<'a>,
     core: &'a ControlCore,
     main: Mutex<Fake>,
     audition: Option<Fake>,
+    pending_audition: bool,
     paused: AtomicBool,
     has_pair: bool,
     watch: funkot_player_core::control_core::CallbackWatch,
@@ -215,6 +220,8 @@ impl Transport for Player<'_> {
             Stop => {
                 self.main.get_mut().unwrap().stop();
                 self.audition = None;
+                self.pending_audition = false;
+                self.core.audition_preparing.store(false, Ordering::Release);
                 self.stream = None;
 
                 self.core.set_phase(Phase::Idle);
@@ -257,24 +264,14 @@ impl Transport for Player<'_> {
                 if self.core.phase() == Phase::Failed {
                     return Err("not playing".into());
                 }
-                self.core.prepare_audition(
-                    transport,
-                    &self.paused,
-                    || {
-                        self.device
-                            .read(Path::new("fixture"))
-                            .map_err(|e| e.to_string())?;
-                        Ok(Fake::default())
-                    },
-                    |e| {
-                        self.audition = Some(e);
-                        self.core.park_audition();
-                        self.paused.store(false, Ordering::Release);
-                        Ok(())
-                    },
-                )?;
-                self.has_pair = true;
-                self.wake()?;
+                if self.device.audition_prepare {
+                    drop(transport);
+                    self.core.audition_preparing.store(true, Ordering::Release);
+                    self.paused.store(true, Ordering::Release);
+                    self.pending_audition = true;
+                    return Ok(Outcome::Accepted);
+                }
+                self.finish_audition(transport)?;
             }
             ResumeAutodj => {
                 let _lock = self.core.try_audition_lock()?;
@@ -406,13 +403,13 @@ impl Player<'_> {
         let mut overflow = Overflow::<_, 1>::default();
         overflow.record(&tx, &self.core.events_dropped, change, |_| Some(0));
         for change in rx.try_iter().chain(overflow.drain()) {
-            if self
-                .core
-                .apply_event(audition, change)
-                .is_some_and(|e| e.heard.is_some())
-            {
-                self.plays += 1;
-                self.persist();
+            if let Some(effect) = self.core.apply_event(audition, change) {
+                if let Some(path) = effect.heard {
+                    self.plays += 1;
+                    self.persist();
+                    self.clock.now = self.clock.now.saturating_add(1);
+                    self.history.record_heard(&self.dir, &self.clock, &path);
+                }
             }
         }
     }
@@ -445,9 +442,50 @@ impl Player<'_> {
         }
         Ok(())
     }
+    fn finish_audition(&mut self, transport: std::sync::MutexGuard<'_, ()>) -> Result<(), String> {
+        self.core.prepare_audition(
+            transport,
+            &self.paused,
+            || {
+                self.device
+                    .read(Path::new("fixture"))
+                    .map_err(|e| e.to_string())?;
+                Ok(Fake::default())
+            },
+            |e| {
+                self.audition = Some(e);
+                self.core.park_audition();
+                self.paused.store(false, Ordering::Release);
+                Ok(())
+            },
+        )?;
+        self.has_pair = true;
+        self.pending_audition = false;
+        self.wake()
+    }
     fn wake(&mut self) -> Result<(), String> {
         if let Some(s) = &mut self.stream {
             if s.state() == OutputStreamState::SuspendedPaused {
+                if self.device.resume_failed {
+                    self.stream.take();
+                    self.core.set_fade_silent(false);
+                    self.core.stream_error_seen.clear();
+                    match self.core.reopen(|| Stream::open(self.device.open_failed)) {
+                        Ok(s) => {
+                            self.watch = funkot_player_core::control_core::CallbackWatch::new(
+                                self.core.callback_ticks.load(Ordering::Relaxed),
+                            );
+                            self.stream = Some(s);
+                            self.next_watch = self.clock.now.saturating_add(1000);
+                        }
+                        Err(_) => self.clock.schedule(
+                            RETRY,
+                            self.clock.monotonic()
+                                + funkot_player_core::control_core::REOPEN_COOLDOWN,
+                        ),
+                    }
+                    return Ok(());
+                }
                 s.play()?;
                 self.next_watch = self.clock.now.saturating_add(1000);
                 self.core.output_state(s.state())
@@ -592,6 +630,7 @@ impl Player<'_> {
                 self.library
                     .step(action, &self.dir, &mut self.device, self.core)?
             }
+            Command::History(command) => return self.history.step(command, &self.dir, &self.clock),
             Command::SwitchSource { source } => self.switch_source(source)?,
             Command::LabelingMode { enabled } => self.set_labeling_mode(enabled)?,
             Command::EngineEvent { event } => self.inject(event)?,
@@ -648,6 +687,15 @@ impl Player<'_> {
                 Fault::Stall => self.device.stalled = enabled,
                 Fault::RenderLockMiss => self.device.render_lock_miss = enabled,
                 Fault::Overflow => self.device.overflow = enabled,
+                Fault::AuditionPrepare => {
+                    self.device.audition_prepare = enabled;
+                    if !enabled && self.pending_audition {
+                        self.core.audition_preparing.store(false, Ordering::Release);
+                        let transport = self.core.try_audition_lock()?;
+                        self.finish_audition(transport)?;
+                    }
+                }
+                Fault::ResumeFailed => self.device.resume_failed = enabled,
             },
             Command::Observe {} => return Ok("snapshot"),
             Command::CrashRestart {} => return Ok("snapshot"),
@@ -661,6 +709,7 @@ impl Player<'_> {
                 "device"
             }
             Command::Library { action } => library::actor(action),
+            Command::History(_) => "store",
             Command::SwitchSource { .. } | Command::LabelingMode { .. } => "store",
             _ => "control",
         };
@@ -677,6 +726,7 @@ impl Player<'_> {
         let e = self.main.get_mut().unwrap();
         let mut snapshot = serde_json::to_value(state).unwrap();
         snapshot["library"] = self.library.snapshot(&self.dir, self.core);
+        snapshot["history"] = self.history.snapshot(&self.dir);
         snapshot["source"] = json!(self.source);
         snapshot["current_source"] = json!(e.source);
         snapshot["index"] = json!(e.index);
@@ -727,10 +777,12 @@ pub fn worker() -> io::Result<()> {
     let core = ControlCore::new();
     core.set_next_labeling_mode(labeling, true);
     let mut player = Player {
+        history: history::Fixture::default(),
         library: library::Fixture::open(&dir),
         core: &core,
         main: Mutex::new(Fake::default()),
         audition: None,
+        pending_audition: false,
         paused: AtomicBool::new(paused),
         has_pair: false,
         nav: AtomicBool::new(false),

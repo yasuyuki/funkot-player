@@ -75,7 +75,9 @@ ext.PermanentRequirement("FP-ORCH-012") {
     description = """An error from a dormant output starts recovery at once, before the user next presses play.
 This also applies when an error is still outstanding as the output falls asleep.
 If the first open fails, playback has failed. On Windows, a lost device is replaced by the default device.
-On Android, removing the output device pauses playback."""
+On Android, removing the output device pauses playback.
+The output may suspend only after a pause fade has finished, and only while no audition is playing or preparing.
+When waking a suspended stream fails, the disconnect and reopen path recovers the output."""
 }
 
 ext.PermanentRequirement("FP-ORCH-013") {
@@ -92,6 +94,13 @@ ext.PermanentRequirement("FP-ORCH-014") {
 ext.PermanentRequirement("FP-ORCH-015") {
     title = "Analysis outcome"
     statement = "Every song ends up analyzed or visibly failed, and each new scan retries a failed song once."
+}
+
+ext.PermanentRequirement("FP-ORCH-016") {
+    title = "Heard plays"
+    statement = "A play is recorded only when Control Core reports that the main playback heard a track."
+    description = """An audition never records a play. A duplicate end records nothing. Elapsed time and completion ratio are not used.
+A transition keeps the correction that names the track that became audible."""
 }
 
 ext.PermanentRequirement("FP-ORCH-017") {

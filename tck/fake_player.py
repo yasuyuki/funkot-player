@@ -40,6 +40,26 @@ FAULTS = {
     "noisy_keeps_owed": "a removed output device leaves the resumption in place",
     "dormant_error_waits": "an error from a dormant output waits for the next look",
     "overflow_stale": "a lost event leaves the displayed item behind",
+    "sleep_during_audition": "the output sleeps during an audition",
+    "sleep_during_prepare": "the output sleeps while an audition is preparing",
+    "resume_stays_asleep": "a failed stream resume leaves the output suspended",
+    "heard_on_audition": "an audition records a play",
+    "saturation_overflows": "a saturated count wraps to zero",
+    "duplicate_remove_rewrites": "a duplicate timestamp is deleted",
+    "arrivals_resurrect": "cleared counts restore new arrivals",
+    "truncated_append_corrupts": "an append joins a truncated tail, and the new play is lost",
+    "heard_names_previous_item": "a transition records the item that ended",
+    "clear_log_clears_counts": "clearing the log also clears the counts",
+    "clear_counts_clears_log": "clearing the counts also clears the log",
+    "unlocked_clear_log": "clearing the log ignores the process lock",
+    "unlocked_clear_counts": "clearing every count ignores the process lock",
+    "unlocked_clear_track": "clearing the count of a track ignores the process lock",
+    "unlocked_remove": "removing a log row ignores the process lock",
+    "unlocked_compact": "compaction ignores the process lock",
+    "unlocked_heard": "recording a play ignores the process lock",
+    "compact_drops_unreadable": "compaction rewrites unreadable lines",
+    "revision_stuck_on_partial": "a one-sided save leaves the revision unchanged",
+    "busy_destroys_original": "a busy writer still changes the originals",
 }
 LABELING_FAULTS = {
     "mode_applies_at_once": "a new labeling mode changes the current playback",
@@ -78,6 +98,7 @@ class FakePlayer:
         self.intent, self.supply, self.output = "ended", "idle", "running"
         self.stream = None  # None, "running" or "asleep"
         self.audition = None
+        self.audition_preparing = False
         self.index = self.frames = self.polls = 0
         self.analysis_busy = 0
         self.current_source = self.next_source = self.source
@@ -215,7 +236,10 @@ class FakePlayer:
         if paused or self.phase() == "paused":
             self.supply = "paused"
         if not paused and self.stream == "asleep":
-            self.stream = self.output = "running"
+            if "resume_failed" in self.faults and self.fault != "resume_stays_asleep":
+                self._reopen()
+            elif "resume_failed" not in self.faults:
+                self.stream = self.output = "running"
 
     def _next(self):
         if self.phase() in ("idle", "failed", "disconnected"):
@@ -252,6 +276,11 @@ class FakePlayer:
             raise Refused("not playing")
         if "media_files" in self.faults:
             raise Refused("cannot read the pair")
+        if "audition_prepare" in self.faults:
+            self.audition_preparing = True
+            self.intent = "user_paused" if self.paused else self.intent
+            return
+        self.audition_preparing = False
         self.audition = {"frames": 0, "item": self.item, "index": 0, "changing": False}
         self.has_pair = True
         if self.stream == "asleep":
@@ -362,7 +391,10 @@ class FakePlayer:
 
     def _audio_sleep(self):
         ready = self.faded or self.fault == "sleep_before_fade"
-        if not self.paused or not ready or self.audition is not None:
+        auditioning = self.audition is not None and self.fault != "sleep_during_audition"
+        preparing = self.audition_preparing and self.fault != "sleep_during_prepare"
+        paused = self.paused or (self.fault == "sleep_during_audition" and self.audition is not None)
+        if not paused or not ready or auditioning or preparing:
             raise Refused("fade not silent")
         if self.stream is None:
             raise Refused("no stream")
@@ -428,7 +460,10 @@ class FakePlayer:
         if self.paused != before:
             self.faded = False
             if not self.paused and self.stream == "asleep":
-                self.stream = self.output = "running"
+                if "resume_failed" in self.faults and self.fault != "resume_stays_asleep":
+                    self._reopen()
+                elif "resume_failed" not in self.faults:
+                    self.stream = self.output = "running"
             self._save()
 
     def _switch_source(self, source):
@@ -466,6 +501,12 @@ class FakePlayer:
         (self.faults.add if enabled else self.faults.discard)(port)
         if port == "execution" and not enabled and self.supply not in ("idle", "failed"):
             self._prepare()
+        if port == "audition_prepare" and not enabled and self.audition_preparing:
+            self.audition_preparing = False
+            self.audition = {"frames": 0, "item": self.item, "index": 0, "changing": False}
+            self.has_pair = True
+            if self.stream == "asleep":
+                self.stream = self.output = "running"
 
     def _observe(self):
         return "snapshot"

@@ -14,7 +14,7 @@ import dst_tags
 from conformance import CapabilityNotDeclared, control_driver, tags_driver
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, advance, audio_error, engine_event, fault, focus,
-    library, pull, switch_source, transport,
+    history, library, pull, switch_source, transport,
 )
 from sut import ConformanceFailure, isolated_sut
 
@@ -126,6 +126,23 @@ _RETURN = (30, [advance(4000)], lambda w: w.snapshot["phase"] == "disconnected"
            and "open" not in w.faults and w.snapshot["output"] == "lost")
 
 PROFILES = {
+    "history": (
+        (4, [transport("start")], lambda w: w.snapshot["phase"] == "idle"),
+        (6, [pull()], _always),
+        (2, [transport("stop")], _always),
+        (2, [engine_event("transition")], lambda w: _rendering(w) and w.snapshot["in_progress"] is None),
+        (2, [engine_event("transition_ended")],
+         lambda w: _rendering(w) and w.snapshot["in_progress"] is not None),
+        (2, [transport("audition"), transport("resume_autodj")], _always),
+        (2, [advance(1), advance(50)], _always),
+        (2, [history("clear_log"), history("clear_counts"), history("compact")], _always),
+        (1, [history("contend")], _always),
+        (1, [history("fault", port=port, enabled=True) for port in
+             ("log_append", "history_save", "log_read", "history_read")], _always),
+        (1, [history("fault", port=port, enabled=False) for port in
+             ("log_append", "history_save", "log_read", "history_read")], _always),
+        (1, [history("seed_log", bytes='{"at_ms":1,"hash":"seed"}\n{"at_ms":2,"ha')], _always),
+    ),
     "library_list": (
         (3, [library("scan_begin"), library("scan_publish")], _always),
         (1, [library("scan_partial"), library("scan_empty")], _always),
@@ -261,6 +278,29 @@ class Oracle:
     def check(self, command, before, reply, faults):
         after, outcome = reply["snapshot"], reply["outcome"]
         action = command.get("action", command["kind"])
+        if command["kind"] == "history" or after.get("history"):
+            old, new = before.get("history") or {}, after.get("history") or {}
+            if old and new and action != "crash_restart":
+                self._require(new["revision"] >= old["revision"], "FP-DATA-019",
+                              "history revision moved backwards")
+                # The harness itself writes a seeded log.
+                changed = any(new[name] != old[name] for name in ("log", "log_total", "tracks"))
+                if changed and action not in ("seed_log", "seed_history"):
+                    self._require(new["revision"] > old["revision"], "FP-DATA-019",
+                                  f"{action} changed the history but not its revision")
+                if action == "clear_log":
+                    self._require(new["tracks"] == old["tracks"], "FP-DATA-017",
+                                  "clearing the log changed the counts")
+                if action in ("clear_counts", "clear_track"):
+                    self._require(new["log"] == old["log"] and new["log_total"] == old["log_total"],
+                                  "FP-DATA-017", "clearing the counts changed the log")
+                if command["kind"] == "history" and action == "contend":
+                    self._require(outcome != "accepted" and new["log"] == old["log"]
+                                  and new["tracks"] == old["tracks"],
+                                  "FP-DATA-019", "contention changed the originals")
+                if before.get("audition") == "auditioning" and command["kind"] != "history":
+                    self._require(new["log_total"] == old["log_total"], "FP-ORCH-016",
+                                  "an audition recorded a play")
         if command["kind"] == "library":
             old, new = before.get("library"), after.get("library")
             self._require(old and new, "FP-ORCH-013", "library observation missing")

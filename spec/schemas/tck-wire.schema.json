@@ -28,6 +28,7 @@
         { "$ref": "#/$defs/persistence_req" },
         { "$ref": "#/$defs/control_req" },
         { "$ref": "#/$defs/tags_req" },
+        { "$ref": "#/$defs/feedback_req" },
         { "$ref": "#/$defs/now_playing_req" },
         { "$ref": "#/$defs/shutdown_req" }
       ]
@@ -45,9 +46,10 @@
         {"type":"object","properties":{"kind":{"const":"audio_error"},"error":{"enum":["xrun","device_changed","realtime_denied","other","stream_invalidated"]}},"required":["kind","error"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"audio_sleep"}},"required":["kind"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"media_session"},"event":{"enum":["interruption_began","interruption_ended","focus_lost_permanently","output_became_noisy","observation_started","observation_delayed","observation_failed","observation_lost"]}},"required":["kind","event"],"additionalProperties":false},
-        {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"port":{"enum":["open","persistence","media_files","execution","overflow","stall","render_lock_miss","audition_prepare","resume_failed"]},"enabled":{"type":"boolean"}},"required":["kind","port","enabled"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false},
         {"type":"object","description":"Library fixture A and B. Begin captures both rows, publish delivers the oldest reply. Label rejects A, folder_label accepts both, bars sets A to 32. Analysis steps hold and release one worker claim.","properties":{"kind":{"const":"library"},"action":{"enum":["scan_begin", "scan_publish", "scan_empty", "scan_partial", "label", "folder_label", "undo_label", "bars", "reset_analysis", "startup", "analysis_claim", "analysis_fail", "analysis_done"]}},"required":["kind","action"],"additionalProperties":false},
+        {"type":"object","description":"Play history. heard from ControlCore records a play. Clear, remove, compact and seed act on the isolated store. Fault injects one failed side. Contend holds the process lock.","properties":{"kind":{"const":"history"},"action":{"enum":["observe","clear_log","clear_counts","clear_track","remove","compact","fault","seed_log","seed_history","contend","saturate","mark_arrival"]},"hash":{"type":"string"},"at_ms":{"type":"integer","minimum":0},"port":{"enum":["log_append","history_save","log_read","history_read","lock"]},"enabled":{"type":"boolean"},"bytes":{"type":"string"}},"required":["kind","action"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"crash_restart"}},"required":["kind"],"additionalProperties":false}
       ]
     },
@@ -72,11 +74,32 @@
       "required":["scanId","published","revision","labels","bars","baseline","first_seen","added_order","busy","failed","analyzed","attempts","marker"],
       "additionalProperties":false
     },
+    "history_snapshot": {
+      "type":"object",
+      "description":"Play log newest first, counts by last play, and whether each store is readable. revision advances when either store changes.",
+      "properties":{
+        "revision":{"type":"integer","minimum":0},
+        "log_ok":{"type":"boolean"},
+        "counts_ok":{"type":"boolean"},
+        "partial":{"type":"boolean"},
+        "log_error":{"type":["string","null"]},
+        "counts_error":{"type":["string","null"]},
+        "log":{"type":"array"},
+        "log_total":{"type":"integer","minimum":0},
+        "tracks":{"type":"array"},
+        "arrivals":{"type":"array","items":{"type":"string"}},
+        "needs_compaction":{"type":"boolean"},
+        "originals":{"type":"object"}
+      },
+      "required":["revision","log_ok","counts_ok","partial","log","log_total","tracks","arrivals"],
+      "additionalProperties":false
+    },
     "control_snapshot": {
       "description": "One consistent observation after the step. now and in_progress name items by opaque id. index counts the items of the current start. main_frames and main_polls count the work of the main engine. audition_frames is null without an audition. pending is a manual Next that waits, in_flight one that was sent and has not taken effect. A SUT may add members.",
       "type": "object",
       "properties": {
         "library":{"$ref":"#/$defs/library_snapshot"},
+        "history":{"$ref":"#/$defs/history_snapshot"},
         "phase": {"enum": ["idle", "starting", "playing", "paused", "stalled", "failed", "disconnected"]},
         "intent": {"enum": ["ended", "playing", "user_paused", "interrupted_paused"]},
         "supply": {"enum": ["idle", "starting", "ready", "stalled", "failed", "paused"]},
@@ -362,6 +385,42 @@
       "additionalProperties": false,
       "description": "Results in input order. Playlist returns [consumed, failed, cause], queue [present, accepted], legacy a source or conflict, and identity [action, id, creation count]."
     },
+    "feedback_req": {
+      "description": "One ordered step of the feedback capability. The first one starts with no source files. install replaces the source maps. export writes the archive. fault write makes the next export fail before the final name appears. observe reports the current archive and source files.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "req"},
+        "id": {"$ref": "#/$defs/id"},
+        "op": {"const": "feedback"},
+        "command": {"$ref": "#/$defs/feedback_command"}
+      },
+      "required": ["type", "id", "op", "command"],
+      "additionalProperties": false
+    },
+    "feedback_command": {
+      "oneOf": [
+        {"type":"object","properties":{"kind":{"const":"install"},"files":{"type":"object","properties":{"library.json":{"type":"string"},"flags.json":{"type":"string"},"labels.json":{"type":"string"}},"additionalProperties":false}},"required":["kind","files"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"export"}},"required":["kind"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"fault"},"step":{"enum":["write",null]}},"required":["kind","step"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"observe"}},"required":["kind"],"additionalProperties":false}
+      ]
+    },
+    "feedback_ok": {
+      "description": "The result of the step. entries lists the archive names in order. archive holds the UTF-8 text of each entry. files holds the source maps that are present. dest_exists is whether the final archive name is present. error is set when export is refused.",
+      "type": "object",
+      "properties": {
+        "type": {"const": "res"},
+        "id": {"$ref": "#/$defs/id"},
+        "ok": {"const": true},
+        "error": {"type": ["string", "null"]},
+        "dest_exists": {"type": "boolean"},
+        "entries": {"type": "array", "items": {"type": "string"}},
+        "archive": {"type": "object", "additionalProperties": {"type": "string"}},
+        "files": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "required": ["type", "id", "ok", "error", "dest_exists", "entries", "archive", "files"],
+      "additionalProperties": false
+    },
     "persistence_req": {
       "type": "object",
       "properties": {
@@ -514,6 +573,7 @@
         { "$ref": "#/$defs/persistence_ok" },
         { "$ref": "#/$defs/control_ok" },
         { "$ref": "#/$defs/tags_ok" },
+        { "$ref": "#/$defs/feedback_ok" },
         { "$ref": "#/$defs/now_playing_ok" },
         { "$ref": "#/$defs/shutdown_ok" },
         { "$ref": "#/$defs/seal_ok" },

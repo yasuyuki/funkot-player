@@ -11,10 +11,11 @@ from typing import Callable, Optional
 
 from control import (
     CRASH, HARMLESS_ERRORS, OBSERVE, SLEEP, Driver, advance, audio_error, engine_event, fault,
-    focus, labeling_mode, library, pull, switch_source, transport,
+    focus, history, labeling_mode, library, pull, switch_source, transport,
 )
 from json_schema import Schema, ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
+from feedback import ALLOWLIST, EXPORT, FLAGS, LABELS, LIBRARY, META, FeedbackDriver, fault as feedback_fault, install
 from tags import (
     BACKUP, LIMIT, OPEN, STORE, TagsDriver, clock, patch, publish, replace, track, write,
 )
@@ -210,6 +211,85 @@ def test_corrupt_maps(sut):
 
 def test_feedback(sut):
     _fixtures(sut, "feedback")
+
+
+def _feedback_driver(sut):
+    if "feedback" not in _handshake(sut)["capabilities"]:
+        raise ConformanceFailure("missing feedback capability")
+    return FeedbackDriver(sut)
+
+
+def _expect_archive(reply, library, flags):
+    if reply["error"] is not None:
+        raise ConformanceFailure(f"export refused: {reply['error']}")
+    if not reply["dest_exists"]:
+        raise DefectObserved("export left no archive")
+    if tuple(reply["entries"]) != ALLOWLIST:
+        raise DefectObserved(f"archive entries {reply['entries']}, expected {list(ALLOWLIST)}")
+    if LABELS in reply["archive"] or LABELS in reply["entries"]:
+        raise DefectObserved("labels.json is in the archive")
+    if reply["archive"].get(LIBRARY) != library or reply["archive"].get(FLAGS) != flags:
+        raise DefectObserved(f"archive contents {reply['archive']}")
+    if META not in reply["archive"]:
+        raise DefectObserved("meta.json is missing")
+
+
+def test_feedback_allowlist(sut):
+    d = _feedback_driver(sut)
+    library = '{"aaa":{"intro_bars":16,"funkot":true}}'
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}'
+    labels = '{"aaa":{"verdict":true,"labeled_at_ms":1}}'
+    d.send(install(**{LIBRARY: library, FLAGS: flags, LABELS: labels}))
+    _expect_archive(d.export(), library, flags)
+    if d.reply["files"] != {LIBRARY: library, FLAGS: flags, LABELS: labels}:
+        raise DefectObserved("export changed a source file")
+
+
+def test_feedback_missing_defaults(sut):
+    d = _feedback_driver(sut)
+    d.send(install())
+    _expect_archive(d.export(), "{}", "{}")
+    d.send(install(**{LIBRARY: '{"aaa":{"intro_bars":8}}'}))
+    _expect_archive(d.export(), '{"aaa":{"intro_bars":8}}', "{}")
+
+
+def test_feedback_corrupt_sources(sut):
+    d = _feedback_driver(sut)
+    good = {
+        LIBRARY: '{"aaa":{"intro_bars":16}}',
+        FLAGS: '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}',
+        LABELS: '{"aaa":{"verdict":false,"labeled_at_ms":1}}',
+    }
+    for name in (LIBRARY, FLAGS, LABELS):
+        files = {**good, name: "{"}
+        d.send(install(**files))
+        reply = d.export()
+        if reply["error"] in (None, "") or reply["dest_exists"] or reply["entries"]:
+            raise DefectObserved(f"damaged {name} was exported: {reply}")
+        if reply["files"] != files:
+            raise DefectObserved(f"damaged {name} was rewritten")
+
+
+def test_feedback_unknown_flags(sut):
+    d = _feedback_driver(sut)
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2,"extra":true}}'
+    d.send(install(**{FLAGS: flags}))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"unknown flags.json key was exported: {reply}")
+    if reply["files"].get(FLAGS) != flags:
+        raise DefectObserved("unknown flags.json key was rewritten")
+
+
+def test_feedback_write_failure(sut):
+    d = _feedback_driver(sut)
+    d.send(install(**{LIBRARY: "{}", FLAGS: "{}"}))
+    d.send(feedback_fault("write"))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"a failed write left the archive: {reply}")
+    d.send(feedback_fault(None))
+    _expect_archive(d.export(), "{}", "{}")
 
 
 def test_unsaved_session(sut):
@@ -491,6 +571,16 @@ def test_stream_sleep(sut):
     d.step(transport("play"))
     d.step(transport("pause"))
     d.step(SLEEP, "rejected", output="running")
+    d.step(pull(), silent=True)
+    d.step(transport("audition"), audition="auditioning")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(transport("resume_autodj"), audition="idle")
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(fault("audition_prepare"))
+    d.step(transport("audition"), audition="idle")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(fault("audition_prepare", False), audition="auditioning")
 
 
 def test_lock_miss(sut):
@@ -586,6 +676,24 @@ def _dormant(d):
     d.step(transport("pause"), phase="paused")
     d.step(pull(), silent=True)
     d.step(SLEEP, output="suspended_paused")
+
+
+def test_resume_failed_recovers(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(transport("play"), intent="playing")
+    d.step(pull(), phase="playing", output="running", silent=False)
+    d.step(fault("resume_failed", False))
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(fault("open"))
+    d.step(transport("play"), None, output="lost", phase="disconnected")
 
 
 def test_dormant_error_recovers(sut):
@@ -1193,6 +1301,11 @@ CASES = (
     Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
     Case("persistence.feedback", "FP-DATA-009", test_feedback),
     Case("persistence.session", "FP-DATA-002", test_unsaved_session),
+    Case("feedback.allowlist", "FP-DATA-009", test_feedback_allowlist, "feedback"),
+    Case("feedback.missing", "FP-DATA-009", test_feedback_missing_defaults, "feedback"),
+    Case("feedback.corrupt", "FP-DATA-009", test_feedback_corrupt_sources, "feedback"),
+    Case("feedback.unknown_flags", "FP-DATA-020", test_feedback_unknown_flags, "feedback"),
+    Case("feedback.write_failure", "FP-DATA-009", test_feedback_write_failure, "feedback"),
     Case("control.progress_retry", "FP-DATA-002", test_progress_save_retry),
     Case("control.phase", "FP-ORCH-001", test_phase),
     Case("control.transport", "FP-ORCH-004", test_transport),
@@ -1205,6 +1318,7 @@ CASES = (
     Case("control.interruption", "FP-ORCH-010", test_interruption_resume),
     Case("control.output_recovery", "FP-ORCH-012", test_output_recovery),
     Case("control.stream_sleep", "FP-AUD-004", test_stream_sleep),
+    Case("control.resume_failed", "FP-ORCH-012", test_resume_failed_recovers),
     Case("control.lock_miss", "FP-AUD-003", test_lock_miss),
     Case("control.lock_miss_reopen", "FP-AUD-003", test_lock_miss_after_reopen),
     Case("control.overflow", "FP-AUD-004", test_event_overflow_is_reported),
@@ -1226,4 +1340,165 @@ CASES = (
     Case("now_playing.requests", "FP-PLAT-004", test_current_track_requests, "now_playing"),
     Case("labeling.start", "FP-ORCH-018", test_labeling_start, "labeling"),
     Case("labeling.change", "FP-ORCH-018", test_labeling_change, "labeling"),
+)
+
+
+def _history(driver, action="observe", outcome=None, **fields):
+    if outcome is None:
+        outcome = "snapshot" if action == "observe" else "accepted"
+    view = driver.step(history(action, **fields), outcome).get("history")
+    if not view:
+        raise ConformanceFailure("history observation missing")
+    return view
+
+
+def _heard(view):
+    return [row["hash"] for row in view["log"]]
+
+
+def test_history_heard(sut):
+    d = control_driver(sut)
+    first = d.play()["now"]
+    view = _history(d)
+    if (_heard(view) != [first] or [row["hash"] for row in view["tracks"]] != [first]
+            or view["revision"] < 1):
+        raise ConformanceFailure(f"start did not record heard: {view}")
+    d.step(engine_event("transition"))
+    second = d.step(engine_event("transition_ended"))["now"]
+    after = _history(d)
+    if first == second or _heard(after) != [second, first]:
+        raise ConformanceFailure(f"transition did not record heard: {after}")
+    d.step(engine_event("transition_ended"), "rejected")
+    if _history(d)["log_total"] != 2:
+        raise ConformanceFailure("a duplicate end recorded another play")
+    before = _history(d)["log_total"]
+    d.step(transport("audition"))
+    d.step(pull(32))
+    if _history(d)["log_total"] != before:
+        raise ConformanceFailure("an audition recorded a play")
+
+
+def test_history_saturation(sut):
+    d = control_driver(sut)
+    d.play()
+    current = d.snapshot["now"]
+    _history(d, "saturate", hash=current)
+    d.step(advance(1))
+    d.step(transport("stop"))
+    d.play()
+    track = next(row for row in _history(d)["tracks"] if row["hash"] == current)
+    if track["count"] != 4294967295:
+        raise ConformanceFailure(f"count overflowed: {track}")
+
+
+def test_history_remove_duplicate(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":7,"hash":"a"}\n{"at_ms":7,"hash":"b"}\n')
+    before = _history(d)
+    reply = d.send(history("remove", at_ms=7))
+    if reply["outcome"] == "accepted":
+        raise ConformanceFailure("duplicate at_ms was removed")
+    after = _history(d)
+    if after["log_total"] != before["log_total"]:
+        raise ConformanceFailure("duplicate removal changed the log")
+
+
+def test_history_clear_arrivals(sut):
+    d = control_driver(sut)
+    current = d.play()["now"]
+    played = _history(d)
+    cleared = _history(d, "clear_log")
+    if cleared["log_total"] != 0 or cleared["tracks"] != played["tracks"]:
+        raise ConformanceFailure(f"clearing the log left entries or changed the counts: {cleared}")
+    d.step(transport("stop"))
+    d.play()
+    _history(d, "mark_arrival", hash=current)
+    _history(d, "clear_counts")
+    view = _history(d)
+    if view["tracks"] or view["arrivals"]:
+        raise ConformanceFailure(f"cleared counts resurrected arrivals: {view}")
+    if view["log_total"] < 1:
+        raise ConformanceFailure("clearing counts also cleared the log")
+
+
+def test_history_truncated_append(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":1,"hash":"a"}\n{"at_ms":2,"ha')
+    played = d.play()["now"]
+    view = _history(d)
+    if _heard(view) != [played, "a"] or view["log_total"] != 2 or view["partial"]:
+        raise ConformanceFailure(f"append after a truncated tail failed: {view}")
+
+
+def test_history_compact_unreadable(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='broken\n{"at_ms":1,"hash":"keep"}\n')
+    _history(d, "compact")
+    kept = _history(d)
+    raw = kept.get("originals", {}).get("log")
+    raw_text = bytes(raw).decode("utf-8", "replace") if isinstance(raw, list) else str(raw or "")
+    if kept["log_total"] != 1 or kept["log"][0]["hash"] != "keep" or "broken" not in raw_text:
+        raise ConformanceFailure(f"compact dropped an unreadable line: {kept}")
+    _history(d, "fault", port="log_read", enabled=True)
+    reply = d.send(history("compact"))
+    _history(d, "fault", port="log_read", enabled=False)
+    view = _history(d)
+    if reply["outcome"] == "accepted" or view["log_total"] != 1 or view["log"][0]["hash"] != "keep":
+        raise ConformanceFailure(f"compact after a read failure changed the log: {view}")
+
+
+def test_history_partial_save(sut):
+    d = control_driver(sut)
+    _history(d, "fault", port="history_save", enabled=True)
+    before = _history(d)["revision"]
+    phase = d.play()["phase"]
+    view = _history(d)
+    if phase != "playing" or view["log_total"] < 1 or view["revision"] <= before:
+        raise ConformanceFailure(f"partial save hid the successful log: {view}")
+    if not view.get("counts_error"):
+        raise ConformanceFailure("partial save did not report the failed counts")
+
+
+def _require_kept(before, after, change):
+    if any(after[name] != before[name] for name in ("originals", "revision", "log", "tracks")):
+        raise ConformanceFailure(f"{change} changed the history of another process: {after}")
+
+
+def test_history_contend(sut):
+    d = control_driver(sut)
+    _history(d, "seed_log", bytes='{"at_ms":1,"hash":"orig"}\n')
+    _history(d, "seed_history", bytes='{"orig":{"count":1,"last_played_ms":1}}')
+    before = _history(d)
+    reply = d.send(history("contend"))
+    after = _history(d)
+    if reply["outcome"] == "accepted" or after["log"] != before["log"] or after["tracks"] != before["tracks"]:
+        raise ConformanceFailure(f"contention changed the originals: {after}")
+    _history(d, "fault", port="lock", enabled=True)
+    changes = (history("clear_log"), history("clear_counts"), history("clear_track", hash="orig"),
+               history("remove", at_ms=1), history("compact"))
+    for change in changes:
+        reply = d.send(change)
+        if reply["outcome"] == "accepted" or reply["error"] != "busy":
+            raise ConformanceFailure(f"{change} was not refused as busy: {reply['error']}")
+        _require_kept(before, reply["snapshot"]["history"], change)
+    d.play()
+    view = _history(d)
+    _require_kept(before, view, "a play")
+    if view["log_error"] != "busy" or view["counts_error"] != "busy":
+        raise ConformanceFailure(f"a refused play was not reported: {view}")
+    # The lock was the only reason: the same changes work once it is free.
+    _history(d, "fault", port="lock", enabled=False)
+    for change in changes[2:] + changes[:2]:
+        d.step(change)
+
+
+CASES = CASES + (
+    Case("history.heard", "FP-ORCH-016", test_history_heard, capability="history"),
+    Case("history.saturation", "FP-DATA-016", test_history_saturation, capability="history"),
+    Case("history.remove_duplicate", "FP-DATA-017", test_history_remove_duplicate, capability="history"),
+    Case("history.clear_arrivals", "FP-DATA-017", test_history_clear_arrivals, capability="history"),
+    Case("history.truncated_append", "FP-DATA-018", test_history_truncated_append, capability="history"),
+    Case("history.compact_unreadable", "FP-DATA-018", test_history_compact_unreadable, capability="history"),
+    Case("history.partial_save", "FP-DATA-019", test_history_partial_save, capability="history"),
+    Case("history.contend", "FP-DATA-019", test_history_contend, capability="history"),
 )

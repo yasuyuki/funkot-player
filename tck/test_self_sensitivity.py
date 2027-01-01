@@ -20,6 +20,7 @@ from conformance import Case, ConformanceFailure, control_driver
 from fake_now_playing import NOW_PLAYING_FAULTS
 from fake_player import FAULTS, LABELING_FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
+from fake_feedback import FEEDBACK_FAULTS
 from fake_tags import TAG_FAULTS
 from json_schema import ValidationError
 from sut import WIRE
@@ -50,7 +51,9 @@ CONTROL_FAULTS = {
     "control.source_switch": ("switch_on_failure", "switch_unsaved", "stale_prepared"),
     "control.interruption": ("user_pause_keeps_owed", "lost_keeps_owed"),
     "control.output_recovery": ("never_reopens",),
-    "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
+    "control.stream_sleep": ("sleep_before_fade", "sleep_shown", "sleep_during_audition",
+                             "sleep_during_prepare"),
+    "control.resume_failed": ("resume_stays_asleep",),
     "control.lock_miss": ("miss_not_counted", "miss_audible"),
     "control.lock_miss_reopen": ("miss_recovers",),
     "control.progress_retry": ("no_progress_retry",),
@@ -59,6 +62,19 @@ CONTROL_FAULTS = {
     "control.noisy_interruption": ("noisy_keeps_owed",),
     "control.dormant_error": ("dormant_error_waits",),
     "control.overflow_state": ("overflow_stale",),
+}
+HISTORY_FAULTS = {
+    "history.heard": ("heard_on_audition", "heard_names_previous_item"),
+    "history.saturation": ("saturation_overflows",),
+    "history.remove_duplicate": ("duplicate_remove_rewrites",),
+    "history.clear_arrivals": ("arrivals_resurrect", "clear_log_clears_counts",
+                               "clear_counts_clears_log"),
+    "history.truncated_append": ("truncated_append_corrupts",),
+    "history.compact_unreadable": ("compact_drops_unreadable",),
+    "history.partial_save": ("revision_stuck_on_partial",),
+    "history.contend": ("busy_destroys_original", "unlocked_clear_log", "unlocked_clear_counts",
+                        "unlocked_clear_track", "unlocked_remove", "unlocked_compact",
+                        "unlocked_heard"),
 }
 # The rule that each tags test must see broken. fake_tags.py describes the faults.
 TAGS_TEST_FAULTS = {
@@ -72,6 +88,13 @@ TAGS_TEST_FAULTS = {
     "tags.save_failure": ("failed_save_shown",),
     "tags.migration": ("load_converts_file", "backup_missing", "backup_overwritten"),
     "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
+}
+FEEDBACK_TEST_FAULTS = {
+    "feedback.allowlist": ("includes_labels",),
+    "feedback.missing": ("missing_as_corrupt",),
+    "feedback.corrupt": ("corrupt_as_empty",),
+    "feedback.unknown_flags": ("unknown_flag_accepted",),
+    "feedback.write_failure": ("partial_dest_left",),
 }
 
 # The rule that each test of the two small capabilities must see broken. fake_now_playing.py and
@@ -98,7 +121,8 @@ def command_line(*arguments):
 class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
         # These tests have their own checks below, so the others need not repeat them.
-        own = CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | SMALL_TEST_FAULTS.keys()
+        own = (CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys() | HISTORY_FAULTS.keys()
+               | FEEDBACK_TEST_FAULTS.keys() | SMALL_TEST_FAULTS.keys())
         others = [case for case in ALL_CASES if case.test_id not in own]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
@@ -169,11 +193,14 @@ class SelfSensitivityTest(unittest.TestCase):
                     mock.patch.object(runner, "CASES", (*runner.CASES, *cases)):
                 status, output = self.run_fake(behavior)
                 self.assertEqual(status, 0, output)
+                skipped = 0
                 for case in cases:
-                    self.assertIn(f"{outcome} {case.test_id} [FP-UI-001]", output)
+                    expected = outcome
+                    self.assertIn(f"{expected} {case.test_id} [FP-UI-001]", output)
                     reason = f"the SUT does not declare {case.capability}"
-                    self.assertEqual(reason in output, outcome == "SKIP", output)
-                self.assertEqual(output.count("SKIP "), len(cases) * (outcome == "SKIP"), output)
+                    self.assertEqual(reason in output, expected == "SKIP", output)
+                    skipped += expected == "SKIP"
+                self.assertEqual(output.count("SKIP "), skipped, output)
 
     def test_capability_gate_hides_no_failure(self):
         def fail(sut):
@@ -230,7 +257,19 @@ class SelfSensitivityTest(unittest.TestCase):
         tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("control.")}
         self.assertEqual(tests - {"control.trace"}, CONTROL_FAULTS.keys())
         used = {fault for faults in CONTROL_FAULTS.values() for fault in faults}
-        self.assertEqual(FAULTS.keys(), used)
+        history = {fault for faults in HISTORY_FAULTS.values() for fault in faults}
+        self.assertEqual(FAULTS.keys(), used | history)
+
+    def test_broken_history_fails(self):
+        for test_id, faults in HISTORY_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_history_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.test_id.startswith("history.")}
+        self.assertEqual(tests, HISTORY_FAULTS.keys())
 
     def test_broken_tags_fail(self):
         for test_id, faults in TAGS_TEST_FAULTS.items():
@@ -245,6 +284,13 @@ class SelfSensitivityTest(unittest.TestCase):
         used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(TAG_FAULTS.keys(), used)
 
+    def test_broken_feedback_fails(self):
+        for test_id, faults in FEEDBACK_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
     def test_broken_now_playing_and_labeling_fail(self):
         for test_id, faults in SMALL_TEST_FAULTS.items():
             for fault in faults:
@@ -258,6 +304,12 @@ class SelfSensitivityTest(unittest.TestCase):
         self.assertEqual(tests, SMALL_TEST_FAULTS.keys())
         used = {fault for faults in SMALL_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(NOW_PLAYING_FAULTS.keys() | LABELING_FAULTS.keys(), used)
+
+    def test_every_feedback_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.capability == "feedback"}
+        self.assertEqual(tests, FEEDBACK_TEST_FAULTS.keys())
+        used = {fault for faults in FEEDBACK_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(FEEDBACK_FAULTS.keys(), used)
 
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)
@@ -287,6 +339,9 @@ class SelfSensitivityTest(unittest.TestCase):
             ("playback", 37): ("open_failure_hidden",),
             ("audition", 4): ("resume_keeps_pause", "main_not_frozen", "audition_title_shown"),
             ("stream_sleep", 113): ("sleep_shown",),
+            ("history", 3): ("clear_counts_clears_log",),
+            ("history", 7): ("revision_stuck_on_partial", "heard_on_audition",
+                             "clear_log_clears_counts", "busy_destroys_original"),
         }
         self.assertLessEqual(found.keys(), set(dst.fixed_seeds()))
         for (profile, seed), faults in found.items():

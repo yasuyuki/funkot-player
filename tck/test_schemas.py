@@ -146,6 +146,8 @@ class SchemasTest(unittest.TestCase):
             wire.validate(dict(frame, command={"kind": "engine_event", "event": event}))
         wire.validate(dict(frame, command=labeling_mode(True)))
         wire.validate(dict(frame, command={"kind": "fault", "port": "render_lock_miss", "enabled": True}))
+        wire.validate(dict(frame, command={"kind": "history", "action": "clear_log"}))
+        wire.validate(dict(frame, command={"kind": "history", "action": "remove", "at_ms": 7}))
         self.assert_near_misses(wire, frame, [
             (["command"], {"kind": "engine_event", "event": "unknown"}),
             (["run_id"], ""), (["command", "origin"], "browser"),

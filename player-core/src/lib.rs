@@ -4,6 +4,7 @@ pub mod audio_power;
 pub mod control_core;
 pub mod current_track_api;
 pub mod engine_observation;
+pub mod history_core;
 pub mod labeling;
 pub mod library_core;
 pub mod now_playing;
@@ -34,6 +35,7 @@ pub mod ports {
         pub mod core_engine;
         pub mod core_media;
         pub mod execution;
+        pub mod history;
         pub mod media_files;
         pub mod media_session;
         pub mod persistence;
@@ -65,6 +67,7 @@ pub mod wire {
         Pull(PullRequest),
         Control(ControlRequest),
         Tags(TagsRequest),
+        Feedback(FeedbackRequest),
         NowPlaying(NowPlayingRequest),
         Shutdown(ShutdownRequest),
     }
@@ -114,6 +117,29 @@ pub mod wire {
     pub struct TagsRequest {
         pub id: String,
         pub command: TagsCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct FeedbackRequest {
+        pub id: String,
+        pub command: FeedbackCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum FeedbackCommand {
+        Install {
+            files: std::collections::BTreeMap<String, String>,
+        },
+        Export {},
+        Fault {
+            step: Option<FeedbackFault>,
+        },
+        Observe {},
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FeedbackFault {
+        Write,
     }
     #[derive(Debug, Deserialize)]
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -195,6 +221,7 @@ pub mod wire {
         Library {
             action: LibraryAction,
         },
+        History(HistoryCommand),
         Transport {
             action: crate::ports::driving::transport::Action,
             origin: crate::ports::driving::transport::Origin,
@@ -245,6 +272,46 @@ pub mod wire {
         AnalysisFail,
         AnalysisDone,
     }
+    #[derive(Debug, Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct HistoryCommand {
+        pub action: HistoryAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hash: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub port: Option<HistoryFault>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub enabled: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bytes: Option<String>,
+    }
+    #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HistoryAction {
+        Observe,
+        ClearLog,
+        ClearCounts,
+        ClearTrack,
+        Remove,
+        Compact,
+        Fault,
+        SeedLog,
+        SeedHistory,
+        Contend,
+        Saturate,
+        MarkArrival,
+    }
+    #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HistoryFault {
+        LogAppend,
+        HistorySave,
+        LogRead,
+        HistoryRead,
+        Lock,
+    }
     #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
     #[serde(rename_all = "snake_case")]
     pub enum EngineEvent {
@@ -262,6 +329,8 @@ pub mod wire {
         Execution,
         Overflow,
         Stall,
+        AuditionPrepare,
+        ResumeFailed,
     }
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]

@@ -1987,34 +1987,36 @@ fn record_heard(path: &Path, origin: Option<QueueOrigin>) {
             return;
         }
     };
-    let at_ms = now_ms();
+    record_heard_in(data_dir, &hash, now_ms(), origin, &HISTORY_REVISION);
+}
+
+fn record_heard_in(
+    data_dir: &Path,
+    hash: &str,
+    at_ms: u64,
+    origin: Option<QueueOrigin>,
+    revision: &AtomicU64,
+) -> funkot_player_core::history_core::RecordOutcome {
     let _saving = SAVE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = store::PlayLogEntry {
+    let outcome = funkot_player_core::history_core::record_heard(
+        &funkot_player_core::ports::driven::history::FileHistoryStore,
+        data_dir,
+        hash,
         at_ms,
-        hash: hash.clone(),
         origin,
-    };
-    if let Err(e) = store::append_play_log(data_dir, &entry) {
-        log::warn!("cannot append play log: {e}");
-    } else if store::play_log_needs_compaction(data_dir, store::PLAY_LOG_COMPACT_BYTES) {
-        if let Err(e) = store::compact_play_log(data_dir, store::PLAY_LOG_MAX_ENTRIES) {
-            log::warn!("cannot compact play log: {e}");
-        }
+    );
+    if let Some(error) = &outcome.log.error {
+        log::warn!("cannot persist play log: {error}");
     }
-    let saved = store::try_load_history(data_dir).and_then(|mut history| {
-        store::record_play(&mut history, &hash, at_ms);
-        store::save_history(data_dir, &history)
-    });
-    match saved {
-        Ok(()) => {
-            HISTORY_REVISION.fetch_add(1, Ordering::Relaxed);
-        }
-        Err(e) => {
-            log::warn!("cannot persist history: {e}");
-        }
+    if let Some(error) = &outcome.counts.error {
+        log::warn!("cannot persist history: {error}");
     }
+    if outcome.changed() {
+        revision.fetch_add(1, Ordering::Relaxed);
+    }
+    outcome
 }
 
 fn log_manual_plan(render: &Mutex<RenderState>) {
@@ -6549,7 +6551,27 @@ mod cache_state_tests {
         assert!(clear_play_counts_impl(&data.0).is_err());
         assert!(clear_track_play_count_impl(&data.0, "hash-a").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
-        assert_eq!(std::fs::read_dir(&data.0).unwrap().count(), 1);
+        let mut files: Vec<_> = std::fs::read_dir(&data.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        files.sort();
+        assert_eq!(files, ["history.json", "history.lock"]);
+    }
+
+    #[test]
+    fn record_heard_advances_revision_when_only_the_log_saves() {
+        let data = TempDir::new("record-heard-partial");
+        let path = data.0.join("history.json");
+        std::fs::write(&path, b"{broken").unwrap();
+        let revision = AtomicU64::new(3);
+        let outcome = record_heard_in(&data.0, "hash-a", 10, None, &revision);
+        assert!(outcome.log.saved);
+        assert!(!outcome.counts.saved);
+        assert!(outcome.counts.error.unwrap().contains("history.json"));
+        assert_eq!(revision.load(Ordering::Relaxed), 4);
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
+        assert_eq!(store::try_load_play_log(&data.0).unwrap().len(), 1);
     }
 
     #[test]
@@ -8424,15 +8446,21 @@ fn clear_play_counts_with_index_save(
     save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
     revision: &AtomicU64,
 ) -> Result<(), String> {
-    let history =
-        store::try_load_history(data_dir).map_err(|e| format!("cannot read history: {e}"))?;
-    let mut index = store::load_hash_index(data_dir).index;
-    if store::fold_played_arrivals(&mut index, &history) {
-        save_index(data_dir, &index).map_err(|e| format!("cannot save hash-index: {e}"))?;
+    clear_counts_in(data_dir, None, save_index, revision)
+}
+
+/// The whole clear runs under the history lock in `player-core`.
+fn clear_counts_in(
+    data_dir: &std::path::Path,
+    hash: Option<&str>,
+    save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
+    revision: &AtomicU64,
+) -> Result<(), String> {
+    let changed = store::clear_play_counts(data_dir, hash, save_index)
+        .map_err(|e| format!("cannot clear play counts: {e}"))?;
+    if changed {
+        revision.fetch_add(1, Ordering::Relaxed);
     }
-    store::save_history(data_dir, &store::History::new())
-        .map_err(|e| format!("cannot persist history: {e}"))?;
-    revision.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
@@ -8483,18 +8511,7 @@ fn clear_track_play_count_with_index_save(
     save_index: impl FnOnce(&std::path::Path, &store::HashIndex) -> std::io::Result<()>,
     revision: &AtomicU64,
 ) -> Result<(), String> {
-    let mut history =
-        store::try_load_history(data_dir).map_err(|e| format!("cannot read history: {e}"))?;
-    if history.remove(hash).is_some() {
-        let mut index = store::load_hash_index(data_dir).index;
-        if store::fold_played_arrival_for_hash(&mut index, hash) {
-            save_index(data_dir, &index).map_err(|e| format!("cannot save hash-index: {e}"))?;
-        }
-        store::save_history(data_dir, &history)
-            .map_err(|e| format!("cannot persist history: {e}"))?;
-        revision.fetch_add(1, Ordering::Relaxed);
-    }
-    Ok(())
+    clear_counts_in(data_dir, Some(hash), save_index, revision)
 }
 
 #[tauri::command]

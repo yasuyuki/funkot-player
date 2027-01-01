@@ -2,6 +2,12 @@ import ael.impl
 import ael.ref
 
 impl.Bind(ref.component("player_core")) {owns = [impl.glob("player-core/src/**")]}
+impl.Bind(ref.component("output_suspension")) {owns = [impl.glob("player-core/src/audio_power.rs")]}
+
+impl.Bind(ref.component("native_player").operation("open_output")) {
+    code = [impl.symbol("output_buffer_sizes")]
+    unverified = [impl.Gap {reason = "No test runs a device that rejects the fixed buffer size."}]
+}
 
 impl.Bind(ref.requirement("FP-AUD-001")) {
     verified_by = [
@@ -100,7 +106,21 @@ impl.Bind(ref.requirement("FP-DATA-008")) {
 impl.Bind(ref.requirement("FP-DATA-009")) {
     verified_by = [
         impl.symbol("test_feedback", file = "tck/conformance.py")
-        impl.symbol("feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources")
+        impl.symbol("test_feedback_allowlist", file = "tck/conformance.py")
+        impl.symbol("test_feedback_missing_defaults", file = "tck/conformance.py")
+        impl.symbol("test_feedback_corrupt_sources", file = "tck/conformance.py")
+        impl.symbol("test_feedback_write_failure", file = "tck/conformance.py")
+        impl.symbol("feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources", file = "player-core/src/store.rs")
+        impl.symbol("feedback_zip_write_failure_leaves_no_final_name", file = "player-core/src/store.rs")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-020")) {
+    verified_by = [
+        impl.symbol("test_feedback_unknown_flags", file = "tck/conformance.py")
+        impl.symbol("unknown_flag_fields_are_rejected", file = "player-core/src/store.rs")
+        impl.symbol("unreadable_flags_file_is_an_error_and_is_never_overwritten")
+        impl.symbol("unreadable_dismissed_file_is_an_error_and_is_never_overwritten")
     ]
 }
 
@@ -194,6 +214,7 @@ impl.Bind(ref.requirement("FP-ORCH-012")) {
     verified_by = [
         impl.symbol("test_output_recovery", file = "tck/conformance.py")
         impl.symbol("test_dormant_error_recovers", file = "tck/conformance.py")
+        impl.symbol("test_resume_failed_recovers", file = "tck/conformance.py")
         impl.file("verification/stream_sleep/StreamSleepPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
     ]
 }
@@ -227,6 +248,13 @@ impl.Bind(ref.requirement("FP-ORCH-015")) {
     ]
 }
 
+impl.Bind(ref.requirement("FP-ORCH-016")) {
+    verified_by = [
+        impl.symbol("test_history_heard", file = "tck/conformance.py")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks that an audition does not record a play.")
+    ]
+}
+
 impl.Bind(ref.requirement("FP-ORCH-017")) {
     verified_by = [
         impl.symbol("test_now_playing_projection", file = "tck/conformance.py")
@@ -247,4 +275,44 @@ impl.Bind(ref.requirement("FP-ORCH-018")) {
         impl.symbol("labeling_mode_stays_off_where_it_is_not_available")
     ]
     unverified = [impl.Gap {reason = "No test starts the app and compares player_state with the engine that it created."}]
+}
+
+impl.Bind(ref.requirement("FP-DATA-016")) {
+    verified_by = [
+        impl.symbol("test_history_saturation", file = "tck/conformance.py")
+        impl.symbol("record_play_saturates_and_replaces_the_timestamp")
+        impl.symbol("one_sided_history_failure_keeps_the_log_and_reports_both")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-017")) {
+    verified_by = [
+        impl.symbol("test_history_remove_duplicate", file = "tck/conformance.py")
+        impl.symbol("test_history_clear_arrivals", file = "tck/conformance.py")
+        impl.symbol("clear_play_counts_folds_played_keeps_unplayed_stamp_and_keeps_play_log")
+        impl.symbol("a_failed_index_save_keeps_the_counts")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks that a clear leaves the other store as it was.")
+        impl.symbol("remove_play_log_entry_rejects_duplicate_timestamp_for_different_tracks_without_rewrite")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-018")) {
+    verified_by = [
+        impl.symbol("test_history_truncated_append", file = "tck/conformance.py")
+        impl.symbol("test_history_compact_unreadable", file = "tck/conformance.py")
+        impl.symbol("play_log_rewrites_keep_unreadable_lines")
+        impl.symbol("append_play_log_after_a_truncated_line_keeps_the_new_entry")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-019")) {
+    verified_by = [
+        impl.symbol("test_history_partial_save", file = "tck/conformance.py")
+        impl.symbol("test_history_contend", file = "tck/conformance.py")
+        impl.symbol("record_heard_advances_revision_when_only_the_log_saves")
+        impl.symbol("a_held_lock_refuses_the_write_and_keeps_originals")
+        impl.symbol("a_held_lock_refuses_every_change")
+        impl.symbol("a_play_of_another_process_cannot_slip_into_a_clear")
+        impl.symbol("Oracle.check", file = "tck/dst.py", purpose = "Checks revision and contention after each simulated command.")
+    ]
 }
