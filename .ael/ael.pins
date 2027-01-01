@@ -72,7 +72,7 @@
         "tck::conformance::test_stream_sleep": {
           "file": "tck/conformance.py",
           "signature_hash": "f9c1ff4ae266cd1aac628c8b20bed7b71e1caf6a1176e6c9616813fb4fc2d858",
-          "body_hash": "d3f198ba61beeb06070bb43c19edd7c060bca23406a533856926e0a6df68de1d"
+          "body_hash": "90ac16138fb0137826041e7427889df59e22896e1fc30d9b8b3836835da01f5a"
         }
       }
     },
@@ -185,15 +185,40 @@
     },
     "requirement.FP-DATA-009": {
       "verifier_symbols": {
-        "src-tauri::src::store::tests::feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources": {
-          "file": "src-tauri/src/store.rs",
+        "player-core::src::store::tests::feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources": {
+          "file": "player-core/src/store.rs",
           "signature_hash": "dc5cdde21b1d3666e68f7f7f23c8ef7f542e50f6544270ef7b57bc699cfb226b",
-          "body_hash": "3715da36eddfe27fa4e5c323b6717aef4ab994929ad1d36c9bbf25a0002cd632"
+          "body_hash": "67dac1f9df6d0fc87b5a4a7b53176b80ac56d8b43b9f758df30bc372f571db7c"
+        },
+        "player-core::src::store::tests::feedback_zip_write_failure_leaves_no_final_name": {
+          "file": "player-core/src/store.rs",
+          "signature_hash": "6fbe008e9cc8ed128ffa11ffaf31d513f55edd7830dbf421051d55b61df8b291",
+          "body_hash": "911aca72711152fbd328bd99f36fa8ad9eda94ba5114d7de619fbb8ec11cc19c"
         },
         "tck::conformance::test_feedback": {
           "file": "tck/conformance.py",
           "signature_hash": "8134681d3e5c726fd18c589f6a66ac3f4c4fc88bebbcee156e026280e5835c3d",
           "body_hash": "2459dbe1f83ee6d403a1ac471141b7d1cd9b6e0a5a4380e27f8a06a461bd62bb"
+        },
+        "tck::conformance::test_feedback_allowlist": {
+          "file": "tck/conformance.py",
+          "signature_hash": "bf476ad72dfd6995bb3e4aa7dab4d1e8f1c6a2783048ff1567a0f5b746cd33d7",
+          "body_hash": "96bd0ac205413671821b3959281050a4ecf58f951dbf5962dee98956061ce3c3"
+        },
+        "tck::conformance::test_feedback_corrupt_sources": {
+          "file": "tck/conformance.py",
+          "signature_hash": "c85e21bc4806692505ee0fc88ea8c5786b224870cd0129fc3ec1264b1f41682a",
+          "body_hash": "b8e9f0109ea7706ff91cc3122ed18b32c8ea7717c0fc786f76fd617e2131579c"
+        },
+        "tck::conformance::test_feedback_missing_defaults": {
+          "file": "tck/conformance.py",
+          "signature_hash": "50cd652be28ea22bd8f8909f3ca0f15b1b4bd276d27addca97be619e28d2655c",
+          "body_hash": "ab57768f47296fdb279009a48c9391cdeaf19bb093aaecff54ea46c1ce8dce7f"
+        },
+        "tck::conformance::test_feedback_write_failure": {
+          "file": "tck/conformance.py",
+          "signature_hash": "de0e9d15a987c5c36cad255f673f58b20e2aaf3a792876e0445e356ec722ba35",
+          "body_hash": "bdf55915c1b83ab4ff7014aec3551539cc4cc6910f49511afcd5bd3badf6df29"
         }
       }
     },
@@ -303,6 +328,30 @@
           "file": "tck/conformance.py",
           "signature_hash": "0e265ee83dbef352d09423923c22fdefe28ea34786f635c87deb9932c0ed34cd",
           "body_hash": "ec981b77eaa1f04ea38343c77c4f285c0b310eec8cd5d62c1fdda7b5631f0be6"
+        }
+      }
+    },
+    "requirement.FP-DATA-020": {
+      "verifier_symbols": {
+        "player-core::src::store::tests::unknown_flag_fields_are_rejected": {
+          "file": "player-core/src/store.rs",
+          "signature_hash": "950a21c46d379016938f99b3f8b475dc0d32a094a66704b981f350ebf585f293",
+          "body_hash": "6e73f22ff99b3555dd46466c6f7c252c6138e08016d68910764e3b194dedd3ed"
+        },
+        "src-tauri::src::store::tests::unreadable_dismissed_file_is_an_error_and_is_never_overwritten": {
+          "file": "src-tauri/src/store.rs",
+          "signature_hash": "630f2db8175e3cbadccfb178f2d3ae04cfb69a0f7401cd5f1ee0b947220e6e34",
+          "body_hash": "7a0f0a20a6cd0465d4f416501697762f1a3392bac616f0742d0c22bce2bf8b7e"
+        },
+        "src-tauri::src::store::tests::unreadable_flags_file_is_an_error_and_is_never_overwritten": {
+          "file": "src-tauri/src/store.rs",
+          "signature_hash": "7146c2a67783dfb78d66f8e30ac6d1cc27d00a48975d1c64a46f5c97abfbe83f",
+          "body_hash": "f6aa71725da85fb3a66abe0f20cf31caad2843d31bfb3f58d628ac9911da20b1"
+        },
+        "tck::conformance::test_feedback_unknown_flags": {
+          "file": "tck/conformance.py",
+          "signature_hash": "f70eec9b1837486e1e5059406ad9293cf3f9cfdf7119c3b73dff31277e01465e",
+          "body_hash": "25e3d6dbafc69934b312f79ddccaa564b394f56ebfaca20752dc387ce508d1ca"
         }
       }
     },
@@ -481,6 +530,11 @@
           "file": "tck/conformance.py",
           "signature_hash": "68feb00044463cd809483d2f9ed457cfb0d9895a1b8ff7739e087def6b138cdc",
           "body_hash": "0ab12c75548a8b24a37fd7b78b22901a9093a711f7fd3888389058c4612521bd"
+        },
+        "tck::conformance::test_resume_failed_recovers": {
+          "file": "tck/conformance.py",
+          "signature_hash": "af36dd94e6f11e181643af1d671e851a69ed378d3c5c709237190ff2d1a2e3aa",
+          "body_hash": "d5bcf455504de0efb4ede5a88f9095c0ff73277a4fa9c33120c45c683eb872bb"
         }
       }
     },
@@ -903,6 +957,11 @@
           "file": "player-core/src/audio_power.rs",
           "signature_hash": "4c98aa34eea60225ef5c1e0f2bfca490ac673396446a92b853ab799bc01fa665",
           "body_hash": "c5d4107b7a802a91479188b6cd201d19494db7d03e12069acf760ff3998e5f15"
+        },
+        "tck::conformance::test_resume_failed_recovers": {
+          "file": "tck/conformance.py",
+          "signature_hash": "af36dd94e6f11e181643af1d671e851a69ed378d3c5c709237190ff2d1a2e3aa",
+          "body_hash": "d5bcf455504de0efb4ede5a88f9095c0ff73277a4fa9c33120c45c683eb872bb"
         }
       }
     },

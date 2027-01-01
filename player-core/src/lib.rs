@@ -62,6 +62,7 @@ pub mod wire {
         Pull(PullRequest),
         Control(ControlRequest),
         Tags(TagsRequest),
+        Feedback(FeedbackRequest),
         Shutdown(ShutdownRequest),
     }
 
@@ -110,6 +111,29 @@ pub mod wire {
     pub struct TagsRequest {
         pub id: String,
         pub command: TagsCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct FeedbackRequest {
+        pub id: String,
+        pub command: FeedbackCommand,
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    pub enum FeedbackCommand {
+        Install {
+            files: std::collections::BTreeMap<String, String>,
+        },
+        Export {},
+        Fault {
+            step: Option<FeedbackFault>,
+        },
+        Observe {},
+    }
+    #[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FeedbackFault {
+        Write,
     }
     #[derive(Debug, Deserialize)]
     #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -232,6 +256,8 @@ pub mod wire {
         Execution,
         Overflow,
         Stall,
+        AuditionPrepare,
+        ResumeFailed,
     }
     #[derive(Debug, Deserialize)]
     #[serde(deny_unknown_fields)]

@@ -134,6 +134,7 @@ struct Player<'a> {
     core: &'a ControlCore,
     main: Mutex<Fake>,
     audition: Option<Fake>,
+    pending_audition: bool,
     paused: AtomicBool,
     has_pair: bool,
     watch: funkot_player_core::control_core::CallbackWatch,
@@ -206,6 +207,8 @@ impl Transport for Player<'_> {
             Stop => {
                 self.main.get_mut().unwrap().stop();
                 self.audition = None;
+                self.pending_audition = false;
+                self.core.audition_preparing.store(false, Ordering::Release);
                 self.stream = None;
 
                 self.core.set_phase(Phase::Idle);
@@ -247,24 +250,14 @@ impl Transport for Player<'_> {
                 if self.core.phase() == Phase::Failed {
                     return Err("not playing".into());
                 }
-                self.core.prepare_audition(
-                    transport,
-                    &self.paused,
-                    || {
-                        self.device
-                            .read(Path::new("fixture"))
-                            .map_err(|e| e.to_string())?;
-                        Ok(Fake::default())
-                    },
-                    |e| {
-                        self.audition = Some(e);
-                        self.core.park_audition();
-                        self.paused.store(false, Ordering::Release);
-                        Ok(())
-                    },
-                )?;
-                self.has_pair = true;
-                self.wake()?;
+                if self.device.audition_prepare {
+                    drop(transport);
+                    self.core.audition_preparing.store(true, Ordering::Release);
+                    self.paused.store(true, Ordering::Release);
+                    self.pending_audition = true;
+                    return Ok(Outcome::Accepted);
+                }
+                self.finish_audition(transport)?;
             }
             ResumeAutodj => {
                 let _lock = self.core.try_audition_lock()?;
@@ -426,9 +419,50 @@ impl Player<'_> {
         }
         Ok(())
     }
+    fn finish_audition(&mut self, transport: std::sync::MutexGuard<'_, ()>) -> Result<(), String> {
+        self.core.prepare_audition(
+            transport,
+            &self.paused,
+            || {
+                self.device
+                    .read(Path::new("fixture"))
+                    .map_err(|e| e.to_string())?;
+                Ok(Fake::default())
+            },
+            |e| {
+                self.audition = Some(e);
+                self.core.park_audition();
+                self.paused.store(false, Ordering::Release);
+                Ok(())
+            },
+        )?;
+        self.has_pair = true;
+        self.pending_audition = false;
+        self.wake()
+    }
     fn wake(&mut self) -> Result<(), String> {
         if let Some(s) = &mut self.stream {
             if s.state() == OutputStreamState::SuspendedPaused {
+                if self.device.resume_failed {
+                    self.stream.take();
+                    self.core.set_fade_silent(false);
+                    self.core.stream_error_seen.clear();
+                    match self.core.reopen(|| Stream::open(self.device.open_failed)) {
+                        Ok(s) => {
+                            self.watch = funkot_player_core::control_core::CallbackWatch::new(
+                                self.core.callback_ticks.load(Ordering::Relaxed),
+                            );
+                            self.stream = Some(s);
+                            self.next_watch = self.clock.now.saturating_add(1000);
+                        }
+                        Err(_) => self.clock.schedule(
+                            RETRY,
+                            self.clock.monotonic()
+                                + funkot_player_core::control_core::REOPEN_COOLDOWN,
+                        ),
+                    }
+                    return Ok(());
+                }
                 s.play()?;
                 self.next_watch = self.clock.now.saturating_add(1000);
                 self.core.output_state(s.state())
@@ -628,6 +662,15 @@ impl Player<'_> {
                 Fault::Stall => self.device.stalled = enabled,
                 Fault::RenderLockMiss => self.device.render_lock_miss = enabled,
                 Fault::Overflow => self.device.overflow = enabled,
+                Fault::AuditionPrepare => {
+                    self.device.audition_prepare = enabled;
+                    if !enabled && self.pending_audition {
+                        self.core.audition_preparing.store(false, Ordering::Release);
+                        let transport = self.core.try_audition_lock()?;
+                        self.finish_audition(transport)?;
+                    }
+                }
+                Fault::ResumeFailed => self.device.resume_failed = enabled,
             },
             Command::Observe {} => return Ok("snapshot"),
             Command::CrashRestart {} => return Ok("snapshot"),
@@ -703,6 +746,7 @@ pub fn worker() -> io::Result<()> {
         core: &core,
         main: Mutex::new(Fake::default()),
         audition: None,
+        pending_audition: false,
         paused: AtomicBool::new(paused),
         has_pair: false,
         nav: AtomicBool::new(false),

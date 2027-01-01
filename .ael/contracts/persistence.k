@@ -48,8 +48,17 @@ ext.PermanentRequirement("FP-DATA-008") {
 
 ext.PermanentRequirement("FP-DATA-009") {
     title = "Feedback export"
-    description = "Validate library.json, labels.json and flags.json before opening the archive. Only absent maps count as empty. The archive contains library.json, flags.json and metadata."
+    description = """Validate library.json, labels.json and flags.json before writing the archive. Only absent maps count as empty.
+The archive contains library.json, flags.json and metadata, and never labels.json.
+library.json carries the Funkot verdict of each corrected track, including a manual funkot override.
+The archive is written atomically, and a failed write leaves no file under the final name."""
     statement = "The feedback export fails with a reason when one of its source files is unreadable, and never exports empty data instead."
+}
+
+ext.PermanentRequirement("FP-DATA-020") {
+    title = "Flags and dismissed maps"
+    statement = "flags.json and dismissed.json that are damaged, unreadable or of an unknown shape stay unchanged, and writes to that store are refused."
+    description = "A TransitionFlag with an unknown field is unreadable. Only an absent file counts as empty. The original bytes are never replaced with empty data."
 }
 
 ext.PermanentRequirement("FP-DATA-010") {

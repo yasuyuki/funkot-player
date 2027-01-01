@@ -20,8 +20,8 @@ actively supported but is not deliberately broken either.
   position; the normal queue remains available when you switch back
 - Lets you correct intro / outro bar counts; corrections stick across
   re-analysis
-- Lets you share feedback (`library.json` / `flags.json` / `meta.json`) via
-  the system share sheet
+- Lets you share feedback (`library.json` / `flags.json` / `meta.json`, including
+  the Funkot verdict in `library.json`) via the system share sheet
 
 Verified on a Pixel 8 Pro, including an hour of uninterrupted playback with
 the screen off.

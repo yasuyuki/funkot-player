@@ -19,6 +19,7 @@ import runner
 from conformance import Case, ConformanceFailure, control_driver
 from fake_player import FAULTS
 from fake_sut import OPTIONAL_CAPABILITIES
+from fake_feedback import FEEDBACK_FAULTS
 from fake_tags import TAG_FAULTS
 from json_schema import ValidationError
 from sut import WIRE
@@ -49,7 +50,9 @@ CONTROL_FAULTS = {
     "control.source_switch": ("switch_on_failure", "switch_unsaved", "stale_prepared"),
     "control.interruption": ("user_pause_keeps_owed", "lost_keeps_owed"),
     "control.output_recovery": ("never_reopens",),
-    "control.stream_sleep": ("sleep_before_fade", "sleep_shown"),
+    "control.stream_sleep": ("sleep_before_fade", "sleep_shown", "sleep_during_audition",
+                             "sleep_during_prepare"),
+    "control.resume_failed": ("resume_stays_asleep",),
     "control.lock_miss": ("miss_not_counted", "miss_audible"),
     "control.lock_miss_reopen": ("miss_recovers",),
     "control.progress_retry": ("no_progress_retry",),
@@ -72,6 +75,13 @@ TAGS_TEST_FAULTS = {
     "tags.migration": ("load_converts_file", "backup_missing", "backup_overwritten"),
     "tags.unreadable": ("damaged_replaced", "damaged_hides_embedded"),
 }
+FEEDBACK_TEST_FAULTS = {
+    "feedback.allowlist": ("includes_labels",),
+    "feedback.missing": ("missing_as_corrupt",),
+    "feedback.corrupt": ("corrupt_as_empty",),
+    "feedback.unknown_flags": ("unknown_flag_accepted",),
+    "feedback.write_failure": ("partial_dest_left",),
+}
 
 
 def command_line(*arguments):
@@ -83,7 +93,8 @@ class SelfSensitivityTest(unittest.TestCase):
     def setUp(self):
         # The control and tags tests have their own checks below, so the others need not repeat them.
         others = [case for case in ALL_CASES
-                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys()]
+                  if case.test_id not in CONTROL_FAULTS.keys() | TAGS_TEST_FAULTS.keys()
+                  | FEEDBACK_TEST_FAULTS.keys()]
         cases = mock.patch.object(runner, "CASES", others)
         cases.start()
         self.addCleanup(cases.stop)
@@ -228,6 +239,19 @@ class SelfSensitivityTest(unittest.TestCase):
         self.assertEqual(tests, TAGS_TEST_FAULTS.keys())
         used = {fault for faults in TAGS_TEST_FAULTS.values() for fault in faults}
         self.assertEqual(TAG_FAULTS.keys(), used)
+
+    def test_broken_feedback_fails(self):
+        for test_id, faults in FEEDBACK_TEST_FAULTS.items():
+            for fault in faults:
+                with self.subTest(test_id=test_id, fault=fault):
+                    accepted, outcome, detail = self.run_case(test_id, fault)
+                    self.assertEqual((accepted, outcome), (False, "FAIL"), detail)
+
+    def test_every_feedback_test_and_fault_is_covered(self):
+        tests = {case.test_id for case in ALL_CASES if case.capability == "feedback"}
+        self.assertEqual(tests, FEEDBACK_TEST_FAULTS.keys())
+        used = {fault for faults in FEEDBACK_TEST_FAULTS.values() for fault in faults}
+        self.assertEqual(FEEDBACK_FAULTS.keys(), used)
 
     def simulate(self, fault, *arguments):
         command = command_line(sys.executable, "-B", FAKE_SUT, fault)

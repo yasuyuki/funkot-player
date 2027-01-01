@@ -26,5 +26,6 @@ ext.PermanentRequirement("FP-AUD-004") {
     statement = "The output port reports whether it is running or suspended, its progress, and when a numbered fade has become silent."
     description = """Running out of samples, a changed device and denied realtime priority are ignored.
 An invalidated stream stays an error until it is reopened. Any other error clears at the next callback.
-Facts that do not fit into the bounded record are counted."""
+Facts that do not fit into the bounded record are counted.
+Suspension is allowed only after a pause fade has finished with no audition or audition preparation active."""
 }

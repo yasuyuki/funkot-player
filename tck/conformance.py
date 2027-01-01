@@ -15,6 +15,7 @@ from control import (
 )
 from json_schema import ValidationError
 from sut import SPEC_EDITION, WIRE, WIRE_VERSION, ConformanceFailure
+from feedback import ALLOWLIST, EXPORT, FLAGS, LABELS, LIBRARY, META, FeedbackDriver, fault as feedback_fault, install
 from tags import (
     BACKUP, LIMIT, OPEN, STORE, TagsDriver, clock, patch, publish, replace, track, write,
 )
@@ -210,6 +211,85 @@ def test_corrupt_maps(sut):
 
 def test_feedback(sut):
     _fixtures(sut, "feedback")
+
+
+def _feedback_driver(sut):
+    if "feedback" not in _handshake(sut)["capabilities"]:
+        raise ConformanceFailure("missing feedback capability")
+    return FeedbackDriver(sut)
+
+
+def _expect_archive(reply, library, flags):
+    if reply["error"] is not None:
+        raise ConformanceFailure(f"export refused: {reply['error']}")
+    if not reply["dest_exists"]:
+        raise DefectObserved("export left no archive")
+    if tuple(reply["entries"]) != ALLOWLIST:
+        raise DefectObserved(f"archive entries {reply['entries']}, expected {list(ALLOWLIST)}")
+    if LABELS in reply["archive"] or LABELS in reply["entries"]:
+        raise DefectObserved("labels.json is in the archive")
+    if reply["archive"].get(LIBRARY) != library or reply["archive"].get(FLAGS) != flags:
+        raise DefectObserved(f"archive contents {reply['archive']}")
+    if META not in reply["archive"]:
+        raise DefectObserved("meta.json is missing")
+
+
+def test_feedback_allowlist(sut):
+    d = _feedback_driver(sut)
+    library = '{"aaa":{"intro_bars":16,"funkot":true}}'
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}'
+    labels = '{"aaa":{"verdict":true,"labeled_at_ms":1}}'
+    d.send(install(**{LIBRARY: library, FLAGS: flags, LABELS: labels}))
+    _expect_archive(d.export(), library, flags)
+    if d.reply["files"] != {LIBRARY: library, FLAGS: flags, LABELS: labels}:
+        raise DefectObserved("export changed a source file")
+
+
+def test_feedback_missing_defaults(sut):
+    d = _feedback_driver(sut)
+    d.send(install())
+    _expect_archive(d.export(), "{}", "{}")
+    d.send(install(**{LIBRARY: '{"aaa":{"intro_bars":8}}'}))
+    _expect_archive(d.export(), '{"aaa":{"intro_bars":8}}', "{}")
+
+
+def test_feedback_corrupt_sources(sut):
+    d = _feedback_driver(sut)
+    good = {
+        LIBRARY: '{"aaa":{"intro_bars":16}}',
+        FLAGS: '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2}}',
+        LABELS: '{"aaa":{"verdict":false,"labeled_at_ms":1}}',
+    }
+    for name in (LIBRARY, FLAGS, LABELS):
+        files = {**good, name: "{"}
+        d.send(install(**files))
+        reply = d.export()
+        if reply["error"] in (None, "") or reply["dest_exists"] or reply["entries"]:
+            raise DefectObserved(f"damaged {name} was exported: {reply}")
+        if reply["files"] != files:
+            raise DefectObserved(f"damaged {name} was rewritten")
+
+
+def test_feedback_unknown_flags(sut):
+    d = _feedback_driver(sut)
+    flags = '{"aaa\\tbbb":{"count":1,"last_flagged_ms":2,"extra":true}}'
+    d.send(install(**{FLAGS: flags}))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"unknown flags.json key was exported: {reply}")
+    if reply["files"].get(FLAGS) != flags:
+        raise DefectObserved("unknown flags.json key was rewritten")
+
+
+def test_feedback_write_failure(sut):
+    d = _feedback_driver(sut)
+    d.send(install(**{LIBRARY: "{}", FLAGS: "{}"}))
+    d.send(feedback_fault("write"))
+    reply = d.export()
+    if reply["error"] in (None, "") or reply["dest_exists"]:
+        raise DefectObserved(f"a failed write left the archive: {reply}")
+    d.send(feedback_fault(None))
+    _expect_archive(d.export(), "{}", "{}")
 
 
 def test_unsaved_session(sut):
@@ -491,6 +571,16 @@ def test_stream_sleep(sut):
     d.step(transport("play"))
     d.step(transport("pause"))
     d.step(SLEEP, "rejected", output="running")
+    d.step(pull(), silent=True)
+    d.step(transport("audition"), audition="auditioning")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(transport("resume_autodj"), audition="idle")
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(fault("audition_prepare"))
+    d.step(transport("audition"), audition="idle")
+    d.step(SLEEP, "rejected", output="running")
+    d.step(fault("audition_prepare", False), audition="auditioning")
 
 
 def test_lock_miss(sut):
@@ -586,6 +676,24 @@ def _dormant(d):
     d.step(transport("pause"), phase="paused")
     d.step(pull(), silent=True)
     d.step(SLEEP, output="suspended_paused")
+
+
+def test_resume_failed_recovers(sut):
+    d = control_driver(sut)
+    d.play()
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(transport("play"), intent="playing")
+    d.step(pull(), phase="playing", output="running", silent=False)
+    d.step(fault("resume_failed", False))
+    d.step(transport("pause"), phase="paused")
+    d.step(pull(), silent=True)
+    d.step(SLEEP, output="suspended_paused")
+    d.step(fault("resume_failed"))
+    d.step(fault("open"))
+    d.step(transport("play"), None, output="lost", phase="disconnected")
 
 
 def test_dormant_error_recovers(sut):
@@ -1009,6 +1117,11 @@ CASES = (
     Case("persistence.maps", "FP-DATA-006", test_corrupt_maps),
     Case("persistence.feedback", "FP-DATA-009", test_feedback),
     Case("persistence.session", "FP-DATA-002", test_unsaved_session),
+    Case("feedback.allowlist", "FP-DATA-009", test_feedback_allowlist, "feedback"),
+    Case("feedback.missing", "FP-DATA-009", test_feedback_missing_defaults, "feedback"),
+    Case("feedback.corrupt", "FP-DATA-009", test_feedback_corrupt_sources, "feedback"),
+    Case("feedback.unknown_flags", "FP-DATA-020", test_feedback_unknown_flags, "feedback"),
+    Case("feedback.write_failure", "FP-DATA-009", test_feedback_write_failure, "feedback"),
     Case("control.progress_retry", "FP-DATA-002", test_progress_save_retry),
     Case("control.phase", "FP-ORCH-001", test_phase),
     Case("control.transport", "FP-ORCH-004", test_transport),
@@ -1021,6 +1134,7 @@ CASES = (
     Case("control.interruption", "FP-ORCH-010", test_interruption_resume),
     Case("control.output_recovery", "FP-ORCH-012", test_output_recovery),
     Case("control.stream_sleep", "FP-AUD-004", test_stream_sleep),
+    Case("control.resume_failed", "FP-ORCH-012", test_resume_failed_recovers),
     Case("control.lock_miss", "FP-AUD-003", test_lock_miss),
     Case("control.lock_miss_reopen", "FP-AUD-003", test_lock_miss_after_reopen),
     Case("control.overflow", "FP-AUD-004", test_event_overflow_is_reported),

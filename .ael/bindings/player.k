@@ -2,6 +2,12 @@ import ael.impl
 import ael.ref
 
 impl.Bind(ref.component("player_core")) {owns = [impl.glob("player-core/src/**")]}
+impl.Bind(ref.component("output_suspension")) {owns = [impl.glob("player-core/src/audio_power.rs")]}
+
+impl.Bind(ref.component("native_player").operation("open_output")) {
+    code = [impl.symbol("output_buffer_sizes")]
+    unverified = [impl.Gap {reason = "No test runs a device that rejects the fixed buffer size."}]
+}
 
 impl.Bind(ref.requirement("FP-AUD-001")) {
     verified_by = [
@@ -100,7 +106,21 @@ impl.Bind(ref.requirement("FP-DATA-008")) {
 impl.Bind(ref.requirement("FP-DATA-009")) {
     verified_by = [
         impl.symbol("test_feedback", file = "tck/conformance.py")
-        impl.symbol("feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources")
+        impl.symbol("test_feedback_allowlist", file = "tck/conformance.py")
+        impl.symbol("test_feedback_missing_defaults", file = "tck/conformance.py")
+        impl.symbol("test_feedback_corrupt_sources", file = "tck/conformance.py")
+        impl.symbol("test_feedback_write_failure", file = "tck/conformance.py")
+        impl.symbol("feedback_zip_defaults_only_missing_files_and_rejects_invalid_sources", file = "player-core/src/store.rs")
+        impl.symbol("feedback_zip_write_failure_leaves_no_final_name", file = "player-core/src/store.rs")
+    ]
+}
+
+impl.Bind(ref.requirement("FP-DATA-020")) {
+    verified_by = [
+        impl.symbol("test_feedback_unknown_flags", file = "tck/conformance.py")
+        impl.symbol("unknown_flag_fields_are_rejected", file = "player-core/src/store.rs")
+        impl.symbol("unreadable_flags_file_is_an_error_and_is_never_overwritten")
+        impl.symbol("unreadable_dismissed_file_is_an_error_and_is_never_overwritten")
     ]
 }
 
@@ -194,6 +214,7 @@ impl.Bind(ref.requirement("FP-ORCH-012")) {
     verified_by = [
         impl.symbol("test_output_recovery", file = "tck/conformance.py")
         impl.symbol("test_dormant_error_recovers", file = "tck/conformance.py")
+        impl.symbol("test_resume_failed_recovers", file = "tck/conformance.py")
         impl.file("verification/stream_sleep/StreamSleepPortTrace.tla", purpose = "Replays recorded commands and snapshots on the model.")
     ]
 }
